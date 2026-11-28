@@ -99,7 +99,16 @@
 
   function setStatus(message) {
     ui.status = message;
-    $('#status').textContent = message;
+    showStatus();
+  }
+  // The corner message fades in when its words change.
+  function showStatus() {
+    const el = $('#status');
+    if (el.textContent === ui.status) return;
+    el.textContent = ui.status;
+    el.classList.remove('changed');
+    void el.offsetWidth; // lets the fade start again
+    el.classList.add('changed');
   }
 
   // Ships that cannot land with cargo and so need external freight elevators.
@@ -349,8 +358,8 @@
   // A tile with a small label and one large figure.
   function stat(colour, label, figure, sub, extra) {
     return (
-      '<div class="tile stat ' + colour + (colour ? ' on-colour' : '') + '"><div class="label">' + label + '</div><div><div class="numeral">' + figure + '</div>' +
-      (sub ? '<div class="sub">' + sub + '</div>' : '') + (extra || '') + '</div></div>'
+      '<div class="tile stat ' + colour + (colour ? ' on-colour' : '') + '"><div class="label">' + label + '</div><div><div class="numeral" data-m="n:' + esc(label) + '">' + figure + '</div>' +
+      (sub ? '<div class="sub" data-m="s:' + esc(label) + '">' + sub + '</div>' : '') + (extra || '') + '</div></div>'
     );
   }
 
@@ -775,7 +784,7 @@
         if (open) {
           const top = r.shipScores.slice(0, 8);
           html +=
-            '<div class="why full"><strong>' + esc(r.chosen.shipName) + ', score ' + r.chosen.score.toFixed(1) + '</strong>' + reasonsList(r.chosen.reasons) +
+            '<div class="why full' + (ui.motion === c.id ? ' enter' : '') + '"><strong>' + esc(r.chosen.shipName) + ', score ' + r.chosen.score.toFixed(1) + '</strong>' + reasonsList(r.chosen.reasons) +
             (rep.source === 'entered' || !rep.rep ? '' : '<p class="small muted">Rep is ' + esc(rep.label) + '.</p>') +
             '<table style="margin-top:8px"><tbody>' +
             top.map((sh) =>
@@ -967,8 +976,8 @@
   function slotShell(o) {
     const isOpen = !o.still && ui.open.has(o.openKey);
     const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span><span class="type">' + (o.type || '') + (o.who ? '<small>' + o.who + '</small>' : '') + '</span>' +
-      '<span class="what' + (o.quiet ? ' muted' : '') + '">' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
-      '<span class="does">' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
+      '<span class="what' + (o.quiet ? ' muted' : '') + '"' + (o.openKey ? ' data-m="w:' + esc(o.openKey) + '"' : '') + '>' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
+      '<span class="does"' + (o.openKey ? ' data-m="d:' + esc(o.openKey) + '"' : '') + '>' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
     return '<div class="slot' + (isOpen ? ' open' : '') + (o.indent ? ' sub' : '') + '">' + line + (isOpen ? '<div class="more' + (ui.motion === o.openKey ? ' enter' : '') + '">' + o.detail() + '</div>' : '') + '</div>';
   }
 
@@ -1153,7 +1162,7 @@
     if (allOpen) {
       const body = listed.map((p) => '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + esc(p.name) + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
         '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>').join('');
-      all += '<div class="scroll-x"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
     }
     return about + (recoHTML ? '<div class="recos">' + recoHTML + '</div>' : '') + buy + all;
   }
@@ -1167,7 +1176,7 @@
     const fellBack = state.buyFrom === 'nearest' && r.buyRule !== 'nearest';
     const note = fellBack ? (r.staleOffers ? 'Press Refresh at the top to find the closest shops. Showing the cheapest.' : !state.locations.length ? 'Sync in Settings to get the starmap. Showing the cheapest.' : 'Choose where you are at the top to find the closest shops. Showing the cheapest.')
       : state.buyFrom === 'nearest' && r.cost > r.cheapestCost ? short(r.cost - r.cheapestCost) + ' more than the cheapest shops.' : '';
-    return '<div class="tile fog on-colour span-4"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+    return '<div class="tile fog on-colour span-4" data-m-new="buy"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
       (stops ? '<div class="scroll-x"><table class="shops">' + cols([30, 14, 34, 10, 12]) + '<tbody>' + stops + '<tr class="sum"><td colspan="4">Total</td><td class="num"><b>' + short(r.cost) + '</b></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
       (r.unpriced.length ? '<p class="small note">No shop price for: ' + esc(r.unpriced.join(', ')) + '.</p>' : '') + (note ? '<p class="small note">' + note + '</p>' : '') +
       '<div class="row" style="margin-top:12px;gap:8px"><button class="btn small-btn solid" data-action="build-equip-all">I have fitted all of these</button><button class="btn small-btn" data-action="build-reset">Put everything back to stock</button></div></div>';
@@ -1366,9 +1375,24 @@
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
     const views = { plan: viewDeliveries, loadout: viewLoadout, settings: viewSettings };
     // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
-    $('#view').innerHTML = (ui.motion === 'tab' ? '<div class="enter-view">' : '<div>') + views[ui.tab](scored) + '</div>';
+    // What changed is found by comparing the watched pieces (data-m) before and after the redraw.
+    const view = $('#view');
+    const scene = ui.tab + '|' + (ui.tab === 'loadout' ? ui.loadoutShipID : state.run ? 'run' : '');
+    const before = new Map();
+    const hadNew = new Set();
+    if (view.dataset.scene === scene) {
+      view.querySelectorAll('[data-m]').forEach((el) => before.set(el.dataset.m, el.textContent));
+      view.querySelectorAll('[data-m-new]').forEach((el) => hadNew.add(el.dataset.mNew));
+    }
+    const sameScene = view.dataset.scene === scene;
+    view.innerHTML = (ui.motion === 'tab' ? '<div class="enter-view">' : '<div>') + views[ui.tab](scored) + '</div>';
+    if (sameScene && ui.motion !== 'tab') {
+      view.querySelectorAll('[data-m]').forEach((el) => { if (before.has(el.dataset.m) && before.get(el.dataset.m) !== el.textContent) el.classList.add('changed'); });
+      view.querySelectorAll('[data-m-new]').forEach((el) => { if (!hadNew.has(el.dataset.mNew)) el.classList.add('enter'); });
+    }
+    view.dataset.scene = scene;
     ui.motion = '';
-    $('#status').textContent = ui.status;
+    showStatus();
   }
 
   // ---- Contract draft dialog ---------------------------------------------------
@@ -1810,6 +1834,7 @@
       const best = built.plans && built.plans[0];
       if (!best || !best.ok) return;
       startRun(best);
+      ui.motion = 'tab';
       save(); setStatus('Run started in the ' + best.ship.name); render();
     },
     'run-stop': (index) => {
@@ -1822,6 +1847,7 @@
     'run-end': () => {
       const progress = runProgress();
       state.run = null;
+      ui.motion = 'tab';
       save(); setStatus(progress.done === progress.total ? 'Run finished' : 'Run ended with ' + (progress.total - progress.done) + ' actions not ticked'); render();
     },
     'plan-accept': () => {
@@ -1951,6 +1977,7 @@
       render();
     } else if (el.dataset.loadoutShip !== undefined) {
       ui.loadoutShipID = el.value;
+      ui.motion = 'tab';
       render();
     } else if (el.dataset.here) {
       pickHere(el.dataset.here, el.value);
@@ -1975,7 +2002,7 @@
 
   document.addEventListener('toggle', (event) => {
     const key = event.target && event.target.dataset && event.target.dataset.fold;
-    if (key) ui[key] = event.target.open;
+    if (key) { ui[key] = event.target.open; if (event.target.open) event.target.classList.add('enter'); }
   }, true);
 
   document.addEventListener('input', (event) => {
