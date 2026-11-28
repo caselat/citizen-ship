@@ -1069,7 +1069,7 @@
     const addsUp = sh && shipShield != null && Math.abs(sh.stock - shipShield) <= shipShield * 0.01;
     const shieldSwapped = ctx.ready && ctx.r.rows.some((row) => row.kind === 'shield' && row.choice);
     const shieldTile = shipShield == null ? stat('ink', 'Shields', '-', '')
-      : addsUp ? stat('ink', 'Shields', short(sh.build), versus(sh.stock, sh.build))
+      : addsUp ? stat('ink', 'Shields', short(sh.build), shieldSwapped && sh.build === sh.stock ? 'Same as stock' : versus(sh.stock, sh.build))
         : stat('ink', 'Shields', short(shipShield), shieldSwapped ? 'Stock figure' : 'Stock');
     const componentRows = ctx.ready ? ctx.r.rows.filter((row) => KIND_SPEC[row.kind] && row.kind !== 'gun' && row.kind !== 'missile') : [];
     const componentsHTML = lo.components === undefined || (ctx.ready && !state.components.length) || !ctx.ready
@@ -1084,7 +1084,7 @@
       shieldTile +
       '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + '</h2><span class="muted small push">Stock unless marked. Click a line for more.</span></div>' +
       '<h3 class="group">Weapons</h3>' +
-      (hasWeapons ? '<div class="slots">' + loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">This ship has no weapons.</p>') +
+      (hasWeapons ? '<div class="slots">' + loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') +
       '<h3 class="group">Components</h3>' + componentsHTML + '</div>' +
       shoppingHTML(ctx) +
       '<div class="tile outline span-4"><details class="fold"><summary>Notes and what the words mean</summary><ul class="reasons" style="max-width:86ch">' +
@@ -1845,6 +1845,7 @@
         if (lines().length) {
           const hereBefore = state.currentLocationID;
           const at = (name) => { const l = state.locations.find((x) => x.name === name); if (l) pickHere('place', 'loc:' + l.id); return !!l; };
+          at('Area18'); render(); window.scrollTo(0, 0); await shot('L-' + id + '-closed');
           lines().forEach((l) => ui.open.add(l.dataset.id)); render(); await shot('L-' + id + '-every-row-open'); ui.open.clear(); render();
           at('Orison'); lines()[0].click(); const fitFirst = document.querySelector('.reco button'); if (fitFirst) { fitFirst.click(); await shot('L-' + id + '-same-price'); document.querySelector('.buy .back').click(); }
           at('Area18'); render(); await shot('L-' + id + '-open-stock');
@@ -1854,7 +1855,7 @@
           if (lines()[1]) { lines()[1].click(); const r2 = document.querySelector('.reco button'); if (r2) r2.click(); await shot('L-' + id + '-missile'); lines()[1].click(); }
           const comp = lines().filter((l) => /\|/.test(l.dataset.id));
           if (comp.length) { window.scrollTo(0, 330); await shot('L-' + id + '-components'); const shieldLine = comp[0].dataset.id; ui.open.add(shieldLine); render(); const fitShield = document.querySelector('.slot.open .reco button'); if (fitShield) fitShield.click();
-            const q = lines().filter((l) => /\|/.test(l.dataset.id)).pop(); ui.open.add(q.dataset.id); ui.open.add('all:' + q.dataset.id.slice(5)); render(); window.scrollTo(0, 330); await shot('L-' + id + '-components-open'); window.scrollTo(0, 0); await shot('L-' + id + '-top-after-shield'); ui.open.clear(); render(); }
+            const q = lines().filter((l) => /\|/.test(l.dataset.id)).pop(); ui.open.add(q.dataset.id); render(); const fitQ = [...document.querySelectorAll('.slot.open .reco button')].pop(); if (fitQ) fitQ.click(); const openSlots = document.querySelectorAll('.slot.open'); if (openSlots[0]) window.scrollTo(0, openSlots[0].offsetTop + openSlots[0].closest('.tile').offsetTop - 130); await shot('L-' + id + '-components-open'); window.scrollTo(0, 0); await shot('L-' + id + '-top-after-shield'); ui.open.clear(); render(); }
           state.buyFrom = 'nearest'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('L-' + id + '-to-buy-closest');
           const was = state.ground; state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; render(); window.scrollTo(0, 0); await shot('L-' + id + '-dark'); state.ground = was; document.documentElement.dataset.ground = was;
           state.buyFrom = 'cheapest'; ui.open.clear(); state.builds = {}; state.currentLocationID = hereBefore; ui.here = { system: '', bodyID: null };
