@@ -24,3 +24,4 @@ _before_*/
 # player's handle copied from a public video. EXPECTED.md describes each one.
 checks/screenshots/*.png
 checks/screenshots/*.jpg
+ocr-trial/
