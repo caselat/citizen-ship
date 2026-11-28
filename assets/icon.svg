@@ -20,10 +20,11 @@
     </radialGradient>
     <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="7"/></filter>
     <filter id="lift" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
-    <clipPath id="pageClip"><rect x="84" y="80" width="852" height="864" rx="138"/></clipPath>
+    <clipPath id="pageClip"><rect x="84" y="80" width="852" height="864" rx="186"/></clipPath>
   </defs>
+  <g transform="translate(512 512) scale(0.9196) translate(-512 -512)">
   <!-- back cover -->
-  <rect x="96" y="64" width="864" height="896" rx="150" fill="url(#back)"/>
+  <rect x="96" y="64" width="864" height="896" rx="201" fill="url(#back)"/>
   <!-- pages -->
   <g clip-path="url(#pageClip)">
     <rect x="84" y="80" width="852" height="864" fill="url(#pages)"/>
@@ -33,12 +34,12 @@
     </g>
   </g>
   <!-- shadow the cover casts on the pages -->
-  <rect x="72" y="64" width="836" height="896" rx="150" fill="#00214f" opacity="0.45" filter="url(#soft)" clip-path="url(#pageClip)"/>
+  <rect x="72" y="64" width="836" height="896" rx="201" fill="#00214f" opacity="0.45" filter="url(#soft)" clip-path="url(#pageClip)"/>
   <!-- front cover -->
-  <rect x="64" y="64" width="836" height="896" rx="150" fill="url(#cover)"/>
-  <rect x="64" y="64" width="836" height="896" rx="150" fill="url(#glow)"/>
-  <rect x="64" y="64" width="836" height="896" rx="150" fill="url(#sheen)"/>
-  <rect x="66" y="66" width="832" height="892" rx="148" fill="none" stroke="#7cc0ff" stroke-opacity="0.55" stroke-width="3"/>
+  <rect x="64" y="64" width="836" height="896" rx="201" fill="url(#cover)"/>
+  <rect x="64" y="64" width="836" height="896" rx="201" fill="url(#glow)"/>
+  <rect x="64" y="64" width="836" height="896" rx="201" fill="url(#sheen)"/>
+  <rect x="66" y="66" width="832" height="892" rx="199" fill="none" stroke="#7cc0ff" stroke-opacity="0.55" stroke-width="3"/>
   <!-- planet and ring: soft shadow, then gold -->
   <g transform="translate(482 470)">
     <g fill="none" stroke="#002a66" stroke-opacity="0.45" filter="url(#lift)" transform="translate(0 8)">
@@ -51,5 +52,6 @@
   <!-- e-passport mark -->
   <g transform="translate(482 778)" fill="none" stroke="url(#gold)" stroke-width="13">
     <rect x="-58" y="-38" width="116" height="76" rx="9"/><circle r="17"/>
+  </g>
   </g>
 </svg>
