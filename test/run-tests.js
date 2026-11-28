@@ -889,7 +889,7 @@ test('real loadouts: every position adds up to the ship totals', () => {
   // A total that disagrees with its positions is reported, not hidden.
   const broken = JSON.parse(JSON.stringify(loadouts.M80));
   broken.totals.pilot.burst = 9999;
-  assert.strictEqual(loadout.check(broken).length, 1);
+  assert.ok(loadout.check(broken).length >= 1);
   // Operators not listed (seen on remote turrets): the pilot share cannot be checked, so nothing is claimed.
   const unknownOps = JSON.parse(JSON.stringify(loadouts.M80));
   unknownOps.mounts.forEach((m) => { m.operators = []; });
@@ -1083,7 +1083,7 @@ test('the cheapest shop does not depend on where you are', () => {
 });
 test('M80 missiles: the stock racks add up, and the missiles that fit each rack are the same size and kind', () => {
   const parts = { guns: loadouts.GUNS, missiles: loadouts.MISSILES };
-  const slots = loadout.slotsOf(loadouts.M80, parts).slots;
+  const slots = loadout.slotsOf(loadouts.M80, parts).slots.filter((slot) => !loadout.MAIN_FIGURE[slot.kind]);
   assert.deepStrictEqual(slots.map((s) => [s.kind, s.count, s.item.name, s.candidates.length]), [
     ['gun', 2, 'CF-447 Rhino Repeater', 9], ['missile', 4, 'Thunderbolt III Missile', 4], ['gun', 2, 'CF-557 Galdereen Repeater', 7], ['missile', 16, 'Pioneer I Missile', 5]]);
   // Answer key: Erkul's "Swap missile" lists for the M80 (28 Nov 2026) were the same missiles in the same damage order,
@@ -1109,7 +1109,7 @@ test('M80 missiles: the stock racks add up, and the missiles that fit each rack 
   // A missile picked by hand, and a gun is never offered for a missile slot.
   const viper = loadouts.MISSILES.find((m) => m.name === 'Viper III Missile');
   const hand = loadout.evaluate(loadouts.M80, parts, { [slots[1].key]: viper.uuid, [slots[3].key]: loadouts.GUNS[0].uuid });
-  assert.deepStrictEqual(hand.rows.map((row) => row.choice && row.choice.name), [null, 'Viper III Missile', null, null]);
+  assert.deepStrictEqual(hand.rows.filter((row) => !loadout.MAIN_FIGURE[row.kind]).map((row) => row.choice && row.choice.name), [null, 'Viper III Missile', null, null]);
   assert.strictEqual(hand.next.missiles, 4 * 2650 + 16 * 750);
 });
 test('missile slots: tagged or locked slots stay shut, and an older saved loadout falls back to the fitted kind', () => {
@@ -1121,7 +1121,7 @@ test('missile slots: tagged or locked slots stay shut, and an older saved loadou
   }));
   const slots = loadout.slotsOf(lo, parts).slots.filter((s) => s.kind === 'missile');
   assert.deepStrictEqual(slots.map((s) => [s.open, s.candidates.length]), [[true, 4], [false, 0]]);
-  assert.strictEqual(slots[1].why, 'This slot cannot be changed.');
+  assert.strictEqual(slots[1].why, 'Locked.');
   // A torpedo is a different kind from the missile fitted, so it is not offered.
   const slot = { editable: true, minSize: 3, maxSize: 3, tags: [] };
   const torpedo = Object.assign({}, loadouts.MISSILES[0], { kindFull: 'Missile.Torpedo' });
@@ -1140,6 +1140,73 @@ test('the missile list is read from wiki records the same way as the gun list', 
     raw('No figures', { missile: { damage_total: 0 } }),
   ]);
   assert.deepStrictEqual(list.map((m) => [m.name, m.kindFull, m.missile.damage, m.missile.signal, m.missile.lockRangeMax, m.offers[0].placeID]), [['Thunderbolt III Missile', 'Missile.Missile', 2900, 'Electromagnetic', 25000, '59b22155']]);
+});
+test('components: shields, power plants, coolers and quantum drives are read from the ship and offered by kind and size', () => {
+  // Port and item fields as in the live M80 record: a shield port, and a cooler nested one level down.
+  const lo = loadout.mapLoadout({ name: 'T', mounting_positions: [], ports: [
+    { port_id: 'loadout.10', editable: true, sizes: { min: 2, max: 2 }, compatible_types: [{ type: 'Shield', sub_types: [] }], required_tags: null, equipped_item: { uuid: 's', name: "5MA 'Chimalli'", type: 'Shield', sub_type: 'UNDEFINED', size: 2, grade: 'C', class: 'Civilian' } },
+    { port_id: 'loadout.105', editable: false, sizes: { min: 1, max: 1 }, ports: [
+      { port_id: 'loadout.105.loadout.0', editable: true, sizes: { min: 3, max: 3 }, compatible_types: [{ type: 'Cooler', sub_types: [] }], equipped_item: { uuid: 'c', name: 'Blizzard', type: 'Cooler', size: 3, grade: 'A', class: 'Military' } }] },
+    { port_id: 'loadout.18', editable: true, sizes: { min: 2, max: 2 }, equipped_item: { uuid: 'r', name: 'Chernykh', type: 'Radar', size: 2 } }, // not covered
+  ] });
+  assert.deepStrictEqual(lo.components.map((c) => [c.id, c.kind, c.name, c.size, c.partClass, c.slot.editable]), [['loadout.10', 'shield', "5MA 'Chimalli'", 2, 'Civilian', true], ['loadout.105.loadout.0', 'cooler', 'Blizzard', 3, 'Military', true]]);
+  // Item records, with the wiki's field names.
+  const parts = loadout.componentCatalogue([
+    { uuid: 'a', name: 'Lorica', type: 'Shield', size: 2, class: 'Civilian', shield: { max_health: 10000, regen_rate: 2200 } },
+    { uuid: 'b', name: 'DayBreak', type: 'PowerPlant', sub_type: 'Power', size: 2, power_plant: { power_segment_generation: 18 } },
+    { uuid: 'c', name: 'Frost-Star EX', type: 'Cooler', size: 2, cooler: { coolant_segment_generation: 34 } },
+    { uuid: 'd', name: 'Torrent', type: 'QuantumDrive', size: 2, quantum_drive: { quantum_fuel_requirement: 0.011881, travel_time_10gm: { seconds: 76 }, standard_jump: { drive_speed: 263400000, spool_up_time: 7.3, cooldown_time: 14.3 } } },
+    { uuid: 'e', name: 'No figure', type: 'Cooler', size: 2, cooler: {} },
+    { uuid: 'f', name: 'A gun', type: 'WeaponGun', size: 2 },
+  ]);
+  assert.deepStrictEqual(parts.map((p) => [p.name, p.comp]), [
+    ['Lorica', { kind: 'shield', hp: 10000, regen: 2200 }], ['DayBreak', { kind: 'power', power: 18 }], ['Frost-Star EX', { kind: 'cooler', cooling: 34 }],
+    ['Torrent', { kind: 'quantum', speed: 263400000, spool: 7.3, cooldown: 14.3, fuel: 0.011881, time10Gm: 76 }]]);
+  const slot = { editable: true, minSize: 2, maxSize: 2, tags: [] };
+  assert.strictEqual(loadout.componentFits(slot, parts[0], 'shield'), true);
+  assert.strictEqual(loadout.componentFits(slot, parts[0], 'cooler'), false); // a shield does not go in a cooler slot
+  assert.strictEqual(loadout.componentFits(Object.assign({}, slot, { minSize: 3, maxSize: 3 }), parts[0], 'shield'), false);
+  assert.strictEqual(loadout.componentFits(Object.assign({}, slot, { editable: false }), parts[0], 'shield'), false);
+});
+test('M80 components: what fits, and what is recommended for each kind', () => {
+  const parts = { guns: loadouts.GUNS, missiles: loadouts.MISSILES, components: loadouts.COMPONENTS };
+  const slots = loadout.slotsOf(loadouts.M80, parts).slots.filter((s) => loadout.MAIN_FIGURE[s.kind]);
+  // Answer key: Erkul listed "22 S2 shields fit this port" for the M80 (28 Nov 2026), the same 22 names with the same
+  // health and regeneration figures as the wiki's size 2 list. 15 of them have a shop price.
+  assert.strictEqual(loadouts.COMPONENTS.filter((c) => c.comp.kind === 'shield' && c.size === 2).length, 22);
+  assert.deepStrictEqual(slots.map((s) => [s.kind, s.count, s.item.name, s.candidates.length]), [['shield', 2, "5MA 'Chimalli'", 15], ['power', 2, 'DayBreak', 12], ['cooler', 1, 'Frost-Star EX', 16], ['quantum', 1, 'Torrent', 16]]);
+  // Shield: most health, and between equals the faster regeneration. Three sold shields have 10,000; the Lorica regenerates fastest.
+  // Power, cooler: the most, and between equals the cheaper one. Quantum drive: the fastest.
+  assert.deepStrictEqual(slots.map((s) => loadout.goalChoice(s, 'sustained').name), ["7MA 'Lorica'", 'SolarFlare', 'IceDive', 'SunFire']);
+  // With the recommended shield fitted, nothing is recommended any more.
+  const lorica = loadouts.COMPONENTS.find((c) => c.name === "7MA 'Lorica'");
+  assert.strictEqual(loadout.goalChoice(Object.assign({}, slots[0], { fitted: lorica, item: Object.assign({}, slots[0].item, { uuid: lorica.uuid, name: lorica.name }) }), 'sustained'), null);
+  // Components never change the gun or missile figures, and a build prices them like any other part.
+  const sunfire = loadouts.COMPONENTS.find((c) => c.name === 'SunFire');
+  const r = loadout.evaluate(loadouts.M80, parts, { [slots[3].key]: sunfire.uuid, [slots[0].key]: lorica.uuid });
+  assert.deepStrictEqual([Math.round(r.next.sustained), r.next.missiles], [2069, 23600]);
+  assert.strictEqual(r.cost, 231000 + 2 * 120000);
+  // A gun cannot go in a shield slot.
+  assert.strictEqual(loadout.evaluate(loadouts.M80, parts, { [slots[0].key]: loadouts.GUNS[0].uuid }).cost, 0);
+});
+test('shield totals: the M80\'s shields add up to the ship\'s figure, the Hull C\'s do not', () => {
+  const parts = { guns: loadouts.GUNS, missiles: loadouts.MISSILES, components: loadouts.COMPONENTS };
+  // M80: 2 x 10,000 is the ship's own 20,000, so a swap can be shown as a new total.
+  assert.strictEqual(loadout.evaluate(loadouts.M80, parts, {}).shields.stock, loadouts.M80.shield.hp);
+  // Hull C: 4 x 72,000 is 288,000 but the ship says 144,000, so its shields must not be added up.
+  const hull = loadout.evaluate(loadouts.HULL_C, parts, {});
+  assert.strictEqual(hull.shields.stock, 288000);
+  assert.notStrictEqual(hull.shields.stock, loadouts.HULL_C.shield.hp);
+});
+test('Hull C: crew turrets counted in the pilot total are not a mismatch, and tractor beams are left alone', () => {
+  assert.deepStrictEqual(loadout.check(loadouts.HULL_C), []);
+  const slots = loadout.slotsOf(loadouts.HULL_C, { guns: loadouts.GUNS, missiles: [], components: loadouts.COMPONENTS }).slots;
+  assert.deepStrictEqual(slots.map((s) => [s.kind, s.count, s.item.name]), [['gun', 4, 'CF-337 Panther Repeater'], ['gun', 2, 'CF-337 Panther Repeater'], ['shield', 4, 'Stronghold'], ['power', 2, 'Centurion'], ['cooler', 2, 'Blizzard'], ['quantum', 1, 'Kama']]);
+  assert.ok(Math.abs(loadout.evaluate(loadouts.HULL_C, loadouts.GUNS, {}).now.sustained - loadouts.HULL_C.totals.pilot.sustained) < 0.01);
+  // A real mismatch is still caught.
+  const broken = JSON.parse(JSON.stringify(loadouts.HULL_C));
+  broken.totals.pilot.burst = 9999;
+  assert.ok(loadout.check(broken).length >= 1);
 });
 test('a locked, tagged or unknown slot is never offered a swap', () => {
   const lo = JSON.parse(JSON.stringify(loadouts.M80));

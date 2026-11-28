@@ -97,6 +97,14 @@
         items: list(m.payload).map((p) => mapPayload(p, ports)),
       };
     });
+    // Shields, power plants, coolers and quantum drives, wherever they sit in the port tree.
+    const components = [];
+    for (const port of ports.values()) {
+      const it = port.equipped_item;
+      const kind = it && COMPONENT_KINDS[it.type];
+      if (kind) components.push({ id: text(port.port_id), kind, uuid: text(it.uuid), name: text(it.name), size: num(it.size), grade: it.grade == null ? '' : String(it.grade), partClass: text(it.class), slot: mapSlot(port) });
+    }
+    components.sort((a, b) => COMPONENT_ORDER.indexOf(a.kind) - COMPONENT_ORDER.indexOf(b.kind));
     const itemIDs = [...new Set(mounts.flatMap((m) => m.items.map((i) => i.uuid)).filter(Boolean))];
     return {
       known: true,
@@ -110,6 +118,7 @@
       },
       shield: shield ? { hp: num(shield.hp), regen: num(shield.regeneration), faceType: text(shield.face_type) } : null,
       mounts,
+      components,
       itemIDs,
     };
   }
@@ -143,7 +152,30 @@
     return { price: best.price, shop: best.shop, place: best.place, shops: offers.length };
   }
 
-  // One weapon or missile in detail.
+  // Ship components this app covers, by the wiki's item type.
+  const COMPONENT_KINDS = { Shield: 'shield', PowerPlant: 'power', Cooler: 'cooler', QuantumDrive: 'quantum' };
+  const COMPONENT_ORDER = ['shield', 'power', 'cooler', 'quantum'];
+  // The one figure each kind is judged by.
+  const MAIN_FIGURE = { shield: 'hp', power: 'power', cooler: 'cooling', quantum: 'speed' };
+
+  // What a component does, from its item record. Field names are the wiki's:
+  //   shield.max_health, shield.regen_rate
+  //   power_plant.power_segment_generation
+  //   cooler.coolant_segment_generation
+  //   quantum_drive.standard_jump.drive_speed / spool_up_time / cooldown_time,
+  //   quantum_drive.quantum_fuel_requirement, quantum_drive.travel_time_10gm.seconds
+  function componentFigures(it) {
+    const kind = COMPONENT_KINDS[it && it.type];
+    if (!kind) return null;
+    if (kind === 'shield') { const sh = it.shield || {}; return { kind, hp: num(sh.max_health), regen: num(sh.regen_rate) }; }
+    if (kind === 'power') return { kind, power: num((it.power_plant || {}).power_segment_generation) };
+    if (kind === 'cooler') return { kind, cooling: num((it.cooler || {}).coolant_segment_generation) };
+    const q = it.quantum_drive || {};
+    const jump = q.standard_jump || {};
+    return { kind, speed: num(jump.drive_speed), spool: num(jump.spool_up_time), cooldown: num(jump.cooldown_time), fuel: num(q.quantum_fuel_requirement), time10Gm: num(q.travel_time_10gm && q.travel_time_10gm.seconds) };
+  }
+
+  // One weapon, missile or component in detail.
   function mapItem(item) {
     const it = item || {};
     const vw = it.vehicle_weapon || null;
@@ -163,8 +195,10 @@
       offers: offersOf(it.uex_prices),
       tags: list(it.required_tags).map(String), // a tagged part only fits the ship it was made for
       baseVariant: it.is_base_variant !== false,
+      partClass: text(it.class), // "Civilian", "Military", "Industrial", "Stealth", "Competition"
       gun: null,
       missile: null,
+      comp: componentFigures(it),
     };
     if (vw) {
       const damage = vw.damage || {};
@@ -229,7 +263,11 @@
     // The wiki leaves the operator list empty when it is not known (seen on
     // remote turrets). Then the pilot's share cannot be worked out from here.
     const operatorsKnown = loadout.mounts.every((m) => m.operators.length || m.burst == null);
-    if (t.pilot && operatorsKnown) {
+    // Some records count every gun in the pilot total whoever fires it (the Hull C's crew turrets).
+    // When all the guns together match the total, the figures agree.
+    const everyGun = loadout.mounts.filter((m) => m.burst != null);
+    const allAgree = t.pilot && !t.turret && ['alpha', 'burst', 'sustained'].every((f) => t.pilot[f] == null || close(sum(everyGun, f), t.pilot[f]));
+    if (t.pilot && operatorsKnown && !allAgree) {
       for (const [field, label] of [['alpha', 'volley'], ['burst', 'burst'], ['sustained', 'sustained']]) {
         if (t.pilot[field] != null && !close(sum(pilot, field), t.pilot[field])) problems.push('Pilot ' + label + ': positions add up to ' + sum(pilot, field).toFixed(1) + ', the total says ' + t.pilot[field]);
       }
@@ -279,6 +317,39 @@
     return [...byName.values()].sort((a, b) => a.size - b.size || a.name.localeCompare(b.name));
   }
 
+  // Every shield, power plant, cooler and quantum drive, from
+  // GET /api/items?filter[classification]=Ship.Shield (and Ship.PowerPlant.Power, Ship.Cooler, Ship.QuantumDrive).
+  // Unsold parts are kept so a ship's stock part can always be looked up; parts with no figure are dropped.
+  function componentCatalogue(items) {
+    const seen = new Map();
+    for (const raw of list(items)) {
+      const c = mapItem(raw);
+      if (!c.comp || !(c.comp[MAIN_FIGURE[c.comp.kind]] > 0) || c.tags.length) continue;
+      c.description = '';
+      const key = c.comp.kind + '|' + c.size + '|' + c.name;
+      const have = seen.get(key);
+      if (!have || (!have.price && c.price)) seen.set(key, c);
+    }
+    return [...seen.values()].sort((a, b) => COMPONENT_ORDER.indexOf(a.comp.kind) - COMPONENT_ORDER.indexOf(b.comp.kind) || a.size - b.size || a.name.localeCompare(b.name));
+  }
+
+  // A component fits a slot of its own kind when the slot is editable and untagged
+  // and the part's size is inside the slot's range. Slots list sub-kinds
+  // inconsistently ("PowerPlant.$editable", or none), so only the kind is matched.
+  const componentSlotOpen = (slot) => !!(slot && slot.editable && !slot.tags.length && slot.minSize != null && slot.maxSize != null);
+  const componentFits = (slot, part, kind) => componentSlotOpen(slot) && !!part && !!part.comp && part.comp.kind === kind && !(part.tags || []).length && part.size >= slot.minSize && part.size <= slot.maxSize;
+  // Best first: the kind's main figure, then for shields the faster regeneration, then the lower price.
+  const byComponent = (a, b) => {
+    const f = MAIN_FIGURE[a.comp.kind];
+    return (b.comp[f] || 0) - (a.comp[f] || 0) || (b.comp.regen || 0) - (a.comp.regen || 0) || (a.price ? a.price.price : Infinity) - (b.price ? b.price.price : Infinity) || a.name.localeCompare(b.name);
+  };
+  // Does part a do more than part b? Price is not part of "more".
+  const outdoes = (a, b) => {
+    const f = MAIN_FIGURE[a.comp.kind];
+    const main = (a.comp[f] || 0) - ((b && b.comp && b.comp[f]) || 0);
+    return main > 0 || (main === 0 && (a.comp.regen || 0) > ((b && b.comp && b.comp.regen) || 0));
+  };
+
   // A missile fits a slot when the slot is editable and untagged, the missile is
   // not made for one ship, its size is inside the slot's range, and it is a kind
   // the slot lists. A loadout saved before slots listed their kinds falls back to
@@ -312,7 +383,7 @@
   const bySustained = (a, b) => (b.gun.sustained60 || 0) - (a.gun.sustained60 || 0) || a.name.localeCompare(b.name);
 
   const byDamage = (a, b) => (b.missile.damage || 0) - (a.missile.damage || 0) || a.name.localeCompare(b.name);
-  const asParts = (parts) => (Array.isArray(parts) ? { guns: parts, missiles: [] } : { guns: list(parts && parts.guns), missiles: list(parts && parts.missiles) });
+  const asParts = (parts) => (Array.isArray(parts) ? { guns: parts, missiles: [], components: [] } : { guns: list(parts && parts.guns), missiles: list(parts && parts.missiles), components: list(parts && parts.components) });
 
   // The ship's changeable parts: one entry per kind of gun or missile in each
   // group of identical weapon positions, in the order groupMounts() lists them.
@@ -326,7 +397,7 @@
     const soldOnly = !options || options.soldOnly !== false;
     const out = { slots: [], needsRefresh: false };
     if (!loadout || !loadout.known) return out;
-    const { guns, missiles } = asParts(parts);
+    const { guns, missiles, components } = asParts(parts);
     const index = (catalogue) => ({ byID: new Map(catalogue.map((g) => [g.uuid, g])), byName: new Map(catalogue.map((g) => [g.name, g])) });
     const known = { gun: index(guns), missile: index(missiles) };
     for (const group of groupMounts(loadout.mounts)) {
@@ -348,11 +419,25 @@
         const sold = (g) => !soldOnly || g.price;
         const candidates = !open ? [] : entry.kind === 'gun' ? guns.filter((g) => fits(slot, g) && sold(g)).sort(bySustained)
           : missiles.filter((m) => missileFits(slot, m, entry.item.kind || 'Missile.Missile') && sold(m)).sort(byDamage);
-        const noun = entry.kind === 'gun' ? 'gun' : 'missile';
-        const why = !slot ? 'The saved loadout has no slot details. Refresh it.' : !open ? (slot.tags.length ? 'This slot only takes parts made for it.' : !slot.editable ? 'This slot cannot be changed.' : 'This slot does not take ' + noun + 's.')
-          : !candidates.length ? 'No ' + noun + ' in the list fits this slot.' : '';
+                const why = !slot ? 'Press Refresh.' : !open ? 'Locked.' : !candidates.length ? 'Nothing else fits.' : '';
         out.slots.push(Object.assign(entry, { open, candidates, why }));
       }
+    }
+    // Components: identical ones in identical slots are one entry.
+    const groups = new Map();
+    for (const c of list(loadout.components)) {
+      const key = [c.kind, c.uuid || c.name, slotSignature(c.slot)].join('|');
+      if (!groups.has(key)) {
+        const fitted = components.find((p) => p.uuid === c.uuid) || components.find((p) => p.comp.kind === c.kind && p.name === c.name && p.size === c.size) || null;
+        groups.set(key, { key: c.id + '|' + (c.uuid || c.name), mountID: c.id, kind: c.kind, count: 0, item: c, fitted, slot: c.slot || null });
+      }
+      groups.get(key).count += 1;
+    }
+    for (const entry of groups.values()) {
+      const open = componentSlotOpen(entry.slot);
+      const candidates = open ? components.filter((p) => componentFits(entry.slot, p, entry.kind) && (!soldOnly || p.price)).sort(byComponent) : [];
+      const others = candidates.filter((p) => p.uuid !== entry.item.uuid && p.name !== entry.item.name);
+      out.slots.push(Object.assign(entry, { open, candidates, why: !entry.slot ? 'Press Refresh.' : !open ? 'Locked.' : !others.length ? 'Nothing else fits.' : '' }));
     }
     return out;
   }
@@ -365,7 +450,11 @@
     if (!goal.accepts || !slot.open) return null;
     const fitted = slot.fitted;
     let best;
-    if (slot.kind === 'missile') {
+    if (MAIN_FIGURE[slot.kind]) {
+      // A component: the best that fits, when it does more than the one fitted.
+      best = slot.candidates[0];
+      if (!best || (fitted && fitted.comp && !outdoes(best, fitted))) return null;
+    } else if (slot.kind === 'missile') {
       best = slot.candidates[0];
       if (!best) return null;
       const now = fitted && fitted.missile ? fitted.missile.damage : slot.item.missileDamage;
@@ -480,10 +569,11 @@
   // Returns { rows, now, next, cost, cheapestCost, unpriced, shopping, priceOf, buyRule, unranked, locked, needsRefresh, staleOffers }.
   // now and next are { alpha, burst, sustained, missiles }: gun figures summed, and the damage of every missile aboard.
   function evaluate(loadout, parts, picks, options) {
-    const { guns, missiles } = asParts(parts);
+    const { guns, missiles, components } = asParts(parts);
     const zero = () => ({ alpha: 0, burst: 0, sustained: 0, missiles: 0 });
     const out = { rows: [], now: zero(), next: zero(), cost: 0, cheapestCost: 0, unpriced: [], shopping: [], priceOf: {}, buyRule: 'cheapest', unranked: false, locked: 0, needsRefresh: false,
-      staleOffers: guns.concat(missiles).some((g) => g.price && !Array.isArray(g.offers)) };
+      staleOffers: guns.concat(missiles, components).some((g) => g.price && !Array.isArray(g.offers)),
+      shields: { stock: 0, build: 0 } };
     const found = slotsOf(loadout, parts, options);
     out.needsRefresh = found.needsRefresh;
     const add = (sum, part, payload, count) => {
@@ -500,8 +590,16 @@
       let choice = picked ? s.candidates.find((g) => g.uuid === picked) || null : null;
       if (choice && (choice.uuid === s.item.uuid || choice.name === s.item.name)) choice = null; // already fitted
       if (!s.open) out.locked += s.count;
-      add(out.now, s.fitted, s.item, s.count);
-      add(out.next, choice || s.fitted, s.item, s.count);
+      if (MAIN_FIGURE[s.kind]) {
+        // Components are not weapons. Shield health is added up on its own, for the caller to compare with the ship's figure.
+        if (s.kind === 'shield') {
+          out.shields.stock += s.count * ((s.fitted && s.fitted.comp && s.fitted.comp.hp) || 0);
+          out.shields.build += s.count * (((choice || s.fitted) && (choice || s.fitted).comp && (choice || s.fitted).comp.hp) || 0);
+        }
+      } else {
+        add(out.now, s.fitted, s.item, s.count);
+        add(out.next, choice || s.fitted, s.item, s.count);
+      }
       out.rows.push({ key: s.key, mountID: s.mountID, kind: s.kind, count: s.count, fittedName: s.item.name, fitted: s.fitted, item: s.item, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why });
       if (choice) wanted.push({ gun: choice, count: s.count });
     }
@@ -517,7 +615,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, GOALS, slotsOf, goalChoice, picksFor, shop, evaluate, recommend };
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;
