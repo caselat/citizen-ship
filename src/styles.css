@@ -382,3 +382,7 @@ h3.group.on-plain { color: var(--dim); }
 h2.part-title { margin: 28px 0 12px; }
 .reco .muted.small { line-height: 1.45; }
 .reco .btn.back { color: #f8f8f8; }
+table.fleet { table-layout: fixed; width: 100%; }
+table.fleet td, table.fleet th { overflow: hidden; text-overflow: ellipsis; }
+.slots { margin-top: 6px; }
+.slots .slot:first-child { border-top: 0; }

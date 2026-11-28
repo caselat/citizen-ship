@@ -584,8 +584,7 @@
 
     const built = buildPlans();
     if (built.empty) {
-      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>Nothing to plan yet</strong>' + esc(built.empty) +
-        '<div class="row" style="margin-top:16px"><button class="btn light" data-action="tab" data-id="jobs">Go to Jobs</button></div></div></div>';
+      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>Nothing to plan yet</strong>' + esc(built.empty) + '</div></div>';
     }
 
     const best = built.plans[0];
@@ -715,13 +714,21 @@
 
   // ---- Jobs: every contract you have added ------------------------------------------------
 
-  function viewJobs(scored) {
+  // Deliveries: add jobs at the top, the plan (or the run in progress) next, then the list of jobs.
+  function viewDeliveries(scored) {
+    const jobs = viewJobs(scored, true);
+    if (!scored.length) return jobs.bar + jobs.body; // nothing to plan until there is a job
+    return jobs.bar + viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body;
+  }
+
+  function viewJobs(scored, parts) {
+    const together = (top, body) => (parts ? { bar: top, body } : top + body);
     const bar =
       '<div class="row" style="margin-bottom:10px"><button class="btn light" data-action="paste">Paste screenshot</button>' +
       '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Add by hand</button>' +
       (scored.length ? '<button class="btn quiet push" data-action="clear-contracts">Clear all</button>' : '') + '</div>';
     if (!scored.length) {
-      return bar + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>';
+      return together(bar, '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>');
     }
 
     const cards = scored
@@ -773,7 +780,7 @@
         return html + '</div>';
       })
       .join('');
-    return bar + '<div class="stack">' + cards + '</div>';
+    return together(bar, '<div class="stack">' + cards + '</div>');
   }
 
   // ---- Fleet --------------------------------------------------------------------------------
@@ -785,9 +792,9 @@
     const ships = state.ships.filter((s) => (!ui.ownedOnly || owned.has(s.id)) && (!query || s.name.toLowerCase().includes(query)));
     if (!ships.length) return '<div class="empty">' + (state.ships.length ? 'No ships match.' : 'No ships yet. Choose Sync now in Settings while online.') + '</div>';
     return (
-      '<table><thead><tr><th>Mine</th><th>Ship</th><th class="num">Cargo SCU</th><th class="num">Largest box</th></tr></thead><tbody>' +
+      '<table class="fleet">' + cols([10, 54, 18, 18]) + '<thead><tr><th>Owned</th><th>Ship</th><th class="num">Cargo SCU</th><th class="num">Largest box</th></tr></thead><tbody>' +
       ships.map((s) =>
-        '<tr><td><input type="checkbox" aria-label="Mine: ' + esc(s.name) + '" data-own="' + esc(s.id) + '"' + (owned.has(s.id) ? ' checked' : '') + '></td>' +
+        '<tr><td><input type="checkbox" aria-label="Owned: ' + esc(s.name) + '" data-own="' + esc(s.id) + '"' + (owned.has(s.id) ? ' checked' : '') + '></td>' +
         '<td>' + esc(s.name) + (fresh.has(s.id) ? '<span class="chip green">New</span>' : '') + (s.notes ? '<div class="muted small">' + esc(s.notes) + '</div>' : '') + '</td>' +
         '<td class="num">' + fmt(s.cargoCapacity) + '</td><td class="num">' + (s.maxContainerSCU == null ? 'n/a' : esc(s.maxContainerSCU) + ' SCU') + '</td>' +
         '</tr>'
@@ -809,7 +816,7 @@
       '<div class="bento">' + tiles + '</div>' +
       '<div class="tile section"><div class="row"><h2>All ships</h2>' +
       '<input type="search" id="fleet-search" placeholder="Search" value="' + esc(ui.fleetSearch) + '" style="width:220px;margin-left:10px">' +
-      '<label class="inline small"><input type="checkbox" id="owned-only"' + (ui.ownedOnly ? ' checked' : '') + '> Mine only</label>' +
+      '<label class="inline small"><input type="checkbox" id="owned-only"' + (ui.ownedOnly ? ' checked' : '') + '> Owned only</label>' +
       '<span class="muted small push">' + state.ships.length + ' ships</span></div>' +
       '<div class="fleet-list" id="fleet-list">' + fleetRows() + '</div>' +
       '</div>'
@@ -1093,19 +1100,38 @@
     buildCtx = ctx;
     const t = lo.totals || {};
     const stockGuns = ['alpha', 'burst', 'sustained'].reduce((sum, f) => Object.assign(sum, { [f]: ((t.pilot && t.pilot[f]) || 0) + ((t.turret && t.turret[f]) || 0) }), {});
-    const now = ctx.ready ? ctx.r.now : { sustained: stockGuns.sustained, burst: stockGuns.burst, missiles: t.missileDamage || 0 };
+    const now = ctx.ready ? ctx.r.now : { sustained: stockGuns.sustained, burst: stockGuns.burst, alpha: stockGuns.alpha, missiles: t.missileDamage || 0 };
     const next = ctx.ready ? ctx.r.next : now;
     // The app's own cross-check goes to the developer console, not the screen.
     loadout.check(lo).forEach((line) => console.warn('Loadout check, ' + name + ': ' + line));
     const hasWeapons = lo.mounts.length > 0;
-    // Shields: the ship's own figure. A swap is shown as a new total only when the stock shields add up to that figure.
-    const sh = ctx.ready ? ctx.r.shields : null;
-    const shipShield = lo.shield && lo.shield.hp != null ? lo.shield.hp : null;
-    const addsUp = sh && shipShield != null && Math.abs(sh.stock - shipShield) <= shipShield * 0.01;
-    const shieldSwapped = ctx.ready && ctx.r.rows.some((row) => row.kind === 'shield' && row.choice);
-    const shieldTile = shipShield == null ? stat('ink', 'Shields', '-', '')
-      : addsUp ? stat('ink', 'Shields', short(sh.build), shieldSwapped && sh.build === sh.stock ? 'Same as stock' : versus(sh.stock, sh.build))
-        : stat('ink', 'Shields', short(shipShield), shieldSwapped ? 'Stock figure' : 'Stock');
+    // Component figures, from the parts fitted. Shields and cooling add up across parts (Erkul shows the same
+    // totals on the M80 and the Hull C). Power does not add up to a ship's own figure, so it is shown per plant.
+    const compTiles = (() => {
+      if (!ctx.ready) return '';
+      const of = (kind) => ctx.r.rows.filter((row) => row.kind === kind);
+      const fig = (part, f) => (part && part.comp && part.comp[f] != null ? part.comp[f] : null);
+      const total = (kind, f, pick) => { const rows = of(kind); if (!rows.length) return null; let sum = 0; for (const row of rows) { const v = fig(pick(row), f); if (v == null) { if (pick(row)) return null; continue; } sum += v * row.count; } return sum; };
+      const each = (kind, f, pick) => { const vals = of(kind).map((row) => fig(pick(row), f)).filter((v) => v != null); return vals.length ? [Math.min(...vals), Math.max(...vals)] : null; };
+      const stock = (row) => row.fitted;
+      const build = (row) => row.choice || row.fitted;
+      const tile = (label, now, next, show) => stat('ink', label, next == null ? '-' : show(next), next == null ? '' : !now ? (next ? 'Was empty' : '') : versus(now, next));
+      const powerNow = each('power', 'power', stock);
+      const powerNext = each('power', 'power', build);
+      const range = (r) => (r[0] === r[1] ? fmt(r[0]) : fmt(r[0]) + ' to ' + fmt(r[1]));
+      const speedNow = each('quantum', 'speed', stock);
+      const speedNext = each('quantum', 'speed', build);
+      // A shield swap can leave the health the same and change how fast it comes back, so the tile says both.
+      const hpNow = total('shield', 'hp', stock);
+      const hpNext = total('shield', 'hp', build);
+      const regenNow = total('shield', 'regen', stock);
+      const regenNext = total('shield', 'regen', build);
+      const shieldSub = hpNext == null ? '' : !hpNow ? (hpNext ? 'Was empty' : '') : hpNext !== hpNow || regenNext == null || !regenNow || regenNext === regenNow ? versus(hpNow, hpNext) : 'Regains ' + fmt(regenNext) + ' a second, ' + versus(regenNow, regenNext).toLowerCase();
+      return stat('ink', 'Shields', hpNext == null ? '-' : short(hpNext), shieldSub) +
+        stat('ink', 'Power, per plant', powerNext ? range(powerNext) : '-', powerNext && powerNow ? versus(powerNow[1], powerNext[1]) : '') +
+        tile('Cooling', total('cooler', 'cooling', stock), total('cooler', 'cooling', build), fmt) +
+        stat('ink', 'Quantum speed', speedNext ? fmt(speedNext[1] / 1e6) + '<small>Mm/s</small>' : '-', speedNext && speedNow ? versus(speedNow[1], speedNext[1]) : '');
+    })();
     const componentRows = ctx.ready ? ctx.r.rows.filter((row) => KIND_SPEC[row.kind] && row.kind !== 'gun' && row.kind !== 'missile') : [];
     const componentsHTML = lo.components === undefined || (ctx.ready && !state.components.length) || !ctx.ready
       ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see components.</p>'
@@ -1115,12 +1141,12 @@
       '<div class="bento">' +
       stat('ink', 'Guns, sustained per second', hasWeapons ? fmt(next.sustained) : '-', hasWeapons ? versus(now.sustained, next.sustained) : '') +
       stat('ink', 'Guns, burst per second', hasWeapons ? fmt(next.burst) : '-', hasWeapons ? versus(now.burst, next.burst) : '') +
+      stat('ink', 'Guns, per volley', hasWeapons && next.alpha ? fmt(next.alpha) : '-', hasWeapons && next.alpha ? versus(now.alpha, next.alpha) : '') +
       stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') +
-      shieldTile +
-      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + '</h2><span class="muted small push">Click a line for more.</span></div>' +
-      '<h3 class="group">Weapons</h3>' +
-      (hasWeapons ? '<div class="slots">' + loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') +
-      '<h3 class="group">Components</h3>' + componentsHTML + '</div>' +
+      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
+      (hasWeapons ? '<div class="slots">' + loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' +
+      compTiles +
+      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
       shoppingHTML(ctx) +
       '<div class="tile outline span-4"><details class="fold"><summary>Notes and what the words mean</summary><ul class="reasons" style="max-width:86ch">' +
       '<li><b>Pilot, Gunner, Crew:</b> who fires a weapon. A gunner sits in the turret; crew fire it from a station.</li>' +
@@ -1135,7 +1161,7 @@
       '<li><b>Energy and ballistic:</b> energy guns fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
       '<li><b>Homes on:</b> what a missile tracks to find its target.</li>' +
       '<li><b>Class and grade:</b> the game\'s own labels for a part. Grade A is the highest.</li>' +
-      '<li><b>Shields tile:</b> the ship\'s own figure. It follows your shield swaps only on ships where the stock shields add up to that figure.</li>' +
+      '<li><b>Component figures:</b> shields and cooling are the fitted parts added up. Power is shown per plant, because a ship\'s usable power is not the plants added together.</li>' +
       '<li><b>Data:</b> figures, prices and shops are from api.star-citizen.wiki' + (lo.version ? ', game data ' + esc(lo.version) : '') + '. Prices are UEX listings copied by the wiki.</li></ul></details></div>' +
       '</div>'
     );
@@ -1221,10 +1247,10 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', state.run ? 'Run' : 'Plan'], ['jobs', 'Jobs'], ['loadout', 'Loadout'], ['settings', 'Settings']];
+    const tabs = [['plan', 'Deliveries'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewPlan, jobs: viewJobs, loadout: viewLoadout, settings: viewSettings };
+    const views = { plan: viewDeliveries, loadout: viewLoadout, settings: viewSettings };
     $('#view').innerHTML = views[ui.tab](scored);
     $('#status').textContent = ui.status;
   }
@@ -1447,7 +1473,7 @@
       setStatus('Job added');
     }
     closeDraft();
-    ui.tab = 'jobs';
+    ui.tab = 'plan';
     save();
     render();
   }
@@ -1525,7 +1551,7 @@
         added++;
       }
       save();
-      ui.tab = 'jobs';
+      ui.tab = 'plan';
       const readers = [...new Set(result.results.filter((one) => one.ok).map((one) => one.engine))].join(' and ');
       setStatus('Added ' + added + ' of ' + result.results.length + ' screenshots as offers' + (readers ? ', read with ' + readers : '') + '.' +
         (result.notRead ? ' ' + result.notRead + ' more were not read: 20 at a time is the limit.' : '') + (finishedJobs ? ' ' + finishedJobs + ' already delivered, not added.' : '') + (notContracts ? ' ' + notContracts + ' not a contract, not added.' : '') + ' Check the fields on each card.');
@@ -1973,13 +1999,13 @@
     window.scrollTo(0, document.body.scrollHeight); await shot('2-plan-lower'); window.scrollTo(0, 0);
     state.contracts.forEach((c) => { if (c.status !== 'available') c.status = 'completed'; }); actions['demo-add']();
     const routeTile = document.querySelector('.tile.ink'); if (routeTile) { window.scrollTo(0, routeTile.offsetTop - 70); await shot('2b-route'); window.scrollTo(0, 0); }
-    ui.tab = 'jobs'; render(); await shot('3-jobs');
+    ui.tab = 'plan'; render(); await shot('3-jobs');
     if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); await shot('4-jobs-why'); ui.open.clear(); }
     ui.tab = 'settings'; render(); await shot('7-settings');
     { const title = document.querySelector('h2.part-title'); if (title) { title.scrollIntoView(); window.scrollBy(0, -70); await shot('7g-fleet-in-settings'); const box = document.getElementById('fleet-search'); if (box) { box.value = 'huge'; box.dispatchEvent(new Event('input', { bubbles: true })); await shot('7h-fleet-search'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); } window.scrollTo(0, 0); } }
     window.scrollTo(0, 260); await shot('7a-settings-colours');
     state.colours = { plan: '#1d1a5c', money: '#b7ff3c', lists: '#2f4f4f' }; render(); window.scrollTo(0, 260); await shot('7b-settings-my-colours'); ui.tab = 'plan'; render(); window.scrollTo(0, 0); await shot('7c-plan-my-colours');
-    ui.tab = 'jobs'; render(); await shot('7d-jobs-my-colours');
+    ui.tab = 'plan'; render(); await shot('7d-jobs-my-colours');
     state.colours = {}; ui.tab = 'settings'; render();
     // The picker itself: dragging previews, letting go saves.
     const swatch = document.querySelector('[data-colour="next"]');
@@ -2006,7 +2032,7 @@
         'Deliver 0/3 SCU of Waste to TEST Gamm', 'Collect Scrap from TEST Alpha Station.', 'Deliver 0/2 SCU of Scrap to Mystery Depot.'];
       const draft = parser.parse(text.map((t, i) => ({ text: t, x: 0.6, y: 0.1 + i * 0.03, w: 0.3, h: 0.02 })));
       tidyDraftLocations(draft); openDraft(draft, { engine: 'self-test text', seconds: 0.1 }); await shot('8b-draft-rows'); closeDraft();
-      const mine = state.contracts.length; openDraft(draft, {}); saveDraft(); setStatus('Self-test: saved rows = ' + JSON.stringify((state.contracts[mine] || {}).lines)); ui.tab = 'jobs'; render(); await shot('8c-saved');
+      const mine = state.contracts.length; openDraft(draft, {}); saveDraft(); setStatus('Self-test: saved rows = ' + JSON.stringify((state.contracts[mine] || {}).lines)); ui.tab = 'plan'; render(); await shot('8c-saved');
     }
     ui.tab = 'plan'; actions['run-start']();
     if (state.run) { actions['run-stop']('0'); if (state.run.steps[1]) state.run.steps[1].actions[0].done = true; syncRunProgress(); render(); }
