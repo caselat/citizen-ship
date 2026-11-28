@@ -700,17 +700,17 @@
   "places": 1
  },
  {
-  "id": "dbd603",
+  "id": "800bd3",
   "file": "src/app.js",
   "section": "viewPlan",
-  "text": "Fly your accepted job",
+  "text": "Take your accepted job",
   "places": 1
  },
  {
-  "id": "776e8a",
+  "id": "746189",
   "file": "src/app.js",
   "section": "viewPlan",
-  "text": "Fly your",
+  "text": "Take your",
   "places": 1
  },
  {
@@ -756,10 +756,10 @@
   "places": 1
  },
  {
-  "id": "62ef7f",
+  "id": "42d137",
   "file": "src/app.js",
   "section": "viewPlan",
-  "text": "Fullest the hold gets",
+  "text": "Cargo capacity",
   "places": 1
  },
  {
@@ -5100,13 +5100,6 @@
   "file": "src/index.html",
   "section": "page",
   "text": "Citizen-Ship",
-  "places": 1
- },
- {
-  "id": "818444",
-  "file": "src/index.html",
-  "section": "page",
-  "text": "Casey Latiolais",
   "places": 1
  }
 ]
