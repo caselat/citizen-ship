@@ -7,10 +7,10 @@
   "places": 1
  },
  {
-  "id": "8d16e6",
+  "id": "c1b34d",
   "file": "src/app.js",
   "section": "stationIDForName",
-  "text": "Not matched to a known location, so travel time is unknown.",
+  "text": "Not matched to a known location, travel time unknown.",
   "places": 1
  },
  {
@@ -35,10 +35,10 @@
   "places": 1
  },
  {
-  "id": "78ee73",
+  "id": "766483",
   "file": "src/app.js",
   "section": "missingDistanceReason",
-  "text": "Needs a pick up and a drop off.",
+  "text": "Needs pick up and a drop off.",
   "places": 1
  },
  {
@@ -91,10 +91,10 @@
   "places": 1
  },
  {
-  "id": "604948",
+  "id": "dd2d2f",
   "file": "src/app.js",
   "section": "buildPlans",
-  "text": "No active contracts. Add offers from the Queue tab first.",
+  "text": "No active contracts.",
   "places": 1
  },
  {
@@ -266,10 +266,10 @@
   "places": 1
  },
  {
-  "id": "0bee95",
+  "id": "910362",
   "file": "src/app.js",
   "section": "herePicker",
-  "text": "I am in",
+  "text": "System",
   "places": 1
  },
  {
@@ -357,10 +357,10 @@
   "places": 2
  },
  {
-  "id": "cd5e0f",
+  "id": "09196c",
   "file": "src/app.js",
   "section": "viewPlan",
-  "text": "Tune the plan",
+  "text": "Tune",
   "places": 1
  },
  {
@@ -420,17 +420,17 @@
   "places": 1
  },
  {
-  "id": "2fadd0",
+  "id": "d8edc5",
   "file": "src/app.js",
   "section": "viewPlan",
-  "text": "Yes, still here",
+  "text": "Yes",
   "places": 1
  },
  {
-  "id": "b0f95f",
+  "id": "342295",
   "file": "src/app.js",
   "section": "viewPlan",
-  "text": "No, I have moved",
+  "text": "No",
   "places": 1
  },
  {
@@ -469,10 +469,10 @@
   "places": 1
  },
  {
-  "id": "8ea7a6",
+  "id": "d71892",
   "file": "src/app.js",
   "section": "viewPlan",
-  "text": "Left out",
+  "text": "Ignored",
   "places": 2
  },
  {
@@ -854,10 +854,10 @@
   "places": 1
  },
  {
-  "id": "3de2b2",
+  "id": "2790fe",
   "file": "src/app.js",
   "section": "viewJobs",
-  "text": "Add by hand",
+  "text": "Manual",
   "places": 1
  },
  {
@@ -5096,17 +5096,17 @@
   "places": 1
  },
  {
-  "id": "01f0ac",
+  "id": "503470",
   "file": "src/index.html",
   "section": "page",
-  "text": "Citizen Ship",
+  "text": "Citizen-Ship",
   "places": 1
  },
  {
-  "id": "b4e650",
+  "id": "818444",
   "file": "src/index.html",
   "section": "page",
-  "text": "Hauling",
+  "text": "Casey Latiolais",
   "places": 1
  }
 ]

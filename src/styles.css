@@ -132,12 +132,17 @@ h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .push { margin-left: auto; }
 
 select, input[type=text], input[type=number], input[type=search] {
-  background: var(--field); border: 1px solid var(--rule); padding: 8px 12px; color: var(--text); min-width: 0;
+  background-color: var(--field); border: 1px solid var(--rule); padding: 8px 12px; color: var(--text); min-width: 0;
 }
-select { padding-right: 28px; }
-.filters select, .filters input { background: var(--plain); border-color: transparent; }
-.tile .filters select, .tile .filters input { background: var(--field); border-color: var(--rule); }
-.on-colour select, .tile.fog select { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); border-color: transparent; }
+/* The app draws its own arrow, so it sits a set distance from the edge on every system. */
+select { appearance: none; -webkit-appearance: none; font: inherit; font-size: 14px; padding-right: 38px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 19px) 50%, calc(100% - 14px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+/* In a row of controls, dropdowns, boxes and buttons are one height. */
+.filters select, .filters input, .filters .btn { height: 40px; box-sizing: border-box; }
+.filters select, .filters input { background-color: var(--plain); border-color: transparent; }
+.tile .filters select, .tile .filters input { background-color: var(--field); border-color: var(--rule); }
+.on-colour select, .tile.fog select { background-color: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); border-color: transparent; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green); }
 .on-colour input[type=checkbox], .tile.red input[type=checkbox] { accent-color: var(--ink); }
 
@@ -214,7 +219,7 @@ html[data-ground="dark"] .tile.ink { background: #000; outline: 1px solid #222; 
 .job .facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; margin-top: 10px; align-items: center; }
 .job .facts b { font-weight: 600; }
 .job .tools { display: flex; align-items: center; gap: 2px; justify-content: flex-end; margin-top: 6px; }
-.job .tools select { padding: 5px 26px 5px 10px; font-size: 13px; }
+.job .tools select { padding: 5px 32px 5px 10px; font-size: 13px; background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; }
 .job .full { grid-column: 1 / -1; }
 .why { margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); }
 .why table td { padding: 5px 12px 5px 0; }

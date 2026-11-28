@@ -181,7 +181,7 @@
     const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'station';
     let id = slug;
     for (let n = 2; state.stations.some((s) => s.id === id); n++) id = slug + '-' + n;
-    state.stations.push({ id, name: raw, hasExternalCargo: null, riskLevel: 0, notes: 'Not matched to a known location, so travel time is unknown.' });
+    state.stations.push({ id, name: raw, hasExternalCargo: null, riskLevel: 0, notes: 'Not matched to a known location, travel time unknown.' });
     return id;
   }
 
@@ -291,7 +291,7 @@
       .filter((s) => !s || !s.locationID)
       .map((s) => (s ? s.name : 'unknown'));
     if (unmatched.length) return 'No known location matches: ' + [...new Set(unmatched)].join(', ') + '. Edit the contract to correct the name.';
-    if (scoring.routeStopIDs(contract).length < 2) return 'Needs a pick up and a drop off.';
+    if (scoring.routeStopIDs(contract).length < 2) return 'Needs pick up and a drop off.';
     return 'No position or jump route is known between these locations.';
   }
 
@@ -375,7 +375,7 @@
     const live = state.contracts.filter((c) => !FINISHED.has(c.status));
     let ships = activeShips().filter((s) => s.cargoCapacity > 0 && s.isSpaceship !== false && (!s.productionStatus || s.productionStatus === 'flight-ready')).map(withShipFlags);
     if (state.selectedShipID !== 'auto') ships = ships.filter((s) => s.id === state.selectedShipID);
-    if (!live.length) return { empty: 'No active contracts. Add offers from the Queue tab first.' };
+    if (!live.length) return { empty: 'No active contracts.' };
     if (!ships.length) return { empty: 'No cargo ship to plan with. Sync data and tick your ships in Settings, under Fleet.' };
     if (ships.length > MAX_PLAN_SHIPS) return { empty: 'Planning compares up to ' + MAX_PLAN_SHIPS + ' ships. Tick the ships you own in Settings, under Fleet, or pick one ship above.' };
     const start = state.currentLocationID !== 'auto' && stationHasPosition(state.currentLocationID) ? state.currentLocationID : null;
@@ -518,7 +518,7 @@
     const opt = (value, label, selected) => '<option value="' + esc(value) + '"' + (selected ? ' selected' : '') + '>' + esc(label) + '</option>';
     const atID = path ? station.locationID : '';
 
-    let html = '<label>I am in<select data-here="system">' + opt('', 'Not set', !here.system) +
+    let html = '<label>System<select data-here="system">' + opt('', 'Not set', !here.system) +
       locations.systemsOf(state.locations).map((s) => opt(s, systemLabel(s), s === here.system)).join('') + '</select></label>';
     if (!here.system) return html;
 
@@ -570,7 +570,7 @@
       '<label>Ship<select data-bind="selectedShipID">' + options(shipOptions, state.selectedShipID) + '</select></label>' +
       herePicker() +
       '</div>' +
-      '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune the plan</summary><div class="filters" style="margin-top:8px">' +
+      '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune</summary><div class="filters" style="margin-top:8px">' +
       '<label>How picky<select data-bind="planStyle">' +
       options([['best', 'Only the best rate'], ['balanced', 'Balanced'], ['everything', 'Everything that fits']], state.planStyle) + '</select></label>' +
       '<label>My minutes at an external elevator<input type="number" min="0" max="120" data-bind="minutesExternalStop" value="' + esc(state.minutesExternalStop) + '"></label>' +
@@ -585,7 +585,7 @@
     }
     const stillHere = hereStale()
       ? '<div class="tile outline" style="margin-bottom:12px"><div class="row" style="gap:12px;align-items:center"><span>Are you still at <strong>' + esc(stationName(state.currentLocationID)) + '</strong>?</span>' +
-        '<button class="btn small light" data-action="here-yes">Yes, still here</button><button class="btn small" data-action="here-no">No, I have moved</button></div></div>'
+        '<button class="btn small light" data-action="here-yes">Yes</button><button class="btn small" data-action="here-no">No</button></div></div>'
       : '';
 
     const built = buildPlans();
@@ -607,7 +607,7 @@
 
     if (!best.ok) {
       return controls + stillHere + '<div class="bento"><div class="tile red hero span-2 on-colour"><div class="label">No workable plan</div><p class="headline" style="font-size:44px">' + esc(best.reason) + '</p><div></div></div>' +
-        '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div></div>';
+        '<div class="tile span-2"><h2>Ignored</h2>' + leftOut(best) + '</div></div>';
     }
 
     const timed = (Number(state.minutesExternalStop) || 0) + (Number(state.minutesHangarStop) || 0) > 0;
@@ -713,7 +713,7 @@
       '<div class="tile fog span-2 on-colour"><h2>' + (best.acceptIDs.length ? 'Take these' : 'Your jobs') + '</h2><ul class="list">' +
       best.acceptIDs.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits) })).join('') +
       kept.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits), note: best.acceptIDs.length ? 'Already accepted' : '' })).join('') + '</ul></div>' +
-      '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div>' +
+      '<div class="tile span-2"><h2>Ignored</h2>' + leftOut(best) + '</div>' +
       '</div>' + compare
     );
   }
@@ -731,7 +731,7 @@
     const together = (top, body) => (parts ? { bar: top, body } : top + body);
     const bar =
       '<div class="row" style="margin-bottom:10px"><button class="btn light" data-action="paste">Paste screenshot</button>' +
-      '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Add by hand</button>' +
+      '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Manual</button>' +
       (scored.length ? '<button class="btn quiet push" data-action="clear-contracts">Clear all</button>' : '') + '</div>';
     if (!scored.length) {
       return together(bar, '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>');
