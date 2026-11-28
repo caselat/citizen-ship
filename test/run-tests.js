@@ -967,18 +967,98 @@ test('M80, most damage over time: the best sustained gun for each slot, costed a
   assert.strictEqual(r.cost, 2 * 121735 + 2 * 54105);
   assert.deepStrictEqual(r.shopping.map((v) => [v.place, v.subtotal, v.items.length]), [['Orison', 351680, 2]]);
 });
-test('M80, other goals: each follows its one rule', () => {
+test('M80, the goals: most damage from any gun, from energy guns, from ballistic guns, or left stock', () => {
   const names = (goal, options) => loadout.recommend(loadouts.M80, loadouts.GUNS, goal, options).rows.map((row) => row.choice && row.choice.name);
-  assert.deepStrictEqual(names('noammo'), ['M6A Cannon', 'M7A Cannon']);
-  assert.deepStrictEqual(names('burst'), ['AD4B Ballistic Gatling', 'Deadbolt V Cannon']);
-  // The fitted repeaters already tie for the fastest shots in their sizes, so nothing is bought.
-  assert.deepStrictEqual(names('fast'), [null, null]);
-  assert.deepStrictEqual(names('cheap'), ['AD4B Ballistic Gatling', 'AD5B Ballistic Gatling']);
+  assert.deepStrictEqual(loadout.GOALS.map((g) => g.id), ['stock', 'sustained', 'energy', 'ballistic']);
+  assert.deepStrictEqual(names('stock'), [null, null]);
+  assert.deepStrictEqual(names('energy'), ['M6A Cannon', 'M7A Cannon']);
+  assert.deepStrictEqual(names('ballistic'), ['AD4B Ballistic Gatling', 'AD5B Ballistic Gatling']);
+  // In this data energy guns never carry rounds and ballistic guns always do.
+  assert.ok(loadouts.GUNS.every((g) => g.gun.damageType !== 'energy' || g.gun.rounds == null));
+  assert.ok(loadouts.GUNS.every((g) => g.gun.damageType !== 'physical' || g.gun.rounds > 0));
   // Distortion guns never win a damage goal, and unsold guns only appear when asked for.
-  const everything = loadout.recommend(loadouts.M80, loadouts.GUNS, 'burst', { soldOnly: false });
+  const everything = loadout.recommend(loadouts.M80, loadouts.GUNS, 'sustained', { soldOnly: false });
   assert.ok(everything.rows.every((row) => !row.choice || row.choice.gun.damageType !== 'distortion'));
-  assert.deepStrictEqual(everything.rows.map((row) => row.choice.name), ['AD4B Ballistic Gatling', 'Slayer Cannon']);
-  assert.deepStrictEqual(everything.unpriced, ['Slayer Cannon']);
+  assert.ok(everything.rows[1].candidates.some((g) => g.name === 'Slayer Cannon'));
+  assert.ok(!loadout.recommend(loadouts.M80, loadouts.GUNS, 'sustained').rows[1].candidates.some((g) => g.name === 'Slayer Cannon'));
+});
+test('a goal keeps a fitted gun of the right kind unless the swap does more damage', () => {
+  // Fitted with the best energy guns already: the energy goal buys nothing, the ballistic goal still swaps.
+  const lo = JSON.parse(JSON.stringify(loadouts.M80));
+  const m6a = loadouts.GUNS.find((g) => g.name === 'M6A Cannon');
+  const m7a = loadouts.GUNS.find((g) => g.name === 'M7A Cannon');
+  lo.mounts.forEach((m) => m.items.forEach((i) => {
+    if (i.name === 'CF-447 Rhino Repeater') Object.assign(i, { uuid: m6a.uuid, name: m6a.name });
+    if (i.name === 'CF-557 Galdereen Repeater') Object.assign(i, { uuid: m7a.uuid, name: m7a.name });
+  }));
+  assert.deepStrictEqual(loadout.recommend(lo, loadouts.GUNS, 'energy').rows.map((row) => row.choice), [null, null]);
+  assert.deepStrictEqual(loadout.recommend(lo, loadouts.GUNS, 'ballistic').rows.map((row) => row.choice.name), ['AD4B Ballistic Gatling', 'AD5B Ballistic Gatling']);
+});
+test('trying guns by hand: any gun that fits can be picked for a slot, and the totals follow', () => {
+  const slots = loadout.slotsOf(loadouts.M80, loadouts.GUNS).slots;
+  assert.deepStrictEqual(slots.map((s) => [s.count, s.item.name, s.candidates.length]), [[2, 'CF-447 Rhino Repeater', 9], [2, 'CF-557 Galdereen Repeater', 7]]);
+  // Candidates are listed with the most sustained damage first.
+  assert.deepStrictEqual(slots[0].candidates.slice(0, 2).map((g) => g.name), ['AD4B Ballistic Gatling', 'Revenant Gatling']);
+  const uuid = (name) => loadouts.GUNS.find((g) => g.name === name).uuid;
+  // Two Attrition-4 in the size 4 slots, two AD5B in the size 5 slots.
+  const r = loadout.evaluate(loadouts.M80, loadouts.GUNS, { [slots[0].key]: uuid('Attrition-4 Repeater'), [slots[1].key]: uuid('AD5B Ballistic Gatling') });
+  assert.ok(Math.abs(r.next.alpha - (2 * 100 + 2 * 102.5)) < 0.01);
+  assert.ok(Math.abs(r.next.burst - (2 * 583.3 + 2 * 1537.5)) < 0.01);
+  assert.ok(Math.abs(r.next.sustained - (2 * 402.8 + 2 * 1273.8)) < 0.01);
+  assert.strictEqual(r.cost, 2 * 116665 + 2 * 121735);
+  // One slot picked, the other left stock.
+  const half = loadout.evaluate(loadouts.M80, loadouts.GUNS, { [slots[1].key]: uuid('AD5B Ballistic Gatling') });
+  assert.deepStrictEqual(half.rows.map((row) => row.choice && row.choice.name), [null, 'AD5B Ballistic Gatling']);
+  assert.ok(Math.abs(half.next.sustained - (2 * 414.5 + 2 * 1273.8)) < 0.01);
+  // A size 5 gun picked for a size 4 slot, or the gun already fitted, changes nothing.
+  const wrong = loadout.evaluate(loadouts.M80, loadouts.GUNS, { [slots[0].key]: uuid('AD5B Ballistic Gatling'), [slots[1].key]: slots[1].item.uuid });
+  assert.deepStrictEqual(wrong.rows.map((row) => row.choice), [null, null]);
+  assert.strictEqual(wrong.cost, 0);
+});
+test('where to buy: cheapest shop by default, nearest place when you say where you are', () => {
+  const from = (id) => (placeID) => locations.distanceBetween(id, placeID, loadouts.LOCATIONS, loadouts.JUMPS);
+  const stops = (r) => r.shopping.map((v) => [v.place, v.system, v.jumps, v.subtotal]);
+  // Cheapest: both laser cannons are cheapest at Pyro Gateway in Stanton.
+  const cheap = loadout.recommend(loadouts.M80, loadouts.GUNS, 'energy');
+  assert.strictEqual(cheap.buyRule, 'cheapest');
+  assert.deepStrictEqual(stops(cheap), [['Pyro Gateway', 'Stanton', null, 2 * 160626 + 2 * 361409]]);
+  // Nearest from Area18: CenterMass at Area18 sells both, at a higher price. The extra is reported.
+  const near = loadout.recommend(loadouts.M80, loadouts.GUNS, 'energy', { buy: 'nearest', distanceTo: from('c6535844') });
+  assert.strictEqual(near.buyRule, 'nearest');
+  assert.deepStrictEqual(stops(near), [['Area18', 'Stanton', 0, 2 * 176093 + 2 * 396209]]);
+  assert.strictEqual(near.cost - near.cheapestCost, 100534);
+  // From Ruin Station in Pyro and from Levski in Nyx, a shop in the same system wins over one a jump away.
+  // Each system has its own Stanton Gateway, and they are kept apart.
+  assert.deepStrictEqual(stops(loadout.recommend(loadouts.M80, loadouts.GUNS, 'energy', { buy: 'nearest', distanceTo: from('1c585a2e') })).map((v) => v.slice(0, 3)), [['Stanton Gateway', 'Pyro', 0]]);
+  assert.deepStrictEqual(stops(loadout.recommend(loadouts.M80, loadouts.GUNS, 'energy', { buy: 'nearest', distanceTo: from('468d4102') })).map((v) => v.slice(0, 3)), [['Stanton Gateway', 'Nyx', 0]]);
+  // No one place sells an Attrition-4 and an AD5B, so each is bought at its own nearest shop, nearest first.
+  const slots = loadout.slotsOf(loadouts.M80, loadouts.GUNS).slots;
+  const uuid = (name) => loadouts.GUNS.find((g) => g.name === name).uuid;
+  const mixed = loadout.evaluate(loadouts.M80, loadouts.GUNS, { [slots[0].key]: uuid('Attrition-4 Repeater'), [slots[1].key]: uuid('AD5B Ballistic Gatling') }, { buy: 'nearest', distanceTo: from('567f92d7') });
+  assert.deepStrictEqual(mixed.shopping.map((v) => [v.place, v.items[0].name]), [['Orison', 'AD5B Ballistic Gatling'], ['Lorville', 'Attrition-4 Repeater']]);
+  assert.strictEqual(mixed.shopping[0].distance, 0);
+  // Where you are has no starmap position: fall back to cheapest and say so.
+  const lost = loadout.recommend(loadouts.M80, loadouts.GUNS, 'energy', { buy: 'nearest', distanceTo: () => null });
+  assert.deepStrictEqual([lost.buyRule, lost.unranked], ['cheapest', true]);
+  assert.deepStrictEqual(stops(lost), stops(cheap));
+});
+test('a gun list saved before every shop offer was kept still prices a build, and asks for a refresh', () => {
+  const old = loadouts.GUNS.map((g) => { const copy = Object.assign({}, g); delete copy.offers; return copy; });
+  const r = loadout.recommend(loadouts.M80, old, 'sustained', { buy: 'nearest', distanceTo: () => ({ distance: 1, jumps: 0 }) });
+  assert.strictEqual(r.staleOffers, true);
+  assert.strictEqual(r.cost, 351680);
+  assert.deepStrictEqual(r.shopping.map((v) => v.place), ['Orison']);
+  assert.strictEqual(loadout.recommend(loadouts.M80, loadouts.GUNS, 'sustained').staleOffers, false);
+  // Offers are read from the wiki record with the place id the starmap uses.
+  const offers = loadout.offersOf({ purchase: [
+    { price_buy: 0, terminal_name: 'Not for sale here' },
+    { price_buy: 96110, terminal_name: 'Ship Weapons - MIC-L2', starmap_location: { uuid: 'f602528f-acf3-4564-960c-fc344269a7a9', name: 'MIC-L2 Long Forest Station', star_system_name: 'Stanton' } },
+    { price_buy: 81694, terminal_name: 'CenterMass - New Babbage', starmap_location: { uuid: '122e8057', name: 'New Babbage', star_system_name: 'Stanton' } },
+  ] });
+  assert.deepStrictEqual(offers, [
+    { price: 81694, shop: 'CenterMass - New Babbage', place: 'New Babbage', placeID: '122e8057', system: 'Stanton' },
+    { price: 96110, shop: 'Ship Weapons - MIC-L2', place: 'MIC-L2 Long Forest Station', placeID: 'f602528f-acf3-4564-960c-fc344269a7a9', system: 'Stanton' },
+  ]);
 });
 test('a locked, tagged or unknown slot is never offered a swap', () => {
   const lo = JSON.parse(JSON.stringify(loadouts.M80));

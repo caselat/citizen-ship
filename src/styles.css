@@ -289,18 +289,40 @@ html[data-ground="dark"] .ok { color: var(--green); }
 .mount .facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; margin-top: 10px; }
 @media (max-width: 980px) { .mount { grid-template-columns: 54px 1fr; } .mount .detail { grid-column: 2; } }
 
-/* ---- Fitting for a goal ---- */
-.swaps { margin-top: 4px; }
-.swap { padding: 16px 0; border-top: 1px solid var(--rule); }
-.swap:first-child { border-top: 0; }
-.swap .name { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
-.swap .name .to { opacity: .5; margin: 0 10px; font-weight: 400; }
-.swap .pair { display: grid; grid-template-columns: 96px 1fr; gap: 12px; margin-top: 10px; align-items: baseline; }
-.swap .col-label { font-size: 12px; color: #9a9a9a; }
-.facts-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px 14px; font-size: 14px; font-variant-numeric: tabular-nums; color: #b8b8b8; }
-.facts-grid.strong { color: #f8f8f8; font-weight: 600; }
-.swap details.fold { margin-top: 8px; }
-.swap details.fold > summary { color: #9a9a9a; }
+/* ---- Trying a build ---- */
+.scroll-x { overflow-x: auto; }
+table.build { margin-top: 10px; min-width: 900px; }
+table.build th, table.shops th { font-size: 12px; font-weight: 500; white-space: nowrap; vertical-align: bottom; }
+table.build th { color: #9a9a9a; }
+table.build > tbody > tr > td { vertical-align: top; padding: 14px 14px 12px 0; white-space: nowrap; font-size: 16px; font-variant-numeric: tabular-nums; }
+table.build > tbody > tr > td:last-child, table.build > thead th:last-child, table.rivals td:last-child, table.rivals th:last-child, table.shops td:last-child, table.shops th:last-child { padding-right: 0; }
+table.build tr.slot td { border-top-color: rgba(248, 248, 248, .3); }
+table.build tbody tr.slot:first-child td { border-top: 0; }
+table.build .size { width: 40px; height: 40px; background: #f8f8f8; color: #0a0a0a; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+table.build .count { font-size: 12px; color: #9a9a9a; margin-top: 5px; }
+table.build td.gun { width: 34%; min-width: 300px; white-space: normal; }
+table.build td.gun select { width: 100%; background: #1c1c1c; color: #f8f8f8; border-color: rgba(248, 248, 248, .3); font-size: 15px; font-weight: 600; }
+table.build tr.swapped td.gun select { background: #f8f8f8; color: #0a0a0a; border-color: #f8f8f8; }
+table.build .fixed { font-weight: 600; padding: 8px 0; }
+table.build .under { font-size: 12px; color: #9a9a9a; margin-top: 6px; }
+table.build .was { font-size: 12px; color: #8a8a8a; margin-top: 4px; font-weight: 400; }
+table.build span.was { margin-left: 8px; }
+table.build > tbody > tr.slot > td.num > div:first-child { font-weight: 600; line-height: 38px; }
+table.build > tbody > tr.slot > td:nth-child(8), table.build > tbody > tr.slot > td:nth-child(9) { line-height: 38px; }
+table.build > tbody > tr.more > td { border-top: 0; padding: 0 0 12px; white-space: normal; }
+.btn.small-btn { padding: 6px 12px; font-size: 13px; margin-bottom: 3px; }
+.fold-btn { color: #9a9a9a; font-size: 13px; padding: 6px 0; opacity: 1; gap: 8px; }
+.fold-btn:hover { background: none; color: #f8f8f8; }
+table.shops { margin-top: 8px; }
+table.shops td { white-space: nowrap; font-variant-numeric: tabular-nums; border-top-color: rgba(10, 10, 10, .25); }
+table.shops tr.same td { border-top-color: rgba(10, 10, 10, .08); }
+table.shops .sys { margin-left: 8px; font-size: 12px; opacity: .7; }
+table.shops tr.sum td { border-top: 2px solid var(--ink); font-weight: 600; }
+.tile.fog .note { margin: 10px 0 0; opacity: .8; max-width: 90ch; }
 table.rivals { margin-top: 4px; font-size: 14px; }
 table.rivals th { color: #9a9a9a; }
-table.rivals td { border-top-color: rgba(248, 248, 248, .16); }
+table.rivals td { border-top-color: rgba(248, 248, 248, .16); padding: 7px 14px 7px 0; font-size: 14px; white-space: nowrap; }
+table.rivals td { vertical-align: middle; }
+table.rivals tr.on td { font-weight: 700; }
+table.rivals tr.on td:last-child { font-weight: 400; color: #9a9a9a; font-size: 12px; }
+table.rivals .btn.try { padding: 3px 10px; font-size: 12px; }

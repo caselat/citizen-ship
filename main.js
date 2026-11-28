@@ -88,9 +88,11 @@ function statePath() {
 }
 
 function createWindow() {
+  // Self-test only: HC_SELFTEST_SIZE=1100x900 checks a layout at another window size.
+  const [testWidth, testHeight] = SELFTEST_DIR && /^\d+x\d+$/.test(process.env.HC_SELFTEST_SIZE || '') ? process.env.HC_SELFTEST_SIZE.split('x').map(Number) : [];
   win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: testWidth || 1280,
+    height: testHeight || 820,
     minWidth: 1000,
     minHeight: 650,
     title: 'Citizen Ship',

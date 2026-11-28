@@ -103,6 +103,70 @@ const GUNS = packedGuns.map(([uuid, name, size, maker, typeLabel, damageType, al
   gun: { typeLabel, damageType, alpha, burst, sustained60, rpm, range, speed, rounds, capacitor: cap ? { shots: cap[0], refillPerSecond: cap[1] } : null },
 }));
 
+// Where guns are sold: every shop offer for the size 4 and 5 guns above, and the
+// starmap position of each of those places, read from the same wiki records on
+// 28 Nov 2026. Location ids are the first 8 characters of the wiki's ids.
+//   place: [id, name, type, system, x, y, z]
+const packedPlaces = [
+  ['f602528f', 'MIC-L2 Long Forest Station', 'Manmade_VisibleOnInteraction', 'stanton', 24713774898, 40912934444, -10634827],
+  ['122e8057', 'New Babbage', 'LandingZone', 'stanton', 22462605975, 37186164329, 743655],
+  ['de5f2d1d', 'HUR-L3 Thundering Express Station', 'Manmade_VisibleOnInteraction', 'stanton', -12844743551, -1554387, 1335043],
+  ['c6535844', 'Area18', 'LandingZone', 'stanton', 18586917331, -22152033654, -262094],
+  ['567f92d7', 'Orison', 'LandingZone', 'stanton', -18956880483, -2665823194, 5282237],
+  ['8e83f4da', 'HUR-L5 High Course Station', 'Manmade_VisibleOnInteraction', 'stanton', 6425723013, -11128362131, -842035],
+  ['468d4102', 'Levski', 'Manmade', 'nyx', -9641669472, -11490738599, -93643],
+  ['a88ae72e', 'Dudley & Daughters', 'Manmade_VisibleOnInteraction', 'pyro', 23342575878, -64225960280, -10765064],
+  ['07463f54', 'Checkmate', 'Manmade_VisibleOnInteraction', 'pyro', 1833362390, 10434543321, 2570931],
+  ['1711f3cc', "Rod's Fuel 'N Supplies", 'Manmade_VisibleOnInteraction', 'pyro', 14664316072, 40338624604, -9518769],
+  ['1c585a2e', 'Ruin Station', 'Manmade', 'pyro', -52336834869, -43917925432, -100478],
+  ['5e241629', "Rat's Nest", 'Manmade_VisibleOnInteraction', 'pyro', 3732645628, -42766913618, 18513515],
+  ['b6771617', 'Endgame', 'Manmade_VisibleOnInteraction', 'pyro', 48296754636, 48291979196, 2735552],
+  ['82a8afd8', 'Megumi Refueling', 'Manmade_VisibleOnInteraction', 'pyro', -59145570654, 34145522707, 12705743],
+  ['a8b1ec44', 'Starlight Service Station', 'Manmade_VisibleOnInteraction', 'pyro', -7756636101, -14008864143, 1357701],
+  ['beaadc7f', 'Gaslight', 'Manmade_VisibleOnInteraction', 'pyro', 46494448945, -8190926213, 17665446],
+  ['430316d5', 'Patch City', 'Manmade_VisibleOnInteraction', 'pyro', 11445282815, 13622341259, 2752554],
+  ['28e220ba', 'Orbituary', 'Manmade', 'pyro', -8900432615, -15417844553, 226044],
+  ['f1759f46', 'Lorville', 'LandingZone', 'stanton', 12850128104, -752435, 572120],
+  ['5905eecd', 'CRU-L5 Beautiful Glen Station', 'Manmade_VisibleOnInteraction', 'stanton', -11785012209, 15091235756, -2796441],
+  ['a66119fa', 'Pyro Gateway', 'Manmade', 'nyx', -12000044530, 20784580529, -38674],
+  ['6396623a', 'Stanton Gateway', 'Manmade', 'nyx', -13499931610, -23382701964, -36662],
+  ['a1b8a311', 'Stanton Gateway', 'Manmade', 'pyro', -37609223453, 37435743642, 6728],
+  ['2cc61d92', 'Nyx Gateway', 'Manmade', 'pyro', 32993982419, -38151730073, 6728],
+  ['45d2d370', 'Seraphim Station', 'Manmade', 'stanton', -18956299902, -2666344207, 5565883],
+  ['81e3150a', 'HUR-L2 Faithful Dream Station', 'Manmade_VisibleOnInteraction', 'stanton', 14139635583, -1967278, -527794],
+  ['164ca676', 'Baijini Point', 'Manmade', 'stanton', 18586892779, -22152238268, -359509],
+  ['137c093d', 'ARC-L5 Yellow Core Station', 'Manmade_VisibleOnInteraction', 'stanton', -9895751577, -27175156672, 882465],
+  ['2800c56f', 'MIC-L3 Endless Odyssey Station', 'Manmade_VisibleOnInteraction', 'stanton', -22452218252, -37179923023, -10590411],
+  ['a3a7fa73', 'Terra Gateway', 'Manmade', 'stanton', 51118210045, -5270029474, -4339552359],
+  ['59b22155', 'Pyro Gateway', 'Manmade', 'stanton', 3310495680, -27979395048, -2676322341],
+  ['6e99473c', 'HUR-L4 Melodic Fields Station', 'Manmade_VisibleOnInteraction', 'stanton', 6427627577, 11124766832, 666284],
+  ['e1501a68', 'Nyx Gateway', 'Manmade', 'stanton', -62284323874, 23467575726, 20198379369],
+  ['45b909df', 'ARC-L2 Lively Pathway Station', 'Manmade_VisibleOnInteraction', 'stanton', 20451005908, -24368053521, -293845],
+  ['3a43118d', 'ARC-L3 Modern Express Station', 'Manmade_VisibleOnInteraction', 'stanton', -25045525487, 14463255233, -1892763],
+  // The four jump points, each beside its gateway station.
+  ['63105afc', 'Nyx - Pyro Jump Point', 'Anomaly', 'nyx', -12000043845, 20784584131, 0],
+  ['80bac534', 'Pyro - Nyx Jump Point', 'Anomaly', 'pyro', 32994001581, -38151692231, 0],
+  ['5de4be76', 'Pyro-Stanton Jump Point', 'Anomaly', 'pyro', -37609204291, 37435781484, 0],
+  ['f497eb74', 'Stanton-Pyro Jump Point', 'Anomaly', 'stanton', 3310491640, -27979408221, -2676285679],
+];
+const LOCATIONS = packedPlaces.map(([id, name, type, system, x, y, z]) => ({ id, name, type, system, parentID: null, x, y, z }));
+// The wiki lists two jump connections: Nyx to Pyro and Pyro to Stanton.
+const JUMPS = [
+  { entryID: '63105afc', exitID: '80bac534', entrySystem: 'nyx', exitSystem: 'pyro', sizeClass: '' },
+  { entryID: '5de4be76', exitID: 'f497eb74', entrySystem: 'pyro', exitSystem: 'stanton', sizeClass: '' },
+];
+//   terminal: [shop name, place id]
+const terminals = [["Ship Weapons - Crusader Showroom - Orison","567f92d7"],["Ship Weapons - HUR-L5","8e83f4da"],["CenterMass - IO North Tower - Area 18","c6535844"],["Teach's Item Shop - Levski","468d4102"],["Ship Parts - Dudley & Daughters","a88ae72e"],["Ship Parts - Checkmate","07463f54"],["Ship Parts - Rod's Fuel 'N Supplies","1711f3cc"],["Ship Parts - Ruin Station","1c585a2e"],["Ship Parts - Rat's Nest","5e241629"],["Ship Parts - Endgame","b6771617"],["Ship Parts - Megumi Refueling","82a8afd8"],["Ship Parts - Starlight Service","a8b1ec44"],["Ship Parts - Gaslight","beaadc7f"],["Ship Parts - Patch City","430316d5"],["Ship Parts - Orbituary","28e220ba"],["Hurston Dynamics Showcase - Lorville","f1759f46"],["Ship Weapons - CRU-L5","5905eecd"],["Ship Weapons - MIC-L2","f602528f"],["CenterMass - New Babbage","122e8057"],["Ship Weapons - HUR-L3","de5f2d1d"],["Ship Weapons - Pyro Gateway (Nyx)","a66119fa"],["Ship Weapons - Stanton Gateway (Nyx)","6396623a"],["Ship Weapons - Stanton Gateway (Pyro)","a1b8a311"],["Ship Weapons - Nyx Gateway (Pyro)","2cc61d92"],["Ship Weapons - HUR-L2","81e3150a"],["Ship Weapons - ARC-L5","137c093d"],["Ship Weapons - MIC-L3","2800c56f"],["Ship Weapons - Terra Gateway (Stanton)","a3a7fa73"],["Ship Weapons - Pyro Gateway (Stanton)","59b22155"],["Ship Weapons - Nyx Gateway (Stanton)","e1501a68"],["Ship Weapons - ARC-L2","45b909df"],["Ship Weapons - ARC-L3","3a43118d"],["Ship Weapons - Seraphim","45d2d370"],["Ship Weapons - Baijini Point","164ca676"],["Ship Weapons - HUR-L4","6e99473c"]];
+//   gun name: [[terminal index, price], ...]
+const packedOffers = {"AD4B Ballistic Gatling":[[0,54105],[1,54105],[2,54105]],"AD5B Ballistic Gatling":[[0,121735],[2,121735]],"Attrition-4 Repeater":[[3,122805],[4,122805],[5,122805],[6,122805],[7,122805],[8,122805],[9,122805],[10,122805],[11,122805],[12,122805],[13,122805],[14,122805],[15,116665]],"Attrition-5 Repeater":[[15,262495]],"C-788 Cannon":[[16,135265],[17,135265],[18,140876],[19,135265],[2,135265]],"CF-447 Rhino Repeater":[[20,96110],[21,96110],[22,96110],[23,96110],[24,96110],[25,96110],[26,96110],[17,96110],[18,81694],[27,96110],[28,91305],[19,96110],[29,96110],[30,96110],[31,96110]],"CF-557 Galdereen Repeater":[[18,183809],[2,183809]],"Deadbolt IV Cannon":[[18,128145],[0,128145]],"Deadbolt V Cannon":[[18,288325],[0,288325]],"Lightstrike IV Cannon":[[18,160180],[0,160180]],"Lightstrike V Cannon":[[18,360405],[0,360405]],"M6A Cannon":[[20,169080],[21,169080],[22,169080],[23,169080],[24,169080],[25,169080],[26,169080],[18,176093],[27,169080],[28,160626],[0,169080],[29,169080],[30,169080],[31,169080],[2,176093]],"M7A Cannon":[[20,380430],[21,380430],[22,380430],[23,380430],[24,380430],[25,380430],[26,380430],[18,396209],[27,380430],[28,361409],[0,380430],[29,380430],[30,380430],[31,380430],[2,396209]],"Omnisky XII Cannon":[[32,169080],[33,169080],[18,176093],[0,169080],[34,169080],[1,169080],[2,176093]],"Omnisky XV Cannon":[[17,380430],[18,380430],[0,380430],[19,380430],[2,380430]],"Revenant Gatling":[[32,56955],[33,56955],[17,56955],[0,56955],[19,56955],[34,56955]]};
+const placeByID = new Map(LOCATIONS.map((l) => [l.id, l]));
+for (const g of GUNS) {
+  g.offers = (packedOffers[g.name] || []).map(([t, price]) => {
+    const at = placeByID.get(terminals[t][1]);
+    return { price, shop: terminals[t][0], place: at.name, placeID: at.id, system: at.system.replace(/^./, (c) => c.toUpperCase()) };
+  }).sort((a, b) => a.price - b.price);
+}
+
 function unpack(p) {
   // Slots as the live port records gave them for these two ships: every gun
   // slot is editable, untagged and exactly the gun's size.
@@ -124,4 +188,4 @@ function unpack(p) {
   };
 }
 
-module.exports = { M80: unpack(packed.M80), Avenger: unpack(packed.Avenger), GUNS };
+module.exports = { M80: unpack(packed.M80), Avenger: unpack(packed.Avenger), GUNS, LOCATIONS, JUMPS };

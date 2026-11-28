@@ -124,11 +124,21 @@
 
   // The cheapest listed price and where: { price, shop, place, shops } or null.
   // Prices are the wiki's copy of UEX shop listings.
+  // Every shop offer for an item, cheapest first:
+  //   [{ price, shop, place, placeID, system }]
+  // placeID is the wiki's location id, the same id /api/locations/positions uses.
+  function offersOf(prices) {
+    return list(prices && prices.purchase).filter((p) => p && p.price_buy > 0).map((p) => {
+      const at = p.starmap_location || {};
+      return { price: p.price_buy, shop: text(p.terminal_name), place: text(at.name), placeID: text(at.uuid), system: text(at.star_system_name) };
+    }).sort((a, b) => a.price - b.price);
+  }
+
   function cheapest(prices) {
-    const offers = list(prices && prices.purchase).filter((p) => p && p.price_buy > 0);
+    const offers = offersOf(prices);
     if (!offers.length) return null;
-    const best = offers.reduce((a, b) => (b.price_buy < a.price_buy ? b : a));
-    return { price: best.price_buy, shop: text(best.terminal_name), place: text(best.starmap_location && best.starmap_location.name), shops: offers.length };
+    const best = offers[0];
+    return { price: best.price, shop: best.shop, place: best.place, shops: offers.length };
   }
 
   // One weapon or missile in detail.
@@ -147,6 +157,7 @@
       description,
       version: text(it.version),
       price: cheapest(it.uex_prices),
+      offers: offersOf(it.uex_prices),
       tags: list(it.required_tags).map(String), // a tagged part only fits the ship it was made for
       baseVariant: it.is_base_variant !== false,
       gun: null,
@@ -255,27 +266,31 @@
   // their figures are not comparable with energy and ballistic damage.
   const dealsDamage = (gun) => gun.gun.damageType === 'energy' || gun.gun.damageType === 'physical';
 
-  // Each goal is one rule on one field, so the choice can be read off the table.
-  // pick(candidates, fitted) returns the gun to fit, or null to keep what is there.
-  const top = (candidates, field) => candidates.filter(dealsDamage).sort((a, b) => (b.gun[field] || 0) - (a.gun[field] || 0))[0] || null;
-  const GOALS = [
-    { id: 'sustained', field: 'sustained60', mustBeat: true, label: 'Most damage over time', rule: 'The highest sustained damage per second that fits.', pick: (c) => top(c, 'sustained60') },
-    { id: 'burst', field: 'burst', mustBeat: true, label: 'Biggest burst', rule: 'The highest burst damage per second that fits.', pick: (c) => top(c, 'burst') },
-    { id: 'noammo', field: 'sustained60', label: 'Most damage, no ammunition', rule: 'The highest sustained damage among guns that carry no ammunition.', pick: (c) => top(c.filter((g) => g.gun.rounds == null), 'sustained60') },
-    { id: 'fast', field: 'speed', mustBeat: true, label: 'Fastest shots', rule: 'The highest shot speed that fits, which makes moving targets easier to hit.', pick: (c) => top(c, 'speed') },
-    { id: 'cheap', field: 'sustained60', label: 'Cheapest step up', rule: 'The cheapest gun with more sustained damage than the one fitted.',
-      pick: (c, fitted) => c.filter((g) => dealsDamage(g) && g.price && fitted && fitted.gun && g.gun.sustained60 > fitted.gun.sustained60).sort((a, b) => a.price.price - b.price.price)[0] || null },
-  ];
+  const isEnergy = (gun) => gun.gun.damageType === 'energy';
+  const isBallistic = (gun) => gun.gun.damageType === 'physical';
 
-  // A build for one goal.
+  // Each goal is one rule: the highest sustained damage among the guns it
+  // accepts. In the wiki's data every energy gun runs off a recharging
+  // capacitor and every ballistic gun carries rounds, so "energy" also means
+  // "never needs ammunition".
+  const GOALS = [
+    { id: 'stock', label: 'Stock, as fitted', rule: 'Nothing changed. Pick guns yourself in the table.', accepts: null },
+    { id: 'sustained', label: 'Most damage, any gun', rule: 'The highest sustained damage per second that fits each slot.', accepts: dealsDamage },
+    { id: 'energy', label: 'Most damage, energy', rule: 'The highest sustained damage among energy guns, which never need ammunition.', accepts: isEnergy },
+    { id: 'ballistic', label: 'Most damage, ballistic', rule: 'The highest sustained damage among ballistic guns, which carry ammunition.', accepts: isBallistic },
+  ];
+  const goalFor = (id) => GOALS.find((g) => g.id === id) || GOALS.find((g) => g.id === 'sustained');
+  const bySustained = (a, b) => (b.gun.sustained60 || 0) - (a.gun.sustained60 || 0) || a.name.localeCompare(b.name);
+
+  // The ship's gun slots, identical ones grouped.
   //   loadout:   from mapLoadout(), with loadout.items filled by mapItem()
   //   catalogue: from gunCatalogue()
   //   options:   { soldOnly } true keeps to guns with a shop price
-  // Returns { goal, rows, now, next, cost, unpriced, shopping, locked, needsRefresh }.
-  function recommend(loadout, catalogue, goalID, options) {
-    const goal = GOALS.find((g) => g.id === goalID) || GOALS[0];
+  // Returns { slots: [{ key, count, item, fitted, slot, open, candidates, why }], needsRefresh }.
+  // candidates are the guns that fit, highest sustained damage first.
+  function slotsOf(loadout, catalogue, options) {
     const soldOnly = !options || options.soldOnly !== false;
-    const out = { goal, rows: [], now: { alpha: 0, burst: 0, sustained: 0 }, next: { alpha: 0, burst: 0, sustained: 0 }, cost: 0, unpriced: [], shopping: [], locked: 0, needsRefresh: false };
+    const out = { slots: [], needsRefresh: false };
     if (!loadout || !loadout.known) return out;
     const byID = new Map(list(catalogue).map((g) => [g.uuid, g]));
     const byName = new Map(list(catalogue).map((g) => [g.name, g]));
@@ -287,49 +302,142 @@
         const fitted = byID.get(item.uuid) || (loadout.items && loadout.items[item.uuid]) || byName.get(item.name) || null;
         const slot = item.slot || null;
         const key = [item.uuid || item.name, slot ? [slot.editable, slot.minSize, slot.maxSize, slot.takesGuns, slot.tags.join('+')].join(':') : 'none'].join('|');
-        if (!groups.has(key)) groups.set(key, { count: 0, item, fitted, slot });
+        if (!groups.has(key)) groups.set(key, { key, count: 0, item, fitted, slot });
         groups.get(key).count += 1;
       }
     }
+    for (const group of groups.values()) {
+      const open = slotOpen(group.slot);
+      const candidates = open ? list(catalogue).filter((g) => fits(group.slot, g) && (!soldOnly || g.price)).sort(bySustained) : [];
+      const slot = group.slot;
+      const why = !slot ? 'The saved loadout has no slot details. Refresh it.' : !open ? (slot.tags.length ? 'This slot only takes parts made for it.' : !slot.editable ? 'This slot cannot be changed.' : 'This slot does not take guns.')
+        : !candidates.length ? 'No gun in the list fits this slot.' : '';
+      out.slots.push(Object.assign(group, { open, candidates, why }));
+    }
+    return out;
+  }
+
+  // The guns a goal would fit: { slot key: gun uuid }. A slot is left out when
+  // the goal keeps what is fitted there.
+  function picksFor(slots, goalID) {
+    const goal = goalFor(goalID);
+    const picks = {};
+    if (!goal.accepts) return picks;
+    for (const s of list(slots)) {
+      if (!s.open) continue;
+      const best = s.candidates.filter(goal.accepts)[0];
+      if (!best) continue;
+      const fitted = s.fitted && s.fitted.gun ? s.fitted : null;
+      if (best.uuid === s.item.uuid || best.name === s.item.name) continue; // already fitted
+      // When the fitted gun is already the kind asked for, a swap must do more damage to be worth buying.
+      if (fitted && goal.accepts(fitted) && !((best.gun.sustained60 || 0) > (fitted.gun.sustained60 || 0))) continue;
+      picks[s.key] = best.uuid;
+    }
+    return picks;
+  }
+
+  // Where to buy a set of guns.
+  //   wanted:  [{ gun, count }]
+  //   options: { buy: 'cheapest' | 'nearest', distanceTo(placeID) -> { distance, jumps } | null }
+  // Cheapest: each gun at its cheapest shop; between equal prices, the nearer shop when distances are known.
+  // Nearest:  the nearest single place that sells every gun; when no one place does, the nearest shop for each gun.
+  //           "Nearest" is fewest jumps first, then distance, because distance across a jump is not comparable.
+  // Returns { visits: [{ placeID, place, system, distance, jumps, items, subtotal }], cost, cheapestCost, unpriced, rule, unranked,
+  //           priceOf: { gun name: price each at the chosen shop } }.
+  function shop(wanted, options) {
+    const out = { visits: [], cost: 0, cheapestCost: 0, unpriced: [], rule: 'cheapest', unranked: false, priceOf: {} };
+    const distanceTo = options && typeof options.distanceTo === 'function' ? options.distanceTo : null;
+    const ranks = new Map();
+    const rank = (offer) => {
+      if (!distanceTo || !offer.placeID) return null;
+      if (!ranks.has(offer.placeID)) ranks.set(offer.placeID, distanceTo(offer.placeID) || null);
+      return ranks.get(offer.placeID);
+    };
+    const nearer = (a, b) => {
+      const ra = rank(a);
+      const rb = rank(b);
+      if (!ra || !rb) return (ra ? 0 : 1) - (rb ? 0 : 1);
+      return ra.jumps - rb.jumps || ra.distance - rb.distance;
+    };
+    const buying = [];
+    for (const w of list(wanted)) {
+      // A gun list saved before every offer was kept only knows the cheapest one.
+      const offers = list(w.gun.offers).length ? w.gun.offers : w.gun.price ? [{ price: w.gun.price.price, shop: w.gun.price.shop, place: w.gun.price.place, placeID: '', system: '' }] : [];
+      if (!offers.length) { out.unpriced.push(w.gun.name); continue; }
+      buying.push({ gun: w.gun, count: w.count, offers });
+      out.cheapestCost += w.count * Math.min(...offers.map((o) => o.price));
+    }
+    let chosen = null;
+    if (options && options.buy === 'nearest' && distanceTo) {
+      const ranked = buying.every((b) => b.offers.some((o) => rank(o)));
+      if (ranked) {
+        out.rule = 'nearest';
+        // Places that sell everything on the list.
+        const everywhere = buying.length ? buying[0].offers.filter((o) => rank(o) && buying.every((b) => b.offers.some((x) => x.placeID === o.placeID))).sort(nearer)[0] : null;
+        chosen = buying.map((b) => (everywhere
+          ? b.offers.filter((o) => o.placeID === everywhere.placeID).sort((x, y) => x.price - y.price)[0]
+          : b.offers.filter((o) => rank(o)).sort((x, y) => nearer(x, y) || x.price - y.price)[0]));
+      } else {
+        out.unranked = true;
+      }
+    }
+    if (!chosen) chosen = buying.map((b) => b.offers.slice().sort((x, y) => x.price - y.price || nearer(x, y))[0]);
+    const visits = new Map();
+    buying.forEach((b, i) => {
+      const offer = chosen[i];
+      const key = offer.placeID || offer.place || offer.shop || 'Unknown place';
+      const r = rank(offer);
+      if (!visits.has(key)) visits.set(key, { placeID: offer.placeID, place: offer.place || offer.shop || 'Unknown place', system: offer.system, distance: r ? r.distance : null, jumps: r ? r.jumps : null, items: [], subtotal: 0 });
+      const visit = visits.get(key);
+      visit.items.push({ name: b.gun.name, count: b.count, priceEach: offer.price, shop: offer.shop });
+      visit.subtotal += b.count * offer.price;
+      out.priceOf[b.gun.name] = offer.price;
+      out.cost += b.count * offer.price;
+    });
+    out.visits = [...visits.values()].sort((a, b) => (out.rule === 'nearest' ? (a.jumps - b.jumps || a.distance - b.distance) : b.subtotal - a.subtotal));
+    return out;
+  }
+
+  // A build: the ship with the picked guns fitted.
+  //   picks:   { slot key: gun uuid }. A slot with no pick keeps what is fitted.
+  //            A pick that does not fit its slot is ignored.
+  //   options: { soldOnly, buy, distanceTo } (see slotsOf and shop)
+  // Returns { rows, now, next, cost, cheapestCost, unpriced, shopping, priceOf, buyRule, unranked, locked, needsRefresh, staleOffers }.
+  function evaluate(loadout, catalogue, picks, options) {
+    const out = { rows: [], now: { alpha: 0, burst: 0, sustained: 0 }, next: { alpha: 0, burst: 0, sustained: 0 }, cost: 0, cheapestCost: 0, unpriced: [], shopping: [], priceOf: {}, buyRule: 'cheapest', unranked: false, locked: 0, needsRefresh: false,
+      staleOffers: list(catalogue).some((g) => g.price && !Array.isArray(g.offers)) };
+    const found = slotsOf(loadout, catalogue, options);
+    out.needsRefresh = found.needsRefresh;
     const add = (sum, gun, payload, count) => {
       const g = gun && gun.gun;
       sum.alpha += count * ((g ? g.alpha : payload.alpha) || 0);
       sum.burst += count * ((g ? g.burst : payload.burst) || 0);
       sum.sustained += count * ((g ? g.sustained60 : payload.sustained) || 0);
     };
-    const visits = new Map();
-    for (const { count, item, fitted, slot } of groups.values()) {
-      const open = slotOpen(slot);
-      const candidates = open ? list(catalogue).filter((g) => fits(slot, g) && (!soldOnly || g.price)) : [];
-      let choice = open ? goal.pick(candidates, fitted) : null;
-      if (choice && (choice.uuid === item.uuid || choice.name === item.name)) choice = null; // already fitted
-      // A swap that only ties the fitted gun on the goal's own figure is not worth buying.
-      if (choice && goal.mustBeat && fitted && fitted.gun && dealsDamage(fitted) && !((choice.gun[goal.field] || 0) > (fitted.gun[goal.field] || 0))) choice = null;
-      // Already ammunition-free and no weaker: nothing to gain.
-      if (choice && goal.id === 'noammo' && fitted && fitted.gun && fitted.gun.rounds == null && !((choice.gun.sustained60 || 0) > (fitted.gun.sustained60 || 0))) choice = null;
-      if (!open) out.locked += count;
-      add(out.now, fitted, item, count);
-      add(out.next, choice || fitted, item, count);
-      // The best few for this slot under the same rule, so the pick can be compared with its rivals.
-      const rivals = candidates.filter(dealsDamage).sort((a, b) => (b.gun[goal.field] || 0) - (a.gun[goal.field] || 0)).slice(0, 4);
-      out.rows.push({ count, fittedName: item.name, fitted, slot, open, choice, rivals,
-        why: !slot ? 'The saved loadout has no slot details. Refresh it.' : !open ? (slot.tags.length ? 'This slot only takes parts made for it.' : !slot.editable ? 'This slot cannot be changed.' : 'This slot does not take guns.')
-          : !candidates.length ? 'No gun in the list fits this slot.' : choice ? '' : 'What is fitted is already the best fit for this goal.' });
-      if (choice) {
-        if (!choice.price) { out.unpriced.push(choice.name); continue; }
-        out.cost += count * choice.price.price;
-        const place = choice.price.place || choice.price.shop || 'Unknown place';
-        if (!visits.has(place)) visits.set(place, { place, items: [], subtotal: 0 });
-        const visit = visits.get(place);
-        visit.items.push({ name: choice.name, count, priceEach: choice.price.price, shop: choice.price.shop });
-        visit.subtotal += count * choice.price.price;
-      }
+    const wanted = [];
+    for (const s of found.slots) {
+      const picked = picks && picks[s.key];
+      let choice = picked ? s.candidates.find((g) => g.uuid === picked) || null : null;
+      if (choice && (choice.uuid === s.item.uuid || choice.name === s.item.name)) choice = null; // already fitted
+      if (!s.open) out.locked += s.count;
+      add(out.now, s.fitted, s.item, s.count);
+      add(out.next, choice || s.fitted, s.item, s.count);
+      out.rows.push({ key: s.key, count: s.count, fittedName: s.item.name, fitted: s.fitted, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why });
+      if (choice) wanted.push({ gun: choice, count: s.count });
     }
-    out.shopping = [...visits.values()].sort((a, b) => b.subtotal - a.subtotal);
+    const bought = shop(wanted, options);
+    Object.assign(out, { cost: bought.cost, cheapestCost: bought.cheapestCost, unpriced: bought.unpriced, shopping: bought.visits, priceOf: bought.priceOf, buyRule: bought.rule, unranked: bought.unranked });
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, mainDamageType, gunCatalogue, slotOpen, fits, GOALS, recommend };
+  // A build for one goal: evaluate() with the goal's own picks.
+  function recommend(loadout, catalogue, goalID, options) {
+    const out = evaluate(loadout, catalogue, picksFor(slotsOf(loadout, catalogue, options).slots, goalID), options);
+    out.goal = goalFor(goalID);
+    return out;
+  }
+
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, slotOpen, fits, GOALS, slotsOf, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;
