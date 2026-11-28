@@ -1,5 +1,5 @@
 # Downloaded or built on each machine
-node_modules/
+node_modules
 ocr/bin/
 
 # Wiki data dump. Fetch it with: npm run fetch-reference
