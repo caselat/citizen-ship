@@ -360,7 +360,14 @@
       return ra.jumps - rb.jumps || ra.distance - rb.distance;
     };
     const buying = [];
+    // The same gun wanted for two kinds of slot is one line on the list.
+    const merged = new Map();
     for (const w of list(wanted)) {
+      const key = w.gun.uuid || w.gun.name;
+      if (merged.has(key)) merged.get(key).count += w.count;
+      else merged.set(key, { gun: w.gun, count: w.count });
+    }
+    for (const w of merged.values()) {
       // A gun list saved before every offer was kept only knows the cheapest one.
       const offers = list(w.gun.offers).length ? w.gun.offers : w.gun.price ? [{ price: w.gun.price.price, shop: w.gun.price.shop, place: w.gun.price.place, placeID: '', system: '' }] : [];
       if (!offers.length) { out.unpriced.push(w.gun.name); continue; }

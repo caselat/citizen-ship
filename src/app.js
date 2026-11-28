@@ -984,7 +984,8 @@
 
     // Where to buy.
     const changed = r.rows.some((row) => row.choice);
-    const where = (v) => (v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e6 ? 'You are here' : scoring.formatDistance(v.distance));
+    // Below a tenth of a gigametre, kilometres read better (a city and the station above it).
+    const where = (v) => (v.placeID && v.placeID === hereID ? 'You are here' : v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e8 ? fmt(v.distance / 1000) + ' km' : scoring.formatDistance(v.distance));
     const stops = r.shopping.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '')) + '</td><td>' + (n ? '' : where(v)) + '</td><td>' + esc(i.name) + '</td><td class="num">' + i.count + '</td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
     const extra = r.cost - r.cheapestCost;
     const buyNote = !changed ? '' : r.staleOffers
@@ -1806,11 +1807,12 @@
         const top = () => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent === 'Try a build'); if (h) window.scrollTo(0, h.closest('.tile').offsetTop - 70); return !!h; };
         if (top()) {
           await shot('L-' + id + '-build');
+          const hereBefore = state.currentLocationID;
           const area18 = state.locations.find((l) => l.name === 'Area18');
           if (area18) { pickHere('place', 'loc:' + area18.id); state.builds[id] = { goal: 'energy', picks: {} }; render(); top(); await shot('L-' + id + '-build-energy-near'); }
           const slot = document.querySelector('[data-build-slot]');
-          if (slot) { const pick = [...slot.options].find((o) => /Attrition/.test(o.textContent)); if (pick) { state.builds[id] = { goal: 'sustained', picks: { [slot.dataset.buildSlot]: pick.value } }; render(); top(); await shot('L-' + id + '-build-by-hand'); document.querySelectorAll('[data-build-slot]').forEach((el) => ui.open.add('compare:' + el.dataset.buildSlot)); render(); top(); window.scrollBy(0, 260); await shot('L-' + id + '-build-compare'); } }
-          ui.open.clear(); state.builds = {}; state.currentLocationID = 'auto'; ui.here = { system: '', bodyID: null };
+          if (slot) { const pick = [...slot.options].find((o) => /Attrition/.test(o.textContent)); if (pick) { const rev = [...slot.options].find((o) => /Revenant/.test(o.textContent)); if (rev) { state.builds[id] = { goal: 'stock', picks: { [slot.dataset.buildSlot]: rev.value } }; render(); top(); await shot('L-' + id + '-build-next-door'); } state.builds[id] = { goal: 'sustained', picks: { [slot.dataset.buildSlot]: pick.value } }; render(); top(); await shot('L-' + id + '-build-by-hand'); document.querySelectorAll('[data-build-slot]').forEach((el) => ui.open.add('compare:' + el.dataset.buildSlot)); render(); top(); window.scrollBy(0, 260); await shot('L-' + id + '-build-compare'); } }
+          ui.open.clear(); state.builds = {}; state.currentLocationID = hereBefore; ui.here = { system: '', bodyID: null };
         }
         window.scrollTo(0, 0); }
     }

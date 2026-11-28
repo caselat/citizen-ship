@@ -1037,6 +1037,15 @@ test('where to buy: cheapest shop by default, nearest place when you say where y
   const mixed = loadout.evaluate(loadouts.M80, loadouts.GUNS, { [slots[0].key]: uuid('Attrition-4 Repeater'), [slots[1].key]: uuid('AD5B Ballistic Gatling') }, { buy: 'nearest', distanceTo: from('567f92d7') });
   assert.deepStrictEqual(mixed.shopping.map((v) => [v.place, v.items[0].name]), [['Orison', 'AD5B Ballistic Gatling'], ['Lorville', 'Attrition-4 Repeater']]);
   assert.strictEqual(mixed.shopping[0].distance, 0);
+  // Area18 does not sell the Revenant Gatling. The nearest shop is Baijini Point, the station above the city:
+  // a different place, a couple of hundred kilometres away, so it must not read as where you are.
+  const revenant = loadout.evaluate(loadouts.M80, loadouts.GUNS, { [slots[0].key]: uuid('Revenant Gatling') }, { buy: 'nearest', distanceTo: from('c6535844') });
+  assert.deepStrictEqual(revenant.shopping.map((v) => [v.place, v.placeID !== 'c6535844', Math.round(v.distance / 1000)]), [['Baijini Point', true, 228]]);
+  // The same gun wanted by two slots is one line on the list.
+  const ad4b = loadouts.GUNS.find((g) => g.name === 'AD4B Ballistic Gatling');
+  const twice = loadout.shop([{ gun: ad4b, count: 2 }, { gun: ad4b, count: 1 }]);
+  assert.deepStrictEqual(twice.visits.map((v) => v.items.map((i) => [i.name, i.count])), [[['AD4B Ballistic Gatling', 3]]]);
+  assert.strictEqual(twice.cost, 3 * 54105);
   // Where you are has no starmap position: fall back to cheapest and say so.
   const lost = loadout.recommend(loadouts.M80, loadouts.GUNS, 'energy', { buy: 'nearest', distanceTo: () => null });
   assert.deepStrictEqual([lost.buyRule, lost.unranked], ['cheapest', true]);
