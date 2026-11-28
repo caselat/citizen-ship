@@ -95,6 +95,9 @@
         sustained: num(stats.sustained_dps),
         missileDamage: num(stats.missile_damage),
         items: list(m.payload).map((p) => mapPayload(p, ports)),
+        // What the position itself accepts. It matters when nothing is fitted: an empty position
+        // that is locked or takes no guns (the C2's unused bridge turret) is not a slot you can fill.
+        slot: ports.has(text(m.port_id)) ? mapSlot(ports.get(text(m.port_id))) : null,
       };
     });
     // Shields, power plants, coolers and quantum drives, wherever they sit in the port tree.
@@ -103,6 +106,12 @@
       const it = port.equipped_item;
       const kind = it && COMPONENT_KINDS[it.type];
       if (kind) components.push({ id: text(port.port_id), kind, uuid: text(it.uuid), name: text(it.name), size: num(it.size), grade: it.grade == null ? '' : String(it.grade), partClass: text(it.class), slot: mapSlot(port) });
+      // An open component slot with nothing in it (the C2 has a spare shield slot): listed as empty so it can be filled.
+      if (!it) {
+        const kinds = [...new Set(list(port.compatible_types).map((t) => COMPONENT_KINDS[t && t.type]).filter(Boolean))];
+        const slot = mapSlot(port);
+        if (kinds.length === 1 && componentSlotOpen(slot)) components.push({ id: text(port.port_id), kind: kinds[0], uuid: '', name: '', size: null, grade: '', partClass: '', empty: true, slot });
+      }
     }
     components.sort((a, b) => COMPONENT_ORDER.indexOf(a.kind) - COMPONENT_ORDER.indexOf(b.kind));
     const itemIDs = [...new Set(mounts.flatMap((m) => m.items.map((i) => i.uuid)).filter(Boolean))];
@@ -199,6 +208,9 @@
       gun: null,
       missile: null,
       comp: componentFigures(it),
+      // How the part itself holds up, where the record says: its own hit points, the distortion it takes before
+      // shutting down, and how visible it makes the ship (durability.health, distortion.maximum, emission.em_max / ir).
+      body: { health: num(it.durability && it.durability.health), distortion: num(it.distortion && it.distortion.maximum), em: num(it.emission && it.emission.em_max), ir: num(it.emission && it.emission.ir) },
     };
     if (vw) {
       const damage = vw.damage || {};
@@ -240,12 +252,16 @@
   function groupMounts(mounts) {
     const groups = new Map();
     for (const m of mounts || []) {
-      const key = [m.mountType, m.minSize, m.maxSize, m.occupied, m.operators.join('/'), m.items.map((i) => (i.uuid || i.name) + slotSignature(i.slot)).join('+')].join('|');
+      const key = [m.mountType, m.minSize, m.maxSize, m.occupied, m.operators.join('/'), m.items.length ? m.items.map((i) => (i.uuid || i.name) + slotSignature(i.slot)).join('+') : 'empty' + slotSignature(m.slot)].join('|');
       if (!groups.has(key)) groups.set(key, { count: 0, mount: m });
       groups.get(key).count += 1;
     }
     return [...groups.values()];
   }
+
+  // An empty weapon position you cannot fill: its own port is locked, tagged, or takes no guns.
+  // A loadout saved before positions recorded their port (slot undefined) is shown as before.
+  const unusable = (mount) => !!mount && !mount.items.length && mount.slot !== undefined && !slotOpen(mount.slot);
 
   // Cross-check only: burst damage per second from damage per shot and fire rate.
   const burstFrom = (alpha, rpm) => (alpha > 0 && rpm > 0 ? (alpha * rpm) / 60 : null);
@@ -402,6 +418,10 @@
     const known = { gun: index(guns), missile: index(missiles) };
     for (const group of groupMounts(loadout.mounts)) {
       const entries = new Map();
+      if (!group.mount.items.length && slotOpen(group.mount.slot)) {
+        // An empty position that takes guns.
+        entries.set(group.mount.id + '|empty', { key: group.mount.id + '|empty', mountID: group.mount.id, kind: 'gun', count: group.count, item: { uuid: '', name: 'Empty', empty: true, slot: group.mount.slot }, fitted: null, slot: group.mount.slot });
+      }
       for (const item of group.mount.items) {
         const kind = item.burst != null || item.alpha != null ? 'gun' : item.missileDamage != null || /^Missile/.test(item.kind) ? 'missile' : '';
         if (!kind) continue; // tools are left alone
@@ -426,10 +446,10 @@
     // Components: identical ones in identical slots are one entry.
     const groups = new Map();
     for (const c of list(loadout.components)) {
-      const key = [c.kind, c.uuid || c.name, slotSignature(c.slot)].join('|');
+      const key = [c.kind, c.empty ? 'empty' : c.uuid || c.name, slotSignature(c.slot)].join('|');
       if (!groups.has(key)) {
-        const fitted = components.find((p) => p.uuid === c.uuid) || components.find((p) => p.comp.kind === c.kind && p.name === c.name && p.size === c.size) || null;
-        groups.set(key, { key: c.id + '|' + (c.uuid || c.name), mountID: c.id, kind: c.kind, count: 0, item: c, fitted, slot: c.slot || null });
+        const fitted = c.empty ? null : components.find((p) => p.uuid === c.uuid) || components.find((p) => p.comp.kind === c.kind && p.name === c.name && p.size === c.size) || null;
+        groups.set(key, { key: c.id + '|' + (c.empty ? 'empty' : c.uuid || c.name), mountID: c.id, kind: c.kind, count: 0, item: c.empty ? Object.assign({}, c, { name: 'Empty' }) : c, fitted, slot: c.slot || null });
       }
       groups.get(key).count += 1;
     }
@@ -467,6 +487,32 @@
     }
     if (best.uuid === slot.item.uuid || best.name === slot.item.name) return null; // already fitted
     return best;
+  }
+
+  // Price decides between components that do the same on the main figure. This finds the dearer equal that
+  // gives something extra, and says what, so the choice is yours.
+  //   slot: an entry from slotsOf();  chosen: the recommended (cheaper) part
+  // Returns null, or { part, why: ['Tougher: 840 health against 290', ...], extra: price difference or null }.
+  // Only figures both records carry are compared, and only real advantages are listed.
+  function alternativeFor(slot, chosen) {
+    if (!slot || !chosen || !chosen.comp || !MAIN_FIGURE[slot.kind]) return null;
+    const f = MAIN_FIGURE[slot.kind];
+    const same = (p) => p.uuid !== chosen.uuid && p.comp && p.comp[f] === chosen.comp[f] && (p.comp.regen || 0) === (chosen.comp.regen || 0);
+    const reasons = (p) => {
+      const a = p.body || {};
+      const b = chosen.body || {};
+      const why = [];
+      const n = (v) => Math.round(v).toLocaleString('en-US');
+      if (a.health != null && b.health != null && a.health > b.health) why.push('Tougher: ' + n(a.health) + ' health against ' + n(b.health));
+      if (a.distortion != null && b.distortion != null && a.distortion > b.distortion) why.push('Takes more distortion before shutting down: ' + n(a.distortion) + ' against ' + n(b.distortion));
+      if (a.em != null && b.em != null && a.em < b.em) why.push('Harder to detect: ' + n(a.em) + ' EM against ' + n(b.em));
+      return why;
+    };
+    const options = slot.candidates.filter(same).map((part) => ({ part, why: reasons(part) })).filter((o) => o.why.length)
+      .sort((x, y) => y.why.length - x.why.length || ((y.part.body || {}).health || 0) - ((x.part.body || {}).health || 0) || (x.part.price ? x.part.price.price : Infinity) - (y.part.price ? y.part.price.price : Infinity));
+    if (!options.length) return null;
+    const best = options[0];
+    return { part: best.part, why: best.why, extra: best.part.price && chosen.price ? best.part.price.price - chosen.price.price : null };
   }
 
   // The parts a goal would fit: { slot key: part uuid }. A slot is left out when
@@ -624,7 +670,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, picksFor, shop, evaluate, recommend };
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;

@@ -1228,6 +1228,62 @@ test('a part confirmed as fitted still counts in the figures but leaves the shop
   // Confirming a different part than the one picked means nothing.
   assert.strictEqual(loadout.evaluate(loadouts.M80, parts, picks, { owned: { [gunKey]: sunfire.uuid } }).cost, planned.cost);
 });
+test('C2 Hercules: the empty bridge turret position cannot be filled, so it is not a slot', () => {
+  const empty = loadouts.C2.mounts[4];
+  assert.deepStrictEqual([empty.items.length, empty.slot.editable, empty.slot.takesGuns], [0, false, false]);
+  assert.strictEqual(loadout.unusable(empty), true);
+  assert.deepStrictEqual(loadouts.C2.mounts.map((m) => loadout.unusable(m)), [false, false, false, false, true]);
+  // No slot is offered for it.
+  const slots = loadout.slotsOf(loadouts.C2, { guns: loadouts.GUNS, missiles: [], components: [] }).slots;
+  assert.ok(slots.every((s) => s.mountID !== 'loadout.98'));
+  // A loadout saved before positions recorded their own port still shows the position, as before.
+  assert.strictEqual(loadout.unusable(Object.assign({}, empty, { slot: undefined })), false);
+});
+test('an empty slot that is open gets parts offered, and a recommendation', () => {
+  // Made up for the test: the same position, but editable and taking size 5 guns.
+  const lo = JSON.parse(JSON.stringify(loadouts.C2));
+  lo.mounts[4].slot = { editable: true, minSize: 5, maxSize: 5, takesGuns: true, takes: ['WeaponGun.Gun'], tags: [] };
+  assert.strictEqual(loadout.unusable(lo.mounts[4]), false);
+  const slot = loadout.slotsOf(lo, { guns: loadouts.GUNS, missiles: [], components: [] }).slots.find((s) => s.mountID === 'loadout.98');
+  assert.deepStrictEqual([slot.kind, slot.count, slot.item.name, slot.fitted, slot.candidates.length], ['gun', 1, 'Empty', null, 7]);
+  assert.strictEqual(loadout.goalChoice(slot, 'sustained').name, 'AD5B Ballistic Gatling');
+  const r = loadout.evaluate(lo, { guns: loadouts.GUNS, missiles: [], components: [] }, { [slot.key]: loadout.goalChoice(slot, 'sustained').uuid });
+  assert.strictEqual(r.cost, 121735);
+  // An open component port with nothing fitted, with the wiki's field names (the C2's spare shield slot).
+  const mapped = loadout.mapLoadout({ name: 'T', mounting_positions: [], ports: [
+    { port_id: 'loadout.7', editable: true, sizes: { min: 2, max: 2 }, compatible_types: [{ type: 'Shield', sub_types: [] }], required_tags: null, equipped_item: null },
+    { port_id: 'loadout.8', editable: false, sizes: { min: 2, max: 2 }, compatible_types: [{ type: 'Shield', sub_types: [] }], equipped_item: null }, // locked: not listed
+    { port_id: 'loadout.9', editable: true, sizes: { min: 1, max: 1 }, compatible_types: [{ type: 'Door', sub_types: [] }], equipped_item: null }, // not a component
+  ] });
+  assert.deepStrictEqual(mapped.components.map((c) => [c.id, c.kind, c.empty]), [['loadout.7', 'shield', true]]);
+  const shieldSlot = loadout.slotsOf(mapped, { guns: [], missiles: [], components: loadouts.COMPONENTS }).slots[0];
+  assert.deepStrictEqual([shieldSlot.item.name, shieldSlot.fitted, shieldSlot.candidates.length], ['Empty', null, 15]);
+  assert.strictEqual(loadout.goalChoice(shieldSlot, 'sustained').name, "7MA 'Lorica'");
+});
+test('price decides between equal components, and a dearer equal is offered with its reasons', () => {
+  const parts = { guns: [], missiles: [], components: loadouts.COMPONENTS };
+  const slots = loadout.slotsOf(loadouts.M80, parts).slots;
+  const power = slots.find((s) => s.kind === 'power');
+  const cooler = slots.find((s) => s.kind === 'cooler');
+  // Power: SolarFlare, StarBurn and Genoa all give 20. The cheapest is recommended.
+  const solar = loadout.goalChoice(power, 'sustained');
+  assert.strictEqual(solar.name, 'SolarFlare');
+  // The Genoa costs more and holds up better; the reasons are its own figures against the SolarFlare's.
+  const alt = loadout.alternativeFor(power, solar);
+  assert.strictEqual(alt.part.name, 'Genoa');
+  assert.deepStrictEqual(alt.why, ['Tougher: 840 health against 290', 'Takes more distortion before shutting down: 7,000 against 2,450']);
+  assert.strictEqual(alt.extra, 451440 - 121000);
+  // Cooler: IceDive recommended, Snowpack the tougher equal. Its higher EM is not listed as a benefit.
+  const ice = loadout.goalChoice(cooler, 'sustained');
+  const coolAlt = loadout.alternativeFor(cooler, ice);
+  assert.deepStrictEqual([ice.name, coolAlt.part.name, coolAlt.why.length], ['IceDive', 'Snowpack', 2]);
+  // No figures to compare, or nothing equal: nothing is offered.
+  assert.strictEqual(loadout.alternativeFor(slots.find((s) => s.kind === 'quantum'), loadout.goalChoice(slots.find((s) => s.kind === 'quantum'), 'sustained')), null);
+  assert.strictEqual(loadout.alternativeFor(slots.find((s) => s.kind === 'shield'), loadout.goalChoice(slots.find((s) => s.kind === 'shield'), 'sustained')), null);
+  // The figures are read from these wiki fields.
+  const mapped = loadout.mapItem({ uuid: 'x', name: 'Genoa', type: 'PowerPlant', size: 2, power_plant: { power_segment_generation: 20 }, durability: { health: 840 }, distortion: { maximum: 7000 }, emission: { em_max: 9900, ir: 0 } });
+  assert.deepStrictEqual(mapped.body, { health: 840, distortion: 7000, em: 9900, ir: 0 });
+});
 test('a locked, tagged or unknown slot is never offered a swap', () => {
   const lo = JSON.parse(JSON.stringify(loadouts.M80));
   lo.mounts[0].items[0].slot.editable = false;

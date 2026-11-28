@@ -221,6 +221,25 @@ for (const kind of ['shield', 'power', 'cooler', 'quantum']) {
   const [uuid, name, partClass, f] = hullParts[kind];
   COMPONENTS.push({ uuid, name, maker: '', kind: KIND_TYPE[kind], kindFull: KIND_TYPE[kind], size: 3, grade: kind === 'cooler' ? 'A' : 'C', partClass, description: '', version: '4.10.3-LIVE.13165946', tags: [], baseVariant: true, gun: null, missile: null, price: null, offers: [], comp: figuresOf(kind, f) });
 }
+// How some of these parts hold up, from the same records: [own health, distortion it takes, EM, IR].
+const bodies = { SolarFlare: [290, 2450, 8180, 0], Genoa: [840, 7000, 9900, 0], StarBurn: [330, 2750, 8180, 0], DayBreak: [470, 3950, 7430, 0], IceDive: [190, 1600, 1230, 7850], Snowpack: [550, 4600, 1980, 9500], 'Frost-Star EX': [350, 2950, 1130, 5500] };
+for (const c of COMPONENTS) { const b = c.size === 2 ? bodies[c.name] : null; c.body = b ? { health: b[0], distortion: b[1], em: b[2], ir: b[3] } : { health: null, distortion: null, em: null, ir: null }; }
+// The C2 Hercules' five weapon positions from its live record (28 Nov 2026), as the app maps them. The fifth is the
+// "hardpoint_bridge_remote_turret": nothing fitted, its port not editable and taking only "Turret". Erkul does not list it.
+// The record also has an open size 3 shield slot with nothing in it, which Erkul shows as "Empty, no shield equipped".
+const c2Gun = (name, size) => ({ slot: { editable: true, minSize: size, maxSize: size, takesGuns: true, takes: ['WeaponGun.Gun'], tags: [] }, uuid: name, name, kind: 'WeaponGun.Gun', size, alpha: null, burst: 1, sustained: 1, missileDamage: null });
+const c2Mount = (id, type, operator, items, slot) => ({ id, hardpoint: '', minSize: 5, maxSize: 5, mountType: type, occupied: items.length > 0, operators: operator ? [operator] : [], alpha: null, burst: items.length || null, sustained: items.length || null, missileDamage: null, items, slot });
+const lockedMount = { editable: false, minSize: 5, maxSize: 5, takesGuns: true, takes: ['Turret.Gun', 'Turret.GunTurret', 'WeaponGun.Gun'], tags: [] };
+const C2 = {
+  known: true, shipName: 'C2 Hercules Starlifter', version: '4.10.3-LIVE.13165946', totals: { pilot: null, turret: null, missileDamage: null, missileCount: null }, shield: null, itemIDs: [], items: {},
+  mounts: [
+    c2Mount('loadout.68', 'Gimbal', 'Pilot', [c2Gun('M7A Cannon', 5)], lockedMount), c2Mount('loadout.69', 'Gimbal', 'Pilot', [c2Gun('M7A Cannon', 5)], lockedMount),
+    c2Mount('loadout.70', 'Turret', 'Crew', [c2Gun('M6A Cannon', 4), c2Gun('M6A Cannon', 4)], { editable: false, minSize: 5, maxSize: 5, takesGuns: false, takes: ['Turret.GunTurret'], tags: ['CRUS_Starlifter'] }),
+    c2Mount('loadout.84', 'Turret', 'Crew', [c2Gun('CF-447 Rhino Repeater', 4), c2Gun('CF-447 Rhino Repeater', 4)], { editable: false, minSize: 5, maxSize: 5, takesGuns: false, takes: ['Turret.GunTurret'], tags: ['CRUS_Starlifter'] }),
+    c2Mount('loadout.98', '', '', [], { editable: false, minSize: 5, maxSize: 5, takesGuns: false, takes: ['Turret'], tags: [] }),
+  ],
+  components: [],
+};
 const componentSlot = (size) => ({ editable: true, minSize: size, maxSize: size, takesGuns: false, takes: [], tags: [] });
 const fitted = (id, kind, name, size) => { const part = COMPONENTS.find((c) => c.comp.kind === kind && c.name === name && c.size === size); return { id, kind, uuid: part.uuid, name, size, grade: part.grade, partClass: part.partClass, slot: componentSlot(size) }; };
 // The M80's component ports, as its live record lists them.
@@ -266,4 +285,4 @@ function unpack(p) {
 }
 
 const M80 = Object.assign(unpack(packed.M80), { components: M80_COMPONENTS });
-module.exports = { M80, Avenger: unpack(packed.Avenger), HULL_C, GUNS, MISSILES, COMPONENTS, LOCATIONS, JUMPS };
+module.exports = { M80, Avenger: unpack(packed.Avenger), HULL_C, C2, GUNS, MISSILES, COMPONENTS, LOCATIONS, JUMPS };

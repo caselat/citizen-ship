@@ -73,6 +73,8 @@ h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; whit
 h1 .role { font-size: 12px; font-weight: 500; color: var(--dim); margin-left: 8px; }
 nav { display: flex; gap: 0; border: 1px solid var(--text); }
 nav button { background: none; border: 0; padding: 8px 18px; cursor: pointer; color: var(--text); }
+/* A hidden bold copy of the label holds each tab at its widest, so the row never shifts when you switch. */
+nav button::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 nav button:hover { background: var(--plain); }
 nav button.on, nav button.on:hover { background: var(--text); color: var(--ground); font-weight: 600; }
 #status { justify-self: end; color: var(--dim); font-size: 13px; text-align: right; max-width: 420px; }
@@ -329,7 +331,9 @@ td > .mark:first-child { margin-left: 0; }
 .reco .fitted { font-weight: 600; }
 .buy { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
 .shop { grid-template-columns: 150px minmax(0, 1.4fr) 1fr 110px 130px; font-variant-numeric: tabular-nums; }
-.buy .back { justify-self: start; margin-top: 6px; color: #f8f8f8; }
+.buy .back { color: #f8f8f8; }
+.buy .row { align-items: center; }
+.buy .row .btn { margin: 0; }
 .slot .fold-btn { margin-top: 14px; }
 table.parts { margin-top: 6px; }
 table.parts th { color: #9a9a9a; padding: 6px 12px 6px 0; }
@@ -362,7 +366,8 @@ h3.group + .slots .slot:first-child { border-top: 0; }
 /* ---- Your colours (Settings) ---- */
 h3.group.on-plain { color: var(--dim); }
 .colours { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 24px; margin-top: 8px; }
-.colour { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.colour, .colour label { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.colour label { cursor: pointer; }
 .colour input[type=color] { width: 44px; height: 30px; padding: 0; border: 1px solid var(--rule); background: none; cursor: pointer; flex: none; }
 .colour input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
 .colour input[type=color]::-webkit-color-swatch { border: 0; }
@@ -372,3 +377,8 @@ h3.group.on-plain { color: var(--dim); }
 .mark.done { background: var(--green); color: var(--ink); }
 .slot .more { padding-left: 182px; }
 @media (max-width: 1100px) { .slot .more { padding-left: 62px; } }
+.mark.stock { background: var(--lilac); color: var(--ink); }
+.slot .type small { display: block; font-size: 12px; margin-top: 2px; }
+h2.part-title { margin: 28px 0 12px; }
+.reco .muted.small { line-height: 1.45; }
+.reco .btn.back { color: #f8f8f8; }
