@@ -1,5 +1,6 @@
 // Puts an edited copy.md back into the app's files.
 // Usage: ACORN=/tmp/cx/node_modules/acorn node scripts/copy/apply.js <edited copy.md> [--dry]
+// After applying: run the tests. A few pin exact wording (reasons, 'Locked.', '1 min') and need the new words too.
 // Only lines whose words changed are touched. A tag the code no longer has is reported, never guessed at.
 'use strict';
 const fs = require('fs');
@@ -22,13 +23,18 @@ function apply(docText, options) {
   const { files, rows } = extract();
   const edits = parse(docText);
   const byID = new Map(rows.map((r) => [r.id, r]));
-  const report = { changed: [], missing: [], empty: [], unchanged: 0 };
+  const report = { changed: [], missing: [], empty: [], refused: [], unchanged: 0 };
   const perFile = {};
-  for (const [id, text] of edits) {
+  for (const [id, typed] of edits) {
+    let text = typed;
     const row = byID.get(id);
     if (!row) { report.missing.push({ id, text }); continue; }
     if (text === row.text) { report.unchanged += 1; continue; }
     if (!text.trim()) { report.empty.push({ id, was: row.text }); continue; }
+    // A plain string can land inside HTML as it is, so it cannot hold angle brackets, and straight double
+    // quotes become curly ones.
+    if (!row.html && /[<>]/.test(text)) { report.refused.push({ id, now: text }); continue; }
+    if (!row.html) text = text.replace(/"([^"]*)"/g, '\u201c$1\u201d').replace(/"/g, '\u201d');
     report.changed.push({ id, file: row.file, was: row.text, now: text, places: row.runs.length });
     for (const run of row.runs) (perFile[row.file] = perFile[row.file] || []).push({ from: run.from, to: run.to, text: forJS(run.html ? forHTML(text, run.attr) : text, run.quote) });
   }
@@ -49,6 +55,7 @@ if (require.main === module) {
   const report = apply(fs.readFileSync(file, 'utf8'), { dry: process.argv.includes('--dry') });
   for (const c of report.changed) console.log('changed  [' + c.id + '] ' + JSON.stringify(c.was) + ' -> ' + JSON.stringify(c.now) + (c.places > 1 ? '  (' + c.places + ' places)' : ''));
   for (const m of report.missing) console.log('NOT FOUND [' + m.id + '] ' + JSON.stringify(m.text));
+  for (const r of report.refused) console.log('NOT APPLIED, holds < or > [' + r.id + '] ' + JSON.stringify(r.now));
   for (const e of report.empty) console.log('LEFT EMPTY, not applied [' + e.id + '] was ' + JSON.stringify(e.was));
   console.log(report.changed.length + ' changed, ' + report.unchanged + ' unchanged, ' + report.missing.length + ' not found, ' + report.notInDoc.length + ' lines of the app not in the file');
 }
