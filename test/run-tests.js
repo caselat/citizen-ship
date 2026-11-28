@@ -1445,4 +1445,76 @@ test('mining: the laser is found in a ship record wherever it sits, and a utilit
   assert.strictEqual(row.candidates.length, 7);
 });
 
+// ---- Salvage ----
+const SALVAGE_PARTS = Object.assign({}, MINING_PARTS, { heads: loadouts.SALVAGE.heads, scrapers: loadouts.SALVAGE.scrapers });
+const salvageRows = (ship, picks) => loadout.evaluate(ship, SALVAGE_PARTS, picks || {}).rows.filter((r) => r.kind === 'head' || r.kind === 'scraper');
+
+test('salvage: heads and modules are read from the Reclaimer and Vulture records', () => {
+  assert.deepStrictEqual(loadouts.RECLAIMER.salvage.map((h) => [h.id, h.name, h.modules.map((m) => m.name).join(' + ')]), [
+    ['loadout.42.loadout.0', 'Baler Salvage Head', 'ReadyGrip Tractor Module + Trawler Scraper Module'],
+    ['loadout.43.loadout.0', 'Baler Salvage Head', 'ReadyGrip Tractor Module + Trawler Scraper Module']]);
+  // The Reclaimer's two heads hold the same modules, so they are one line each, times two (as Erkul shows them).
+  assert.deepStrictEqual(salvageRows(loadouts.RECLAIMER).map((r) => [r.kind, r.count, r.fittedName]), [['head', 2, 'Baler Salvage Head'], ['scraper', 2, 'ReadyGrip Tractor Module'], ['scraper', 2, 'Trawler Scraper Module']]);
+  // The Vulture's two heads hold different modules, so they stay apart.
+  assert.deepStrictEqual(salvageRows(loadouts.VULTURE).map((r) => [r.kind, r.count, r.fittedName]), [['head', 1, 'Baler Salvage Head'], ['scraper', 1, 'Cinch Scraper Module'], ['scraper', 1, 'Abrade Scraper Module'],
+    ['head', 1, 'Baler Salvage Head'], ['scraper', 1, 'Cinch Scraper Module'], ['scraper', 1, 'ReadyGrip Tractor Module']]);
+});
+
+test('salvage: the catalogue keeps the wiki figures, which are the ones in Erkul\'s swap list', () => {
+  // Erkul, 29 Nov 2026, any module slot on the Vulture or Reclaimer: speed / radius / efficiency.
+  const erkul = { 'Hart Scraper Module': [0.8, 1, 1], 'Comer Scraper Module': [0.7, 1.5, 0.8], 'Cinch Scraper Module': [0.6, 1.5, 1], 'Abrade Scraper Module': [0.15, 3.5, 0.9], 'Trawler Scraper Module': [0.05, 6, 0.6] };
+  for (const p of loadouts.SALVAGE.scrapers.filter((x) => !x.salvage.tractor)) assert.deepStrictEqual([p.salvage.speed, p.salvage.radius, p.salvage.efficiency], erkul[p.name], p.name);
+  const tractor = loadouts.SALVAGE.scrapers.find((p) => p.salvage.tractor);
+  assert.deepStrictEqual([tractor.name, tractor.salvage.radius, tractor.salvage.efficiency, tractor.salvage.speed], ['ReadyGrip Tractor Module', null, null, null]); // its 1 / 1 / 1 are placeholders
+  // Ship tractor beams share the SalvageHead type and are not salvage heads.
+  assert.deepStrictEqual(loadouts.SALVAGE.heads.map((p) => p.name), ['Baler Salvage Head', 'Salvation Salvage Head']);
+});
+
+test('salvage: module slots are open although the wiki marks them locked, and offer the sold modules', () => {
+  const rows = salvageRows(loadouts.RECLAIMER);
+  const trawler = rows.find((r) => r.fittedName === 'Trawler Scraper Module');
+  assert.strictEqual(trawler.slot.editable, false);
+  assert.strictEqual(trawler.open, true);
+  // Erkul offers six; Hart and Comer have no shop price, so four are listed.
+  assert.deepStrictEqual(trawler.candidates.map((p) => p.name), ['Abrade Scraper Module', 'Cinch Scraper Module', 'ReadyGrip Tractor Module', 'Trawler Scraper Module']);
+  assert.strictEqual(loadout.evaluate(loadouts.RECLAIMER, SALVAGE_PARTS, {}, { soldOnly: false }).rows.find((r) => r.fittedName === 'Trawler Scraper Module').candidates.length, 6);
+  // No other head is sold, so the head is not a swap.
+  assert.strictEqual(rows.find((r) => r.kind === 'head').open, false);
+});
+
+test('salvage: the exception stops at salvage modules', () => {
+  // Everything else that is locked stays shut: the Reclaimer's point defence guns, the Hull C's tractor beams, the C2's bridge turret.
+  const all = loadout.evaluate(loadouts.RECLAIMER, SALVAGE_PARTS, {}).rows;
+  assert.strictEqual(all.find((r) => r.fittedName === 'M2C "Swarm"').open, false);
+  for (const ship of [loadouts.HULL_C, loadouts.C2, loadouts.M80]) {
+    assert.strictEqual(loadout.evaluate(ship, SALVAGE_PARTS, {}).rows.filter((r) => r.kind === 'head' || r.kind === 'scraper').length, 0);
+    assert.deepStrictEqual(loadout.evaluate(ship, SALVAGE_PARTS, {}).rows.map((r) => r.open), loadout.evaluate(ship, MINING_PARTS, {}).rows.map((r) => r.open));
+  }
+  assert.strictEqual(loadout.scraperSlotOpen({ editable: false, minSize: 1, maxSize: 1, takes: ['SalvageFieldEmitter'], tags: [] }), false);
+  assert.strictEqual(loadout.scraperSlotOpen({ editable: false, minSize: 2, maxSize: 2, takes: ['WeaponGun.Gun'], tags: [] }), false);
+  // The unnamed salvage fixtures in the record are not salvage heads.
+  assert.strictEqual(loadouts.RECLAIMER.salvage.length, 2);
+});
+
+test('salvage: each recommendation follows its one figure, and nothing replaces the tractor module', () => {
+  const pick = (ship, name, rule, n) => { const row = salvageRows(ship).filter((r) => r.fittedName === name)[n || 0]; const p = loadout.scraperChoice(row, rule); return p ? p.name : null; };
+  assert.strictEqual(pick(loadouts.RECLAIMER, 'Trawler Scraper Module', 'wide'), null); // already the widest
+  assert.strictEqual(pick(loadouts.RECLAIMER, 'Trawler Scraper Module', 'clean'), 'Cinch Scraper Module');
+  assert.strictEqual(pick(loadouts.VULTURE, 'Abrade Scraper Module', 'wide'), 'Trawler Scraper Module');
+  assert.strictEqual(pick(loadouts.VULTURE, 'Cinch Scraper Module', 'clean'), null); // already keeps everything
+  assert.strictEqual(pick(loadouts.RECLAIMER, 'ReadyGrip Tractor Module', 'wide'), null);
+  assert.strictEqual(pick(loadouts.RECLAIMER, 'ReadyGrip Tractor Module', 'clean'), null);
+});
+
+test('salvage: a planned module is bought once per head, and changes no weapon figure', () => {
+  const key = salvageRows(loadouts.RECLAIMER).find((r) => r.fittedName === 'Trawler Scraper Module').key;
+  const cinch = loadouts.SALVAGE.scrapers.find((p) => p.name === 'Cinch Scraper Module');
+  const r = loadout.evaluate(loadouts.RECLAIMER, SALVAGE_PARTS, { [key]: cinch.uuid });
+  assert.strictEqual(r.cost, 2 * 11150);
+  assert.strictEqual(r.shopping[0].place, 'Stanton Gateway');
+  assert.deepStrictEqual(r.next, r.now);
+  // Picking the module already fitted is not a change.
+  assert.strictEqual(loadout.evaluate(loadouts.RECLAIMER, SALVAGE_PARTS, { [key]: '9dd4d8a5' }).cost, 0);
+});
+
 console.log('\n' + passed + ' passed');

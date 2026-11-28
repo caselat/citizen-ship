@@ -292,6 +292,62 @@ const laserTurret = (id) => ({ id, hardpoint: '', minSize: 2, maxSize: 2, mountT
   items: [{ slot: laserPort(id + '.loadout.0', '4435898e', 2).slot, uuid: '4435898e', name: 'Arbor MH2 Mining Laser', kind: 'WeaponMining.Gun', size: 2, alpha: null, burst: null, sustained: null, missileDamage: null }] });
 const MOLE = miningShip('MOLE', ['loadout.22', 'loadout.75', 'loadout.77'].map((id) => laserPort(id + '.loadout.0', '4435898e', 2)), ['loadout.22', 'loadout.75', 'loadout.77'].map(laserTurret));
 
+// Salvage, read from the wiki on 29 Nov 2026, kept as raw records in the wiki's own shape and put through the
+// app's own mappers. Every salvage head and module record is here (prices: the cheapest shop only).
+const loadoutCore = require('../../src/core/loadout.js');
+const buyAt = (c) => ({ purchase: c ? [{ price_buy: c[0], terminal_name: c[1], starmap_location: { uuid: c[3], name: c[2], star_system_name: c[4] } }] : [] });
+const rawScraper = ([uuid, name, speed, radius, efficiency, cheap, tractor]) => ({ uuid, name, type: 'SalvageModifier', sub_type: tractor ? 'SalvageModifier_TractorBeam' : 'UNDEFINED', size: 1, grade: 'A', required_tags: [], manufacturer: { name: tractor ? 'Unknown' : 'Greycat Industrial' },
+  weapon_modifier: { salvage: { salvage_speed_multiplier: speed, radius_multiplier: radius, extraction_efficiency: efficiency } }, uex_prices: buyAt(cheap), version: '4.10.3-LIVE.13165946' });
+const RAW_SCRAPERS = [
+  ['98e0e5ac', 'Abrade Scraper Module', 0.15, 3.5, 0.9, [20188, 'Platinum Bay - Everus Harbor', 'Everus Harbor', 'ab29f65e', 'Stanton']],
+  ['81d7c828', 'Cinch Scraper Module', 0.6, 1.5, 1, [11150, 'Platinum Bay - Stanton Gateway (Nyx)', 'Stanton Gateway', '6396623a', 'Nyx']],
+  ['089f7dc6', 'Comer Scraper Module', 0.7, 1.5, 0.8, null],
+  ['1743f1e2', 'Hart Scraper Module', 0.8, 1, 1, null],
+  ['cdcddccb', 'ReadyGrip Tractor Module', 1, 1, 1, [10593, 'Platinum Bay - Everus Harbor', 'Everus Harbor', 'ab29f65e', 'Stanton'], true],
+  ['9dd4d8a5', 'Trawler Scraper Module', 0.05, 6, 0.6, [29593, 'Platinum Bay - Everus Harbor', 'Everus Harbor', 'ab29f65e', 'Stanton']],
+].map(rawScraper);
+const rawHead = (uuid, name) => ({ uuid, name, type: 'SalvageHead', sub_type: 'UNDEFINED', size: 2, grade: 'A', required_tags: ['salvageMount'], manufacturer: { name: 'Greycat Industrial' }, vehicle_weapon: { type: 'Salvage Head', range: 150 }, uex_prices: buyAt(null) });
+const RAW_HEADS = [rawHead('f8aabcb1', 'Baler Salvage Head'), rawHead('f11efdf3', 'Salvation Salvage Head'),
+  // One of the four ship tractor beams that share the SalvageHead type. It is not a salvage head.
+  { uuid: 'ae2b705a', name: 'SureGrip S3 Tractor Beam', type: 'SalvageHead', sub_type: 'UNDEFINED', size: 3, required_tags: [], tractor_beam: { max_force: 2100000 }, vehicle_weapon: { type: 'Tractor Beam', range: 200 }, uex_prices: buyAt([24400, 'Refinery Shop - Levski', 'Levski', '468d4102', 'Nyx']) }];
+const SALVAGE = loadoutCore.salvageCatalogue(RAW_HEADS, RAW_SCRAPERS);
+// Ship records, trimmed to what the app reads. Ports and mounting positions are as the live records list them.
+const rawPort = (port_id, editable, min, max, types, tags, item, ports) => ({ port_id, editable: !!editable, sizes: { min, max }, compatible_types: types.split(',').filter(Boolean).map((t) => ({ type: t.split('.')[0], sub_types: t.split('.')[1] ? [t.split('.')[1]] : [] })), required_tags: tags ? tags.split('+') : [], equipped_item: item || null, ports: ports || [] });
+const rawItem = (uuid, name, type, size) => ({ uuid, name, type, size });
+const salvageArm = (id, modules) => rawPort(id, 1, 1, 2, 'SalvageHead', 'salvageMount', rawItem('f8aabcb1', 'Baler Salvage Head', 'SalvageHead', 2),
+  modules.map((uuid, n) => rawPort(id + '.loadout.' + n, 0, 1, 1, 'SalvageModifier', 'salvageMount', rawItem(uuid, RAW_SCRAPERS.find((m) => m.uuid === uuid).name, 'SalvageModifier', 1))));
+const placeholder = (id, type) => rawPort(id, 0, 1, 1, type, '', rawItem('2556fa22', '<= PLACEHOLDER =>', type, 1));
+const rawGun = (uuid, name, size, stats) => ({ uuid, name, type: 'WeaponGun.Gun', size, combat_stats: { alpha: stats[0], dps: stats[1], sustained_dps: stats[2] } });
+const gunTurret = (id, kind, gun, size, stats, base) => ({
+  mount: { port_id: id, hardpoint_name: '', occupied: true, min_size: 1, max_size: 6, mount_type: 'Turret', operating_stations: kind ? [{ kind }] : [], combat_stats: { alpha: stats[0] * 2, dps: stats[1] * 2, sustained_dps: stats[2] * 2 },
+    payload: [0, 1].map((n) => Object.assign({ port_id: id + '.loadout.' + n + '.loadout.0' }, rawGun(gun[0], gun[1], size, stats))) },
+  port: rawPort(id, 0, 1, 6, base, base === 'TurretBase.MannedTurret' ? '' : 'AEGS_Reclaimer_Base', null, [0, 1].map((n) => rawPort(id + '.loadout.' + n, 0, size, size, 'Turret.GunTurret', '', null, [rawPort(id + '.loadout.' + n + '.loadout.0', 1, size, size, 'WeaponGun.Gun', '', null)]))) });
+const toolMount2 = (id, kind, payload) => ({ port_id: id, hardpoint_name: '', occupied: true, min_size: 1, max_size: 1, mount_type: 'Tool', operating_stations: kind ? [{ kind }] : [], payload });
+const PANTHER = ['bd13235d', 'CF-337 Panther Repeater'];
+const reclaimerTurrets = [gunTurret('loadout.41', 'InTurret', ['4170fcb0', 'CF-557 Galdereen Repeater'], 5, [98.2, 1227.4, 619.8], 'TurretBase.MannedTurret')]
+  .concat([['loadout.57', ''], ['loadout.58', ''], ['loadout.105', ''], ['loadout.106', 'Crew'], ['loadout.107', 'Crew'], ['loadout.108', 'Crew']].map(([id, kind]) => gunTurret(id, kind, PANTHER, 3, [43.7, 545.6, 278.9], 'Turret.GunTurret')));
+const pdc = (id) => ({ mount: { port_id: id, hardpoint_name: '', occupied: true, min_size: 2, max_size: 2, mount_type: 'Turret', operating_stations: [], combat_stats: { alpha: 10, dps: 166.7, sustained_dps: 74.2 }, payload: [Object.assign({ port_id: id + '.loadout.0' }, rawGun('18b795c5', 'M2C "Swarm"', 1, [10, 166.7, 74.2]))] },
+  port: rawPort(id, 1, 2, 2, 'Turret', 'PDC', null, [rawPort(id + '.loadout.0', 0, 1, 1, 'WeaponGun.Gun', 'PDC', null)]) });
+const reclaimerPDCs = ['loadout.150', 'loadout.154', 'loadout.158', 'loadout.162', 'loadout.166', 'loadout.170', 'loadout.174'].map(pdc);
+const salvageTurret = (id) => ({ mount: { port_id: id, hardpoint_name: '', occupied: true, min_size: 1, max_size: 6, mount_type: 'Turret', operating_stations: [{ kind: 'Crew' }], payload: [{ port_id: id + '.loadout.0', uuid: 'f8aabcb1', name: 'Baler Salvage Head', type: 'SalvageHead.UNDEFINED', size: 2 }] },
+  port: rawPort(id, 0, 1, 6, 'Turret.Utility', 'AEGS_Reclaimer_Base', null, [salvageArm(id + '.loadout.0', ['cdcddccb', '9dd4d8a5'])]) });
+const reclaimerParts = reclaimerTurrets.slice(0, 1).concat(['loadout.42', 'loadout.43'].map(salvageTurret), reclaimerTurrets.slice(1), reclaimerPDCs);
+const RAW_RECLAIMER = { name: 'Reclaimer', version: '4.10.3-LIVE.13165946',
+  weaponry: { pilot_dps: 6547.2, pilot_alpha: 524.4, pilot_sustained_dps: 3346.8, turret_dps: 3621.7, turret_alpha: 266.4, turret_sustained_dps: 1759 }, shield: { hp: 194400, regeneration: 14256 },
+  mounting_positions: reclaimerParts.map((x) => x.mount).concat([toolMount2('loadout.94', 'Crew', [{ port_id: 'loadout.94', uuid: '6e99cfb7', name: '', type: 'ToolArm.UNDEFINED', size: 1 }, { port_id: 'loadout.94.loadout.0', uuid: '2556fa22', name: '<= PLACEHOLDER =>', type: 'SalvageFieldEmitter.UNDEFINED', size: 1 }])]),
+  ports: reclaimerParts.map((x) => x.port).concat([placeholder('loadout.84', 'SalvageController'), rawPort('loadout.94', 0, 1, 1, 'ToolArm', 'salvageMount', rawItem('6e99cfb7', 'aegs_reclaimer_salvage_arm', 'ToolArm', 1), [placeholder('loadout.94.loadout.0', 'SalvageFieldEmitter')]), placeholder('loadout.127', 'SalvageFillerStation')]) };
+const vultureArm = (id, uuid, modules) => rawPort(id, 0, 1, 1, 'ToolArm', 'salvageMount', rawItem(uuid, 'drak_vulture_salvage_arm', 'ToolArm', 1), [salvageArm(id + '.loadout.0', modules)]);
+const vultureGun = (id) => ({ mount: { port_id: id, hardpoint_name: '', occupied: true, min_size: 1, max_size: 1, mount_type: 'Gimbal', operating_stations: [{ kind: 'Pilot' }], combat_stats: { alpha: 17.5, dps: 218.7, sustained_dps: 111.9 }, payload: [Object.assign({ port_id: id + '.loadout.0' }, rawGun('c9c2bb19', 'CF-117 Bulldog Repeater', 1, [17.5, 218.7, 111.9]))] },
+  port: rawPort(id, 1, 1, 1, 'Turret.GunTurret,WeaponGun.Gun', '', null, [rawPort(id + '.loadout.0', 1, 1, 1, 'WeaponGun.Gun', '', null)]) });
+const RAW_VULTURE = { name: 'Vulture', version: '4.10.3-LIVE.13165946', weaponry: { pilot_dps: 437.4, pilot_alpha: 35, pilot_sustained_dps: 223.8 }, shield: { hp: 4320, regeneration: 546.67 },
+  mounting_positions: ['loadout.12', 'loadout.13'].map((id) => vultureGun(id).mount).concat([
+    toolMount2('loadout.28', 'Pilot', [{ port_id: 'loadout.28', uuid: '160cf776', name: '', type: 'ToolArm.UNDEFINED', size: 1 }, { port_id: 'loadout.28.loadout.0', uuid: 'f8aabcb1', name: 'Baler Salvage Head', type: 'SalvageHead.UNDEFINED', size: 2 }]),
+    toolMount2('loadout.35', 'Pilot', [{ port_id: 'loadout.35', uuid: '374a959e', name: '', type: 'ToolArm.UNDEFINED', size: 1 }, { port_id: 'loadout.35.loadout.0', uuid: 'f8aabcb1', name: 'Baler Salvage Head', type: 'SalvageHead.UNDEFINED', size: 2 }]),
+    toolMount2('loadout.80', '', [{ port_id: 'loadout.80', uuid: '2556fa22', name: '<= PLACEHOLDER =>', type: 'SalvageFieldEmitter.UNDEFINED', size: 1 }])]),
+  ports: ['loadout.12', 'loadout.13'].map((id) => vultureGun(id).port).concat([placeholder('loadout.23', 'SalvageController'), vultureArm('loadout.28', '160cf776', ['81d7c828', '98e0e5ac']), vultureArm('loadout.35', '374a959e', ['81d7c828', 'cdcddccb']), rawPort('loadout.80', 0, 1, 1, '', '', rawItem('2556fa22', '<= PLACEHOLDER =>', 'SalvageFieldEmitter', 1))]) };
+const RECLAIMER = loadoutCore.mapLoadout(RAW_RECLAIMER);
+const VULTURE = loadoutCore.mapLoadout(RAW_VULTURE);
+
 function unpack(p) {
   // Slots as the live port records gave them for these two ships: every gun
   // slot is editable, untagged and exactly the gun's size.
@@ -314,4 +370,4 @@ function unpack(p) {
 }
 
 const M80 = Object.assign(unpack(packed.M80), { components: M80_COMPONENTS });
-module.exports = { M80, Avenger: unpack(packed.Avenger), HULL_C, C2, PROSPECTOR, GOLEM, MOLE, LASERS, MODULES, ORES, GUNS, MISSILES, COMPONENTS, LOCATIONS, JUMPS };
+module.exports = { M80, Avenger: unpack(packed.Avenger), HULL_C, C2, PROSPECTOR, GOLEM, MOLE, LASERS, MODULES, ORES, RECLAIMER, VULTURE, RAW_RECLAIMER, RAW_VULTURE, SALVAGE, RAW_SCRAPERS, RAW_HEADS, GUNS, MISSILES, COMPONENTS, LOCATIONS, JUMPS };

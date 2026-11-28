@@ -290,10 +290,11 @@ ipcMain.handle('loadout:sync', async (_event, uuid) => {
 // Every item of one classification, all pages. The filter and paging parameters
 // are the ones the gun list already uses; "Ship.Missile.Missile" is the
 // classification the wiki's own missile records carry.
-async function itemsOfClass(classification) {
+// Items by one filter: "classification" for most parts, "type" for salvage parts.
+async function itemsOfClass(value, filter = 'classification') {
   const all = [];
   for (let page = 1; page <= 20; page++) {
-    const body = await getJSON(ITEMS_URL + '?filter[classification]=' + classification + '&page[size]=200&page[number]=' + page);
+    const body = await getJSON(ITEMS_URL + '?filter[' + filter + ']=' + value + '&page[size]=200&page[number]=' + page);
     const data = Array.isArray(body && body.data) ? body.data : [];
     all.push(...data);
     const last = body && body.meta && body.meta.last_page;
@@ -341,7 +342,15 @@ ipcMain.handle('weapons:sync', async () => {
     } catch (error) {
       miningError = String((error && error.message) || error);
     }
-    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, components, componentsError, mining, ores, miningError, version: (all[0] && all[0].version) || '' };
+    // Salvage: heads and the modules they hold.
+    let salvage = null;
+    let salvageError = '';
+    try {
+      salvage = loadoutCore.salvageCatalogue(await itemsOfClass('SalvageHead', 'type'), await itemsOfClass('SalvageModifier', 'type'));
+    } catch (error) {
+      salvageError = String((error && error.message) || error);
+    }
+    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, components, componentsError, mining, ores, miningError, salvage, salvageError, version: (all[0] && all[0].version) || '' };
   } catch (error) {
     return { ok: false, guns: [], missiles: null, error: String((error && error.message) || error) };
   }

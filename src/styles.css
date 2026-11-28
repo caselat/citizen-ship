@@ -316,7 +316,7 @@ td > .mark:first-child { margin-left: 0; }
 .slot .line.still { cursor: default; }
 .slot .line:hover .what { text-decoration: underline; text-underline-offset: 4px; }
 .slot .line.still:hover .what { text-decoration: none; }
-.slot .size { display: grid; place-items: center; width: 40px; height: 40px; background: #f8f8f8; color: #0a0a0a; font-weight: 700; font-size: 14px; }
+.slot .size { display: grid; place-items: center; width: 40px; height: 40px; white-space: nowrap; letter-spacing: -0.02em; background: #f8f8f8; color: #0a0a0a; font-weight: 700; font-size: 14px; }
 .slot .what { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slot .does { font-size: 15px; color: #b0b0b0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .slot .does b { color: #f8f8f8; font-size: 19px; font-weight: 600; margin-right: 4px; }

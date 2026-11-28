@@ -45,6 +45,8 @@
     components: [], // every shield, power plant, cooler and quantum drive (see core/loadout.js componentCatalogue)
     lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
     modules: [],
+    heads: [], // every salvage head, and below it every module a head holds (see core/loadout.js salvageCatalogue)
+    scrapers: [],
     ores: [], // the ores a ship can mine, with the wiki's resistance and instability for each
     ore: '', // the ore you are after, for the mining laser recommendation ('' = no ore chosen)
     // Builds you are trying on the Loadout tab: { shipID: { goal, picks: { slot key: gun id, '' = stock } } }
@@ -861,7 +863,7 @@
 
   const ammoText = (g) => (g.rounds != null ? fmt(g.rounds) + ' rounds' : g.capacitor && g.capacitor.shots != null ? 'None needed' : 'not known');
   const SIGNAL_SHORT = { Electromagnetic: 'Electromagnetic', Infrared: 'Heat', CrossSection: 'Cross-section' };
-  const sizeText = (slot) => (slot && slot.maxSize != null ? (slot.minSize === slot.maxSize ? 'S' + slot.maxSize : 'S' + slot.minSize + ' to ' + slot.maxSize) : 'S?');
+  const sizeText = (slot) => (slot && slot.maxSize != null ? (slot.minSize === slot.maxSize ? 'S' + slot.maxSize : 'S' + slot.minSize + '-' + slot.maxSize) : 'S?');
   const cols = (widths) => '<colgroup>' + widths.map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
   const versus = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from stock' : 'Stock');
 
@@ -883,7 +885,7 @@
     const ctx = { ready: false, needsRefresh: false, rowsByKey: new Map() };
     if (!state.weapons.length || !lo || !lo.known) return ctx;
     const hereID = hereLocationID();
-    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules };
+    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules, heads: state.heads, scrapers: state.scrapers };
     const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, state.jumps) : null;
     const build = buildFor(ui.loadoutShipID);
     const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo, owned: build.equipped };
@@ -948,7 +950,18 @@
     about: (p) => [p.maker],
     head: '<th>Module</th><th>Kind</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Waste rock</th>', widths: [24, 10, 11, 11, 10, 11, 10, 7, 6],
     cells: (p) => td(p.mining.active ? 'Active' : 'Passive', '') + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.inert)) };
-  const hasFigures = (kind, p) => !!p && (kind === 'gun' ? !!p.gun : kind === 'missile' ? !!p.missile : kind === 'laser' || kind === 'module' ? !!p.mining && p.mining.kind === kind : !!p.comp && p.comp.kind === kind);
+  // Salvage. A scraper has three figures, each a multiplier on the ship's own beam. They are shown as they are.
+  const times = (v) => (v == null ? '-' : '×' + (Math.round(v * 100) / 100));
+  const kept = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
+  KIND_SPEC.head = { plural: 'salvage heads', title: 'Salvage head', figure: (p) => (p.salvage.range ? '<b>' + fmt(p.salvage.range) + '</b> m reach' : ''), does: () => '',
+    facts: (p) => fact('Reach', known(p.salvage.range, ' m')), about: (p) => [p.maker], head: '<th>Head</th><th class="num">Reach</th>', widths: [60, 20, 12, 8], cells: (p) => td(known(p.salvage.range, ' m')) };
+  KIND_SPEC.scraper = { plural: 'modules', title: 'Scraper', figure: (p) => (p.salvage.tractor ? 'Tractor beam' : 'Beam <b>' + times(p.salvage.radius) + '</b> keeps <b>' + kept(p.salvage.efficiency) + '</b>'),
+    does: (p) => (p.salvage.tractor ? 'a tractor beam in place of a scraper' : 'beam ' + times(p.salvage.radius) + ', keeps ' + kept(p.salvage.efficiency)),
+    facts: (p) => (p.salvage.tractor ? fact('Kind', 'Tractor beam, for moving things') : fact('Beam width', times(p.salvage.radius)) + fact('Material kept', kept(p.salvage.efficiency)) + fact('Speed figure', times(p.salvage.speed))),
+    about: (p) => [p.maker === 'Unknown' ? '' : p.maker],
+    head: '<th>Module</th><th class="num">Beam width</th><th class="num">Material kept</th><th class="num">Speed figure</th>', widths: [38, 16, 16, 16, 8, 6],
+    cells: (p) => td(times(p.salvage.radius)) + td(kept(p.salvage.efficiency)) + td(times(p.salvage.speed)) };
+  const hasFigures = (kind, p) => !!p && (kind === 'gun' ? !!p.gun : kind === 'missile' ? !!p.missile : kind === 'head' || kind === 'scraper' ? !!p.salvage && p.salvage.kind === kind : kind === 'laser' || kind === 'module' ? !!p.mining && p.mining.kind === kind : !!p.comp && p.comp.kind === kind);
 
   // One line: size, what is in the slot, what it does. Click it for the rest.
   function slotShell(o) {
@@ -982,6 +995,8 @@
     const held = first.slot && first.slot.maxSize != null ? first.slot : { minSize: first.size != null ? first.size : m.minSize, maxSize: first.size != null ? first.size : m.maxSize };
     // A mining laser on its arm is drawn in the Mining group, not here.
     if (!isGun && !isMissile && lo.mining && lo.mining.length && m.items.some((i) => /^WeaponMining/.test(i.kind))) return '';
+    // Salvage heads are drawn in the Salvage group. The game's unnamed salvage fixtures are not parts at all.
+    if (!isGun && !isMissile && m.items.some((i) => /^Salvage/.test(i.kind)) && (lo.salvage && lo.salvage.length || m.items.every((i) => !i.name || /PLACEHOLDER/.test(i.name)))) return '';
     if (!isGun && !isMissile) return slotShell({ still: true, size: sizeText(held), type: /mining/i.test(first.kind) ? 'Mining tool' : /salvage/i.test(first.kind) ? 'Salvage tool' : /tractor/i.test(first.kind) ? 'Tractor beam' : 'Tool', what: count + ' × ' + esc(first.name), note: 'Not covered yet' });
     const kind = isGun ? 'gun' : 'missile';
     const spec = KIND_SPEC[kind];
@@ -1009,6 +1024,19 @@
       detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: row.item.empty && !part ? 'Nothing fitted' : spec.title }, buildCtx) });
   }
   let buildCtx = null; // the build being drawn, for componentLine's detail
+
+  // A salvage head, or one of the modules it holds.
+  function salvageLine(row) {
+    const isModule = row.kind === 'scraper';
+    const part = row.choice || row.fitted;
+    const spec = KIND_SPEC[row.kind];
+    const type = isModule ? (part && part.salvage && part.salvage.tractor ? 'Tractor' : part ? 'Scraper' : 'Module') : spec.title;
+    const name = part ? part.name : row.fittedName;
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type, quiet: !!row.item.empty && !row.choice, indent: isModule,
+      what: (row.count > 1 ? row.count + ' × ' : '') + esc(name), state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock',
+      figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? 'Sits in the salvage head' : (row.count > 1 ? row.count + ' heads, each with the same modules' : 'Salvage head') }, buildCtx) });
+  }
 
   // A mining laser, or one of its module slots.
   function miningLine(row) {
@@ -1053,7 +1081,7 @@
     const weaker = (x) => {
       const a = (x.part.body || {}).health;
       const b = ((stockPart || {}).body || {}).health;
-      return !x.stock && KIND_SPEC[kind].title && kind !== 'laser' && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
+      return !x.stock && KIND_SPEC[kind].title && !['laser', 'scraper'].includes(kind) && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
     };
     if (kind === 'laser') {
       // One rule each. With an ore chosen, the first row follows the rule that suits that ore.
@@ -1069,7 +1097,18 @@
       if (ore) { const rule = loadout.oreRule(ore, state.ores); put(rule, 'For ' + esc(oreLabel(ore.name))); }
       put('power', 'Most power');
       put('control', 'Easiest to control');
-    } else if (kind !== 'module') {
+    } else if (kind === 'scraper') {
+      // One figure each. Nothing is recommended in place of the tractor module.
+      for (const [rule, label] of [['wide', 'Widest beam'], ['clean', 'Wastes least']]) {
+        const fittedNow = stockPart && stockPart.salvage && !stockPart.salvage.tractor ? stockPart : null;
+        const pick = loadout.scraperChoice(row, rule);
+        const target = pick || fittedNow;
+        if (!target) continue;
+        const same = recos.find((x) => x.part.uuid === target.uuid);
+        if (same) { same.label += ', ' + label.toLowerCase(); continue; }
+        recos.push({ part: target, label, stock: !pick });
+      }
+    } else if (kind !== 'module' && kind !== 'head') {
       add('sustained', 'Recommended');
       if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
     }
@@ -1078,7 +1117,7 @@
       '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + weaker(x) + '</span></div>').join('') +
       // The same on the main figure, dearer, with something extra: said in full so the choice is yours.
       (() => {
-        const alt = recos.length && KIND_SPEC[kind].title && kind !== 'laser' && kind !== 'module' ? loadout.alternativeFor(row, recos[0].part) : null;
+        const alt = recos.length && KIND_SPEC[kind].title && !['laser', 'module', 'head', 'scraper'].includes(kind) ? loadout.alternativeFor(row, recos[0].part) : null;
         if (!alt) return '';
         const sturdier = alt.why.some((line) => /^(Tougher|Takes more)/.test(line));
         return '<div class="reco"><span class="col-label">' + (sturdier ? 'Same, but sturdier' : 'Same, but harder to detect') + '</span>' +
@@ -1160,7 +1199,7 @@
     const hasWeapons = lo.mounts.length > 0;
     const weaponLines = hasWeapons ? loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') : '';
     // A mining ship with no guns shows no empty weapons block.
-    const showWeapons = !!weaponLines || !(lo.mining && lo.mining.length);
+    const showWeapons = !!weaponLines || !((lo.mining && lo.mining.length) || (lo.salvage && lo.salvage.length));
     // Component figures, from the parts fitted. Shields and cooling add up across parts (Erkul shows the same
     // totals on the M80 and the Hull C). Power does not add up to a ship's own figure, so it is shown per plant.
     const compTiles = (() => {
@@ -1195,6 +1234,13 @@
       const body = !ctx.ready || !state.lasers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see mining parts.</p>' : '<div class="slots">' + rows.map(miningLine).join('') + '</div>';
       return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2>' + picker + '</div>' + oreLine + body + '</div>';
     })();
+    // Salvage: only on a ship with a salvage head. Each head, and under it the modules it holds.
+    const salvageHTML = (() => {
+      if (!lo.salvage || !lo.salvage.length) return '';
+      const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'head' || row.kind === 'scraper') : [];
+      const body = !ctx.ready || !state.scrapers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see salvage parts.</p>' : '<div class="slots">' + rows.map(salvageLine).join('') + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' salvage</h2></div>' + body + '</div>';
+    })();
     return (
       controls +
       '<div class="bento">' +
@@ -1206,6 +1252,7 @@
       '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
       (weaponLines ? '<div class="slots">' + weaponLines + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' : '') +
       miningHTML +
+      salvageHTML +
       compTiles +
       '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
       shoppingHTML(ctx) +
@@ -1220,7 +1267,10 @@
       (lo.mining && lo.mining.length ? '<li><b>Mining lasers:</b> Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki\'s two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.</li>' +
         '<li><b>Mining modules:</b> they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.</li>' +
         '<li><b>Instability, resistance, window:</b> lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.</li>' : '') +
-      '<li><b>S4, S5:</b> the size of a slot.</li>' +
+      (lo.salvage && lo.salvage.length ? '<li><b>Salvage modules:</b> each head holds scraper modules, and often a tractor module. Beam width is how much hull one pass covers. Material kept is how much of the scraped hull you keep. Widest beam and Wastes least each go by that one figure. The speed figure is the game\'s own number and is shown as it is: a narrow beam has a high one and still takes longer to clear a hull, so nothing is ranked by it.</li>' +
+        '<li><b>Salvage figures:</b> these are the module\'s own. Each ship scales them, so compare modules on one ship, not across ships.</li>' +
+        '<li><b>Salvage heads:</b> no other head is sold, so the head stays as it is.</li>' : '') +
+      '<li><b>S4, S5:</b> the size of a slot. S1-2 is a slot that takes either size.</li>' +
       '<li><b>Sustained:</b> damage per second averaged over a minute of firing. <b>Burst:</b> damage per second while firing flat out.</li>' +
       '<li><b>Energy and ballistic:</b> energy guns fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
       '<li><b>Homes on:</b> what a missile tracks to find its target.</li>' +
@@ -1713,8 +1763,10 @@
     const gotMining = !!(result.mining && result.mining.lasers && result.mining.lasers.length);
     if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; }
     if (Array.isArray(result.ores) && result.ores.length) state.ores = result.ores;
+    const gotSalvage = !!(result.salvage && result.salvage.scrapers && result.salvage.scrapers.length);
+    if (gotSalvage) { state.heads = result.salvage.heads || []; state.scrapers = result.salvage.scrapers; }
     // What could not be fetched, in plain words, for the status line.
-    ui.missilesError = [Array.isArray(result.missiles) && result.missiles.length ? '' : 'missiles', Array.isArray(result.components) && result.components.length ? '' : 'components', gotMining ? '' : 'mining parts'].filter(Boolean).join(' and ');
+    ui.missilesError = [Array.isArray(result.missiles) && result.missiles.length ? '' : 'missiles', Array.isArray(result.components) && result.components.length ? '' : 'components', gotMining ? '' : 'mining parts', gotSalvage ? '' : 'salvage parts'].filter(Boolean).join(' and ');
     state.weaponsVersion = result.version || '';
     save();
     return true;
@@ -2031,7 +2083,7 @@
     if (info.loadouts) {
       state.loadouts = info.loadouts;
       if (Array.isArray(info.weapons)) state.weapons = info.weapons;
-      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; state.components = info.weapons.components || []; state.lasers = info.weapons.lasers || []; state.modules = info.weapons.modules || []; state.ores = info.weapons.ores || []; }
+      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; state.components = info.weapons.components || []; state.lasers = info.weapons.lasers || []; state.modules = info.weapons.modules || []; state.ores = info.weapons.ores || []; state.heads = info.weapons.heads || []; state.scrapers = info.weapons.scrapers || []; }
       state.ores = (info.weapons && info.weapons.ores) || [];
       for (const id of Object.keys(info.loadouts).filter((k) => (info.loadouts[k].mining || []).length)) {
         ui.loadoutShipID = id; ui.tab = 'loadout'; state.ore = ''; ui.open.clear(); render(); await shot('M-' + id);
@@ -2043,7 +2095,16 @@
         ui.open.clear(); render(); const mod = document.querySelector('.slot.sub .line'); if (mod) { mod.click(); const allM = document.querySelector('.fold-btn'); if (allM) allM.click(); const fitM = document.querySelector('.slot.open table .btn.try'); if (fitM) fitM.click(); await shot('M-' + id + '-module'); window.scrollTo(0, document.body.scrollHeight); await shot('M-' + id + '-to-buy'); }
         state.ore = ''; ui.open.clear(); state.builds = {}; window.scrollTo(0, 0);
       }
-      for (const id of Object.keys(info.loadouts).filter((k) => !(info.loadouts[k].mining || []).length)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
+      for (const id of Object.keys(info.loadouts).filter((k) => (info.loadouts[k].salvage || []).length)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; ui.open.clear(); render(); await shot('S-' + id); window.scrollTo(0, 420); await shot('S-' + id + '-lower');
+        const mods = () => [...document.querySelectorAll('.slot.sub .line')];
+        const last = mods().pop(); if (last) { last.click(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 200); await shot('S-' + id + '-module-open');
+          const fitS = document.querySelector('.slot.open .reco button'); if (fitS) { fitS.click(); await shot('S-' + id + '-module-fitted'); }
+          const allS = document.querySelector('.slot.open .fold-btn'); if (allS) { allS.click(); await shot('S-' + id + '-all-modules'); } }
+        ui.open.clear(); render(); const head = [...document.querySelectorAll('.slot .line[data-action]')].find((l) => /Salvage head/.test(l.textContent)); if (head) { head.click(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 200); await shot('S-' + id + '-head-open'); }
+        ui.open.clear(); state.builds = {}; window.scrollTo(0, 0);
+      }
+      for (const id of Object.keys(info.loadouts).filter((k) => !(info.loadouts[k].mining || []).length && !(info.loadouts[k].salvage || []).length)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
         const lines = () => [...document.querySelectorAll('.slot .line[data-action]')];
         if (lines().length) {
           const hereBefore = state.currentLocationID;

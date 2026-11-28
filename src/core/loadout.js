@@ -123,6 +123,18 @@
         mining.push({ id: text(port.port_id), uuid: text(it.uuid), name: text(it.name), size: num(it.size), slot: mapSlot(port) });
       }
     }
+    // Salvage heads, and under each the modules it holds (scrapers and the tractor module).
+    const salvage = [];
+    const takesType = (port, type) => list(port.compatible_types).some((t) => t && t.type === type);
+    for (const port of ports.values()) {
+      const it = port.equipped_item;
+      if (!it || it.type !== 'SalvageHead' || !takesType(port, 'SalvageHead')) continue;
+      salvage.push({ id: text(port.port_id), kind: 'head', uuid: text(it.uuid), name: text(it.name), size: num(it.size), slot: mapSlot(port),
+        modules: list(port.ports).filter((sub) => sub && takesType(sub, 'SalvageModifier')).map((sub) => {
+          const m = sub.equipped_item || null;
+          return { id: text(sub.port_id), uuid: text(m && m.uuid), name: text(m && m.name), size: num(m && m.size), empty: !m, slot: mapSlot(sub) };
+        }) });
+    }
     const itemIDs = [...new Set(mounts.flatMap((m) => m.items.map((i) => i.uuid)).filter(Boolean))];
     return {
       known: true,
@@ -138,6 +150,7 @@
       mounts,
       components,
       mining,
+      salvage,
       itemIDs,
     };
   }
@@ -221,6 +234,22 @@
     return null;
   }
 
+  // A salvage head's or scraper module's figures, from its item record.
+  //   head:    vehicle_weapon.range. (Ship tractor beams share the SalvageHead type; they carry a tractor_beam
+  //            block and are not salvage heads.)
+  //   scraper: weapon_modifier.salvage: radius_multiplier, extraction_efficiency, salvage_speed_multiplier.
+  //            These are the same three figures Erkul's swap list shows for each module. The tractor module
+  //            (sub type SalvageModifier_TractorBeam) holds 1 / 1 / 1 as placeholders, so its figures are unknown.
+  function salvageFigures(it) {
+    if (it && it.type === 'SalvageHead' && !it.tractor_beam && it.vehicle_weapon) return { kind: 'head', range: num(it.vehicle_weapon.range) };
+    if (it && it.type === 'SalvageModifier') {
+      const tractor = it.sub_type === 'SalvageModifier_TractorBeam';
+      const f = (it.weapon_modifier && it.weapon_modifier.salvage) || {};
+      return { kind: 'scraper', tractor, radius: tractor ? null : num(f.radius_multiplier), efficiency: tractor ? null : num(f.extraction_efficiency), speed: tractor ? null : num(f.salvage_speed_multiplier) };
+    }
+    return null;
+  }
+
   // One weapon, missile or component in detail.
   function mapItem(item) {
     const it = item || {};
@@ -246,6 +275,7 @@
       missile: null,
       comp: componentFigures(it),
       mining: miningFigures(it),
+      salvage: salvageFigures(it),
       // How the part itself holds up, where the record says: its own hit points, the distortion it takes before
       // shutting down, and how visible it makes the ship (durability.health, distortion.maximum, emission.em_max / ir).
       body: { health: num(it.durability && it.durability.health), distortion: num(it.distortion && it.distortion.maximum), em: num(it.emission && it.emission.em_max), ir: num(it.emission && it.emission.ir) },
@@ -416,6 +446,44 @@
     return { lasers, modules };
   }
 
+  // Salvage heads and their modules, from GET /api/items?filter[type]=SalvageHead and =SalvageModifier.
+  function salvageCatalogue(headItems, moduleItems) {
+    const tidy = (raw) => { const p = mapItem(raw); p.description = ''; return p; };
+    const heads = list(headItems).map(tidy).filter((p) => p.salvage && p.salvage.kind === 'head');
+    const scrapers = list(moduleItems).map(tidy).filter((p) => p.salvage && p.salvage.kind === 'scraper');
+    heads.sort((a, b) => a.name.localeCompare(b.name));
+    scrapers.sort((a, b) => a.name.localeCompare(b.name));
+    return { heads, scrapers };
+  }
+  // A head fits like a mining laser: an editable port, the size in range, every tag the head requires on the port.
+  const headFits = (slot, part) => laserSlotOpen(slot) && !!part && !!part.salvage && part.salvage.kind === 'head' && part.size >= slot.minSize && part.size <= slot.maxSize && list(part.tags).every((tag) => list(slot.tags).includes(tag));
+  // THE ONE EXCEPTION to "a locked slot is never offered a swap". The wiki marks every module port under a
+  // salvage head as not editable, yet the modules are sold in shops, the Baler's own description says it is
+  // "designed to swap between three modules", and Erkul swaps them on the Vulture and the Reclaimer (checked
+  // 29 Nov 2026: six modules offered in each slot, tractor module included). So a port that takes
+  // SalvageModifier and sits under a salvage head is open whatever its editable flag says. Nothing else is.
+  const scraperSlotOpen = (slot) => !!slot && list(slot.takes).some((t) => /^SalvageModifier(\.|$)/.test(t)) && slot.minSize != null && slot.maxSize != null;
+  const scraperFits = (slot, part) => scraperSlotOpen(slot) && !!part && !!part.salvage && part.salvage.kind === 'scraper' && part.size >= slot.minSize && part.size <= slot.maxSize;
+  // The two ways a scraper is recommended, each one figure. The speed figure is not ranked: the module with the
+  // highest sold one (Cinch) is the one its own description calls slower, so it does not mean "fastest".
+  //   wide:  the widest beam; between equals, the one that keeps more material.
+  //   clean: keeps the most material; between equals, the wider beam.
+  const SCRAPER_ORDER = {
+    wide: (a, b) => (b.salvage.radius || 0) - (a.salvage.radius || 0) || (b.salvage.efficiency || 0) - (a.salvage.efficiency || 0),
+    clean: (a, b) => (b.salvage.efficiency || 0) - (a.salvage.efficiency || 0) || (b.salvage.radius || 0) - (a.salvage.radius || 0),
+  };
+  // The scraper one rule would fit: a part from slot.candidates, or null when the fitted one is as good,
+  // or when the slot holds the tractor module (swapping that away is a choice, not an upgrade).
+  function scraperChoice(slot, rule) {
+    const order = SCRAPER_ORDER[rule];
+    if (!order || !slot || slot.kind !== 'scraper' || !slot.open) return null;
+    const fitted = slot.fitted && slot.fitted.salvage ? slot.fitted : null;
+    if (!fitted || fitted.salvage.tractor) return null;
+    const best = slot.candidates.filter((p) => !p.salvage.tractor).sort((a, b) => order(a, b) || ((a.price && a.price.price) || 0) - ((b.price && b.price.price) || 0) || a.name.localeCompare(b.name))[0];
+    if (!best || best.uuid === fitted.uuid || order(best, fitted) >= 0) return null;
+    return best;
+  }
+
   // The ores a ship can mine, from GET /api/commodities: records with has_ship_mineables, each with the wiki's
   // own resistance and instability figures and the systems it is found in.
   function mapOres(commodities) {
@@ -501,7 +569,7 @@
   const bySustained = (a, b) => (b.gun.sustained60 || 0) - (a.gun.sustained60 || 0) || a.name.localeCompare(b.name);
 
   const byDamage = (a, b) => (b.missile.damage || 0) - (a.missile.damage || 0) || a.name.localeCompare(b.name);
-  const asParts = (parts) => (Array.isArray(parts) ? { guns: parts, missiles: [], components: [], lasers: [], modules: [] } : { guns: list(parts && parts.guns), missiles: list(parts && parts.missiles), components: list(parts && parts.components), lasers: list(parts && parts.lasers), modules: list(parts && parts.modules) });
+  const asParts = (parts) => (Array.isArray(parts) ? { guns: parts, missiles: [], components: [], lasers: [], modules: [], heads: [], scrapers: [] } : { guns: list(parts && parts.guns), missiles: list(parts && parts.missiles), components: list(parts && parts.components), lasers: list(parts && parts.lasers), modules: list(parts && parts.modules), heads: list(parts && parts.heads), scrapers: list(parts && parts.scrapers) });
 
   // The ship's changeable parts: one entry per kind of gun or missile in each
   // group of identical weapon positions, in the order groupMounts() lists them.
@@ -557,6 +625,28 @@
       const candidates = open ? lasers.filter((p) => laserFits(entry.slot, p) && (!soldOnly || p.price)).sort((a, b) => LASER_ORDER.power(a, b) || a.name.localeCompare(b.name)) : [];
       const others = candidates.filter((p) => !sameLaser(p, entry.fitted || entry.item));
       out.slots.push(Object.assign(entry, { open, candidates, why: !entry.slot ? 'Press Refresh.' : !open ? 'Locked.' : !others.length ? 'Nothing else fits.' : '' }));
+    }
+    // Salvage: heads, each followed by its modules. Two heads are one entry only when they hold the same
+    // modules too (the Reclaimer's pair); the Vulture's two heads differ and stay apart.
+    const { heads: salvageHeads, scrapers } = asParts(parts);
+    const arms = new Map();
+    for (const h of list(loadout.salvage)) {
+      const key = [h.uuid || h.name, slotSignature(h.slot)].concat(h.modules.map((m) => m.uuid || 'empty')).join('|');
+      if (!arms.has(key)) arms.set(key, { head: h, count: 0 });
+      arms.get(key).count += 1;
+    }
+    for (const { head: h, count } of arms.values()) {
+      const headKey = h.id + '|' + (h.uuid || h.name);
+      const fittedHead = salvageHeads.find((p) => p.uuid === h.uuid) || null;
+      const headChoices = salvageHeads.filter((p) => headFits(h.slot, p) && (!soldOnly || p.price));
+      const otherHeads = headChoices.filter((p) => p.uuid !== h.uuid);
+      out.slots.push({ key: headKey, mountID: h.id, kind: 'head', count, item: h, fitted: fittedHead, slot: h.slot, open: otherHeads.length > 0, candidates: otherHeads.length ? headChoices : [], why: !h.slot ? 'Press Refresh.' : 'Nothing else fits.' });
+      for (const m of h.modules) {
+        const open = scraperSlotOpen(m.slot);
+        const candidates = open ? scrapers.filter((p) => scraperFits(m.slot, p) && (!soldOnly || p.price)) : [];
+        out.slots.push({ key: m.id + '|' + (m.uuid || 'empty'), headKey, mountID: m.id, kind: 'scraper', count, item: m.empty ? { uuid: '', name: 'Empty', empty: true } : m, fitted: scrapers.find((p) => p.uuid === m.uuid) || null, slot: m.slot, open, candidates,
+          why: !open ? 'Locked.' : !candidates.some((p) => p.uuid !== m.uuid) ? (scrapers.length ? 'Nothing else fits.' : 'Press Refresh.') : '' });
+      }
     }
     // Components: identical ones in identical slots are one entry.
     const groups = new Map();
@@ -739,7 +829,7 @@
     const { guns, missiles, components } = asParts(parts);
     const zero = () => ({ alpha: 0, burst: 0, sustained: 0, missiles: 0 });
     const out = { rows: [], now: zero(), next: zero(), cost: 0, cheapestCost: 0, unpriced: [], shopping: [], priceOf: {}, buyRule: 'cheapest', unranked: false, locked: 0, needsRefresh: false,
-      staleOffers: guns.concat(missiles, components, asParts(parts).lasers, asParts(parts).modules).some((g) => g.price && !Array.isArray(g.offers)),
+      staleOffers: guns.concat(missiles, components, asParts(parts).lasers, asParts(parts).modules, asParts(parts).heads, asParts(parts).scrapers).some((g) => g.price && !Array.isArray(g.offers)),
       shields: { stock: 0, build: 0 } };
     const found = slotsOf(loadout, parts, options);
     out.needsRefresh = found.needsRefresh;
@@ -761,8 +851,8 @@
       // Already fitted. Parts that share a name (two lasers are both "Arbor MH1") are told apart by id.
       if (choice && (s.kind === 'laser' ? sameLaser(choice, s.fitted || s.item) : choice.uuid === s.item.uuid || choice.name === s.item.name)) choice = null;
       if (!s.open) out.locked += s.count;
-      if (s.kind === 'laser' || s.kind === 'module') {
-        // Mining parts have no damage figures to add up.
+      if (s.kind === 'laser' || s.kind === 'module' || s.kind === 'head' || s.kind === 'scraper') {
+        // Mining and salvage parts have no damage figures to add up.
       } else if (MAIN_FIGURE[s.kind]) {
         // Components are not weapons. Shield health is added up on its own, for the caller to compare with the ship's figure.
         if (s.kind === 'shield') {
@@ -777,6 +867,7 @@
       const owned = !!choice && !!options && !!options.owned && options.owned[s.key] === choice.uuid;
       const row = { key: s.key, mountID: s.mountID, kind: s.kind, count: s.count, fittedName: s.item.name, fitted: s.fitted, item: s.item, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why, owned };
       if (s.laserKey) row.laserKey = s.laserKey;
+      if (s.headKey) row.headKey = s.headKey;
       out.rows.push(row);
       if (choice && !owned) wanted.push({ gun: choice, count: s.count });
       return row;
@@ -841,7 +932,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;
