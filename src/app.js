@@ -867,7 +867,8 @@
     const trying = partRows.filter((row) => row.choice).map((row) => '<div class="trying">Trying: ' + esc(row.choice.name) + '</div>').join('');
     const changeButton = partRows.length ? '<button class="btn small-btn change" data-action="toggle" data-id="' + esc(openKey) + '">' + (isOpen ? 'Close' : trying ? 'Change' : 'See what fits') + '</button>' : '';
     const panel = isOpen ? '<div class="panel">' + partRows.map((row) => partPanel(row, ctx)).join('') + '</div>' : '';
-    const open = '<div class="mount' + (isOpen ? ' open' : '') + '"><div class="size">' + size + '</div>';
+    const opens = partRows.length ? ' data-action="toggle" data-id="' + esc(openKey) + '" role="button" tabindex="0" class="opens ' : ' class="';
+    const open = '<div class="mount' + (isOpen ? ' open' : '') + '"><div' + opens + 'size">' + size + '</div>';
     if (!first) return open + '<div class="where"><div class="name">Empty</div><div>' + mountLine + '</div></div><div class="detail muted">Nothing fitted here.</div></div>';
     const item = lo.items && lo.items[first.uuid];
     const price = item && item.price ? '<div class="facts"><span><b>' + short(item.price.price) + ' aUEC</b> at ' + esc(item.price.shop || item.price.place) +
@@ -878,7 +879,7 @@
     const counts = new Map();
     m.items.forEach((i) => counts.set(i.name, (counts.get(i.name) || 0) + group.count));
     const fitted = [...counts].map(([itemName, n]) => n + ' × ' + esc(itemName)).join(' + ');
-    const where = '<div class="where"><div class="name">' + fitted + '</div>' + maker + '<div>' + mountLine + '</div>' +
+    const where = '<div class="where"><div' + opens + 'name">' + fitted + '</div>' + maker + '<div>' + mountLine + '</div>' +
       (counts.size > 1 ? '<div>Details are for the ' + esc(first.name) + '.</div>' : '') + trying + changeButton + '</div>';
     // A mining laser, tractor beam or other tool sits in a weapon position but is not a weapon.
     const isMissile = first.missileDamage != null || !!(item && item.missile);
@@ -969,6 +970,9 @@
     const noun = isGun ? 'gun' : 'missile';
     const head = '<div class="row"><b>' + sizeText(row.slot) + ' ' + noun + ' slot, ' + row.count + ' on this ship</b><span class="muted small push">' + esc(ctx.shopRule) + '</span></div>';
     if (!row.open) return head + '<p class="muted small">' + esc(row.why) + '</p>';
+    if (!isGun && !state.missiles.length) {
+      return head + '<div class="row" style="gap:12px;margin-top:10px"><span>The list of missiles has not been fetched from the wiki yet.</span><button class="btn small-btn" data-action="weapons-sync"' + (ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : 'Refresh the parts list') + '</button></div>';
+    }
     // The stock part leads the list when shops do not sell it, so it can always be put back.
     const isStock = (g) => g.name === row.fittedName || g.uuid === (row.fitted && row.fitted.uuid);
     const listed = row.candidates.some(isStock) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates);
@@ -1021,7 +1025,7 @@
 
     const rows = r.rows.map((row) => {
       const mine = byHand.includes(row.key);
-      const why = mine ? 'Your pick' : row.choice ? goal.label : !row.open ? 'Cannot be changed' : 'Stock';
+      const why = mine ? 'Your pick' : row.choice ? (row.kind === 'missile' ? 'Most damage' : goal.label) : !row.open ? 'Cannot be changed' : 'Stock';
       const part = row.choice || row.fitted || {};
       const was = row.fitted || {};
       const figure = row.kind === 'gun'
@@ -1546,6 +1550,7 @@
     if (!result || !result.ok || !result.guns.length) return false;
     state.weapons = result.guns;
     if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
+    ui.missilesError = Array.isArray(result.missiles) ? (result.missiles.length ? '' : 'the wiki returned no missiles') : result.missilesError || 'no reply';
     state.weaponsVersion = result.version || '';
     save();
     return true;
@@ -1653,7 +1658,7 @@
       ui.loadoutBusy = true; setStatus('Getting guns and missiles from the wiki'); render();
       const ok = await fetchWeapons();
       ui.loadoutBusy = false;
-      setStatus(ok ? state.weapons.length + ' guns and ' + state.missiles.length + ' missiles saved for offline use' : 'Could not get the parts list. Check your connection.');
+      setStatus(!ok ? 'Could not get the parts list. Check your connection.' : ui.missilesError ? state.weapons.length + ' guns saved. Missiles could not be fetched: ' + ui.missilesError : state.weapons.length + ' guns and ' + state.missiles.length + ' missiles saved for offline use');
       render();
     },
     'loadout-sync': async () => {

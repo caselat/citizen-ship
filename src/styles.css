@@ -340,3 +340,5 @@ table.shops tr.same td { border-top-color: rgba(10, 10, 10, .1); }
 table.shops .sys { margin-left: 8px; font-size: 12px; opacity: .75; }
 table.shops tr.sum td { border-top: 2px solid var(--ink); font-weight: 600; }
 .tile.fog .note { margin: 10px 0 0; max-width: 90ch; }
+.mount .opens { cursor: pointer; }
+.mount .name.opens:hover { text-decoration: underline; text-underline-offset: 4px; }
