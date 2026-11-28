@@ -1,0 +1,183 @@
+Dry run only. These screenshots were read with Tesseract in a Linux box (not Apple Vision, not the app), then passed to the app's own parser.
+It shows where the reading logic is fragile. Your Mac will read the pictures differently. Compare with EXPECTED.md.
+
+S01-baseline-red-wind.png
+  title="Red Wind Seeking New Haulers" reward=052500 by="Red Wind Linehaul" box=4 total=6
+   6 Ship Ammunition : CRU-L5 B > Areai8 on ArcCorp
+   warnings: 1 | Reward may be misread (read as "0 52,500"). Check credits.
+
+S02-two-word-title.png
+  title="We've got cargo that needs moving and we're short on pilots. If you" reward=018250 by="Covalex Independent Contractors" box=2 total=4
+   4 Stims : Port Tressler above microTech > New Babbage on microTech
+   warnings: 1 | Reward may be misread (read as "0 18,250"). Check credits.
+
+S03-description-mentions-scu-of-to.png
+  title="Rookie Rank - Local Small Cargo Haul" reward=531000 by="Covalex Independent Contractors" box=2 total=8
+   null Scrap : Everus Harbor above Hurston > a buyer in a hurry and it
+   8 Medical Supplies : us, no > Lorville on Hurston
+   warnings: 2 | Reward may be misread (read as "5 31,000"). Check credits. | Quantity was unclear (read as "12"). Enter it yourself.
+
+S04-description-starts-with-reward.png
+  title="Junior Rank - Solar Medium Cargo Haul" reward= by="Ling Family Hauling" box=8 total=24
+   24 Processed Food : Baijini Point above ArcCorp > Everus Harbor above Hurston
+   warnings: 2 | Reward may be misread (read as "is paid in full on delivery. | Reward not found. Enter credits yourself.
+
+S05-two-pickups-two-cargo.png
+  title="Rookie Rank - Solar Small Cargo Haul" reward=42000 by="Covalex Independent Contractors" box=1 total=10
+   2 Waste : CRU-L5 Beautiful Glen Station > CRU-L1 Ambitious Dream Station
+   3 Waste : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   2 Scrap : CRU-L5 Beautiful Glen Station > CRU-L1 Ambitious Dream Station
+   3 Scrap : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   warnings: 0
+
+S06-part-delivered-bulleted-dropoffs.png
+  title="Experienced Rank - Local Small Cargo Haul" reward=061500 by="Covalex Independent Contractors" box=4 total=7
+   3 Stims : Baijini Point. > ArcCorp Mining Area 045 on Wala
+   4 Stims : Baijini Point. > ArcCorp Mining Area 056 on Wala
+   warnings: 3 | Reward may be misread (read as "0 61,500"). Check credits. | 1 of 3 loads are already delivered and were left out. | The PICK UP paragraph was not readable. The pick up name com
+
+S07-hull-size-load-seven-figure-reward.png
+  title="Master Rank - Interstellar Bulk Cargo Haul" reward=01250000 by="Ling Family Hauling" box=32 total=1152
+   1152 Titanium : Everus Harbor above Hurston > Baijini Point above ArcCorp
+   warnings: 1 | Reward may be misread (read as "0 1,250,000"). Check credits
+
+S08-objectives-wrap-two-lines.png
+  title="Rookie Hauler Needed for Large Shipment" reward=074300 by="Red Wind Linehaul" box=4 total=22
+   12 Ship Ammunition - Size 4 : ArcCorp Mining Area 141 on Daymar > CRU-L4 Shallow Fields Station
+   10 Ship Ammunition - Size 4 : ArcCorp Mining Area 141 on Daymar > CRU-L4 Shallow Fields Station
+   warnings: 1 | Reward may be misread (read as "0 74,300"). Check credits.
+
+S09-nyx-gateway-two-systems.png
+  title="Senior Rank - Solar Small Cargo Haul" reward=088000 by="Ling Family Hauling" box=2 total=6
+   6 Quartz : Port Tressler above microTech > Nyx Gateway
+   warnings: 1 | Reward may be misread (read as "0 88,000"). Check credits.
+
+S10-one-pickup-two-cargo-two-dropoffs.png
+  title="Junior Rank - Local Medium Cargo Haul" reward=074300 by="Red Wind Linehaul" box=4 total=20
+   8 Steel : Baijini Point above ArcCorp > Areai8 on ArcCorp
+   12 Hydrogen Fuel : Baijini Point above ArcCorp > ArcCorp Mining Area 141 on Daymar
+   warnings: 1 | Reward may be misread (read as "0 74,300"). Check credits.
+
+S11-stanton-to-pyro.png
+  title="Senior Rank - Interstellar Small Cargo Haul" reward=210000 by="Ling Family Hauling" box=2 total=10
+   10 Agricultural Supplies : Port Tressler above microTech > Checkmate in Pyro
+   warnings: 0
+
+S12-made-up-place.png
+  title="Rookie Rank - Local Small Cargo Haul" reward=515000 by="Covalex Independent Contractors" box=1 total=3
+   3 Scrap : Everus Harbor above Hurston > Zebulon Relay Kappa
+   warnings: 1 | Reward may be misread (read as "5 15,000"). Check credits.
+
+S13-same-load-twice.png
+  title="Junior Rank - Local Small Cargo Haul" reward=036000 by="Red Wind Linehaul" box=2 total=8
+   4 Stims : Port Tressler above microTech > New Babbage on microTech
+   4 Stims : Port Tressler above microTech > New Babbage on microTech
+   warnings: 1 | Reward may be misread (read as "0 36,000"). Check credits.
+
+S14-twelve-loads-six-pickups.png
+  title="Senior Rank - Solar Large Cargo Haul" reward=305000 by="Covalex Independent Contractors" box=4 total=48
+   2 Waste : HUR-L1 Green Glade Station > Lorville on Hurston
+   1 Waste : HUR-L1 Green Glade Station > Everus Harbor above Hurston
+   3 Scrap : HUR-L2 Faithful Dream Station. > Lorville on Hurston
+   2 Scrap : HUR-L2 Faithful Dream Station. > Everus Harbor above Hurston
+   4 Waste : HUR-L3 Thundering Express Station. > Lorville on Hurston
+   3 Waste : HUR-L3 Thundering Express Station. > Everus Harbor above Hurston
+   5 Scrap : HUR-L4 Melodic Fields Station. > Lorville on Hurston
+   4 Scrap : HUR-L4 Melodic Fields Station. > Everus Harbor above Hurston
+   6 Waste : HUR-LS5 High Course Station. > Lorville on Hurston
+   5 Waste : HUR-LS5 High Course Station. > Everus Harbor above Hurston
+   7 Scrap : Everus Harbor above Hurston > Lorville on Hurston
+   6 Scrap : Everus Harbor above Hurston > HUR-L1 Green Glade Station
+   warnings: 1 | The PICK UP paragraph was not readable. The pick up name com
+
+S15-no-reward-no-box-size.png
+  title="Rookie Rank - Local Small Cargo Haul" reward= by="Covalex Independent Contractors" box= total=3
+   3 Scrap : Everus Harbor above Hurston DIRECT STANTON SMALL CARGO HAUL 24k > Lorville on Hurston
+   warnings: 2 | Reward not found. Enter credits yourself. | Container size not found. Enter it if the contract states on
+
+S16-all-delivered.png
+  title="Rookie Rank - Local Small Cargo Haul" reward=20000 by="Covalex Independent Contractors" box=1 total=4
+   warnings: 1 | Every load on this contract is already delivered.
+
+S17-baseline-busy-background-glow.png
+  title="Red Wind Seeking New Haulers" reward=052500 by="Red Wind Linehaul" box=4 total=6
+   6 Ship Ammunition : CRU-L5 B > Areai8 on ArcCorp
+   warnings: 1 | Reward may be misread (read as "0 52,500"). Check credits.
+
+S18-baseline-glare-over-dropoff.png
+  title="Red Wind Seeking New Haulers" reward=052500 by="Red Wind Linehaul" box=4 total=6
+   6 Ship Ammunition : CRU-L5 B > Area1
+   warnings: 2 | Reward may be misread (read as "0 52,500"). Check credits. | The DROP OFF paragraph was not readable. The drop off name c
+
+S19-baseline-glare-over-reward.png
+  title="Red Wind Seeking New Haulers" reward= by="Red Wind Linehaul" box=4 total=6
+   6 Ship Ammunition : CRU-L5 B > Area1
+   warnings: 1 | Reward not found. Enter credits yourself.
+
+S20-two-pickups-ultrawide-3440.png
+  title="Rookie Rank - Solar Small Cargo Haul" reward=142000 by="Covalex Independent Contractors" box=1 total=10
+   2 Waste : CRU-L5 Beautiful Glen Station > CRU-L1 Ambitious Dream Station
+   3 Waste : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   2 Scrap : CRU-L5 Beautiful Glen Station > CRU-L1 Ambitious Dream Station
+   3 Scrap : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   warnings: 1 | Reward may be misread (read as "1 42,000"). Check credits.
+
+S21-two-pickups-small-1280.png
+  title="Rookie Rank - Solar Small Cargo Haul" reward=042000 by="Covalex Independent Contractors" box=1 total=10
+   2 Waste : CRU-LS5 Beautiful Glen Station. > CRU-L1 Ambitious Dream Station
+   3 Waste : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   2 Scrap : CRU-L5 Beautiful Glen Station > CRU-L1 Ambitious Dream Station
+   3 Scrap : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   warnings: 1 | Reward may be misread (read as "0 42,000"). Check credits.
+
+S22-two-pickups-1440p.png
+  title="Rookie Rank - Solar Small Cargo Haul" reward=142000 by="Covalex Independent Contractors" box=1 total=10
+   2 Waste : CRU-L5 Beautiful Glen Station > CRU-L1 Ambitious Dream Station
+   3 Waste : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   2 Scrap : CRU-L5 Beautiful Glen Station > CRU-L1 Ambitious Dream Station
+   3 Scrap : CRU-L4 Shallow Fields Station > CRU-L1 Ambitious Dream Station
+   warnings: 1 | Reward may be misread (read as "1 42,000"). Check credits.
+
+S23-two-dropoffs-cropped-to-panels.png
+  title="Junior Rank - Local Medium Cargo Haul" reward=074300 by="Red Wind Linehaul" box=4 total=20
+   8 Steel : Baijini Point above ArcCorp > Areai8 on ArcCorp
+   12 Hydrogen Fuel : Baijini Point above ArcCorp > ArcCorp Mining Area 141 on Daymar
+   warnings: 1 | Reward may be misread (read as "0 74,300"). Check credits.
+
+S24-two-dropoffs-cropped-objectives-only.png
+  title="Deliver 0/8 SCU of Steel to Areai8." reward=074300 by="Red Wind Linehaul" box= total=20
+   8 Steel : Baijini Point. > Areai8.
+   12 Hydrogen Fuel : Baijini Point. > ArcCorp Mining Area 141.
+   warnings: 4 | Reward may be misread (read as "0 74,300"). Check credits. | The PICK UP paragraph was not readable. The pick up name com | The DROP OFF paragraph was not readable. The drop off name c | Container size not found. Enter it if the contract states on
+
+S25-part-delivered-heavy-jpeg.jpg
+  title="Experienced Rank - Local Small Cargo Haul" reward=061500 by="Covalex Independent Contractors" box=4 total=7
+   3 Stims : Baljini Point. > ArcCorp Mining Area 045 on Wala
+   4 Stims : Baljini Point. > ArcCorp Mining Area 056 on Wala
+   warnings: 3 | Reward may be misread (read as "0 61,500"). Check credits. | 1 of 3 loads are already delivered and were left out. | The PICK UP paragraph was not readable. The pick up name com
+
+S26-twelve-loads-small-1280.png
+  title="Senior Rank - Solar Large Cargo Haul" reward=305000 by="Covalex Independent Contractors" box=4 total=48
+   2 Waste : HUR-L1 Green Glade Station > Lorville on Hurston
+   1 Waste : HUR-L1 Green Glade Station > Everus Harbor above Hurston
+   3 Scrap : HUR-L2 Faithful Dream Station. > Lorville on Hurston
+   2 Scrap : HUR-L2 Faithful Dream Station. > Everus Harbor above Hurston
+   4 Waste : HUR-L3 Thundering Express Station. > Lorville on Hurston
+   3 Waste : HUR-L3 Thundering Express Station. > Everus Harbor above Hurston
+   5 Scrap : HUR-L4 Melodic Fields Station. > Lorville on Hurston
+   4 Scrap : HUR-L4 Melodic Fields Station. > Everus Harbor above Hurston
+   6 Waste : HUR-L5 High Course Station. > Lorville on Hurston
+   5 Waste : HUR-L5 High Course Station. > Everus Harbor above Hurston
+   7 Scrap : Everus Harbor above Hurston > Lorville on Hurston
+   6 Scrap : Everus Harbor above Hurston > HUR-L1 Green Glade Station
+   warnings: 1 | The PICK UP paragraph was not readable. The pick up name com
+
+S27-wrapped-objectives-tilted-photo.png
+  title="Rookie Hauler Needed for Large Shipment" reward=074300 by="Red Wind Linehaul" box= total=22
+   12 Ship Ammunition - Size 4 : ArcCorp Mining Area 141. > CRU-L4 Shallow Fields Station
+   10 Ship Ammunition - Size 4 : ArcCorp Mining Area 157. > CRU-L4 Shallow Fields Station
+   warnings: 3 | Reward may be misread (read as "0 74,300"). Check credits. | The PICK UP paragraph was not readable. The pick up name com | Container size not found. Enter it if the contract states on
+
+S28-not-a-contract-empty-list.png
+  title="Select a contract to view its details" reward= by="" box= total=0
+   warnings: 6 | Reward not found. Enter credits yourself. | The PICK UP paragraph was not readable. The pick up name com | The DROP OFF paragraph was not readable. The drop off name c | Pick up not found. | Drop off not found. | Container size not found. Enter it if the contract states on

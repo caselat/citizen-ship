@@ -1,1 +1,101 @@
-# citizen-ship
+# Citizen Ship
+
+Formerly "Hauler Copilot". Hauling is the first role. Mining, salvage and combat are planned as further roles.
+
+An unofficial fan project. Not affiliated with Cloud Imperium Games.
+
+Star Citizen hauling contract planner. One codebase for Mac and Windows.
+Plain HTML, CSS and JavaScript inside Electron. No framework, no build step.
+
+## Set up once, while you have internet
+
+1. Install Node.js (the LTS version) from https://nodejs.org if `node -v` prints nothing.
+2. In a terminal, in this folder:
+
+       npm install
+       npm run check-offline
+       npm start
+
+   `npm install` downloads everything, including the app runtime, and on a Mac
+   builds the Apple Vision text reader (needs Xcode, which you have).
+   `check-offline` must end with "Ready to work offline."
+3. In the app, open the Fleet tab and let the ship sync finish. Tick your ships.
+
+After that, nothing needs a connection except the Sync Ships button.
+
+## Everyday use
+
+    npm start        run the app
+    npm test         run the logic tests (no window, no internet)
+
+After editing a file in `src/`, press Cmd+R (Ctrl+R on Windows) in the app
+window to reload. After editing `main.js`, `preload.js` or `ocr/`, quit and
+run `npm start` again.
+
+## Where things are
+
+| File | What it does |
+|---|---|
+| `src/core/scoring.js` | The recommendation algorithm. Pure logic, covered by tests. |
+| `src/core/parser.js` | Turns text read from a contract screenshot into contract fields. |
+| `src/core/catalogue.js` | Maps wiki API ship records to the app's ship records. |
+| `src/core/planner.js` | Picks which offers to accept together, the stop order and the ship. |
+| `src/core/locations.js` | Matches screenshot text to real location names, and measures quantum distance. |
+| `src/core/missions.js` | Looks up reputation for a contract by its title and rank. |
+| `src/core/glyphs.js` | The visual code: cargo colours and the hold drawn as bars. |
+| `src/app.js` | The interface: tabs, tables, the contract dialog. |
+| `src/index.html`, `src/styles.css` | Page shell and styling. |
+| `main.js` | Window, saved data, ship sync, clipboard, text recognition. |
+| `preload.js` | The list of things the window may ask `main.js` to do. |
+| `ocr/` | Text readers: Apple Vision (Mac), Windows built-in, Tesseract fallback. |
+| `test/run-tests.js` | Tests for the core files. Add a test with every logic change. |
+| `checks/` | A separate checker that feeds fake contracts through the app. See `checks/README.md`. |
+| `scripts/make-launcher.sh` | Mac only: builds a double-click `Citizen Ship.app` launcher for this folder. |
+
+Saved data lives in the app's user-data folder as `state.json`
+(Mac: `~/Library/Application Support/citizen-ship/`).
+Data from the old name is copied across automatically on first launch.
+
+## Rules for anyone (or any model) editing this project
+
+- Ship data comes from https://api.star-citizen.wiki/api/vehicles. Field names
+  in `catalogue.js` and `main.js` were checked against live responses. Do not
+  invent endpoints or field names. If a field is not confirmed, leave it null.
+- Never fabricate game values. Unknown stays blank and gets a visible note.
+- No CDN links and no new dependencies without a reason: the app must run offline.
+- Keep `src/core/` free of anything that needs a window or Electron, so
+  `npm test` keeps working.
+- Credit: ship data from api.star-citizen.wiki. Their terms ask for credit and
+  do not permit commercial use.
+
+## Offline reference data
+
+    npm run fetch-reference     (run while online)
+
+`reference/` is not stored in the repository, so run this once after cloning.
+The checker in `checks/` needs it. `npm test` and the app itself do not.
+
+Saves the full API specification and sample records into `reference/`.
+`reference/MANIFEST.md` lists what downloaded and what failed. When working
+offline, use those files as the only source of truth for API routes and
+field names.
+
+## How time is calculated
+
+Time is quantum travel only: route distance divided by the ship's quantum
+speed. Distance comes from starmap positions (`/api/locations/positions`).
+Loading, unloading and docking are deliberately not estimated, because they
+depend on the player. If a location cannot be matched or has no position, the
+time is shown as unknown. Never substitute a made-up number.
+
+## Known gaps
+
+- Windows text reader (`ocr/win-ocr.ps1`) has not been run on a real PC yet.
+- The Tesseract fallback misreads glowing game text badly. It is a last resort.
+- Quantum time uses each ship's stock quantum drive speed from the API. Fitted
+  drives are not modelled yet.
+- Across systems, the jump tunnel itself adds no time or distance yet.
+- Position units are assumed to be metres. Check one route against the in-game
+  starmap before trusting the numbers.
+- Operating cost is quantum fuel quantity, not aUEC.
+- No parts matrix or live screen capture yet.

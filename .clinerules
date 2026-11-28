@@ -1,0 +1,24 @@
+# Rules for working in this project
+
+Read README.md first. It has the file map and the data rules.
+
+## Editing files
+- Change files ONLY with your file editing tools (replace_in_file, write_to_file).
+- NEVER edit files through the terminal. No heredocs (cat << EOF), no python or
+  node one-liners that rewrite files, no sed, no echo redirection.
+- If an edit tool call fails, re-read the file and retry with a smaller,
+  exact search block. Do not switch to the terminal.
+- Do not create backup copies (.bak files). The project uses git. To undo, the
+  user runs: git checkout <file>
+
+## Working style
+- One small change at a time. After any change in src/core/, run: npm test
+- Trace data end to end before changing the interface: parser.js creates a
+  draft, saveDraft() in app.js turns the draft into a saved contract, and the
+  view functions only see saved contracts. A field that saveDraft() does not
+  copy never reaches the screen.
+- If the same approach fails twice, stop and tell the user what failed.
+
+## Data
+- API routes and field names come only from the files in reference/.
+  Never invent a route, field or game value.

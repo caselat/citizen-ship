@@ -1,0 +1,833 @@
+// Run with: npm test   (no internet needed)
+const assert = require('assert');
+const scoring = require('../src/core/scoring.js');
+const catalogue = require('../src/core/catalogue.js');
+const parser = require('../src/core/parser.js');
+const locations = require('../src/core/locations.js');
+const planner = require('../src/core/planner.js');
+const missions = require('../src/core/missions.js');
+const glyphs = require('../src/core/glyphs.js');
+
+let passed = 0;
+function test(name, fn) {
+  try { fn(); passed++; console.log('ok   ' + name); }
+  catch (e) { console.log('FAIL ' + name + '\n     ' + e.message); process.exitCode = 1; }
+}
+
+// --- Catalogue -------------------------------------------------------------
+// Shape copied from a real API record (values from the live Carrack and
+// Avenger Stalker responses on 2026-11-22; uuids here are shortened).
+const carrack = {
+  uuid: 'carrack-uuid', name: 'Carrack', slug: 'anvl-carrack', cargo_capacity: 456,
+  cargo_grids: [{ scu: 64, max_scu_box: 16, external: false }, { scu: 64, max_scu_box: 16, external: false }],
+  quantum: { quantum_speed: 532468700, quantum_range: 540890269151, port_olisar_to_arccorp_time: 79, port_olisar_to_arccorp_fuel: 1620 },
+  speed: { scm: 0, max: 0 }, health: 0, insurance: { expedite_cost: 19595 }, is_spaceship: true,
+  production_status: { en_EN: 'flight-ready' }, version: '4.10.3-LIVE.13165946',
+};
+const stalkerDisplay = {
+  uuid: '3e4de942', name: 'Avenger Stalker', slug: 'aegs-avenger-stalker-display', cargo_capacity: 0, cargo_grids: [],
+  quantum: { quantum_speed: 189309100, port_olisar_to_arccorp_time: 221, port_olisar_to_arccorp_fuel: 411 },
+  speed: { scm: 262, max: 1425 }, health: 11900, is_spaceship: true, production_status: { en_EN: 'flight-ready' },
+};
+const stalker = Object.assign({}, stalkerDisplay, { uuid: 'stalker-real', slug: 'aegs-avenger-stalker' });
+
+test('maps API fields to a ship', () => {
+  const s = catalogue.mapVehicle(carrack);
+  assert.strictEqual(s.cargoCapacity, 456);
+  assert.strictEqual(s.maxContainerSCU, 16);
+  assert.strictEqual(s.benchmarkSeconds, 79);
+  assert.strictEqual(s.benchmarkFuel, 1620);
+  assert.strictEqual(s.productionStatus, 'flight-ready');
+  assert.strictEqual(s.externalCargo, false);
+});
+test('missing fields become null, not a crash', () => {
+  const s = catalogue.mapVehicle({ uuid: 'x', name: 'Bare' });
+  assert.strictEqual(s.cargoCapacity, 0);
+  assert.strictEqual(s.maxContainerSCU, null);
+  assert.strictEqual(s.benchmarkFuel, null);
+});
+test('display copies are merged, real record wins', () => {
+  const { ships } = catalogue.mergeCatalogue([], [stalkerDisplay, stalker, carrack], []);
+  assert.strictEqual(ships.length, 2);
+  assert.strictEqual(ships.find((s) => s.name === 'Avenger Stalker').id, 'stalker-real');
+});
+test('new ships are flagged and vanished owned ships are kept', () => {
+  const first = catalogue.mergeCatalogue([], [stalker], []);
+  const second = catalogue.mergeCatalogue(first.ships, [carrack], ['stalker-real']);
+  assert.deepStrictEqual(second.newIDs, ['carrack-uuid']);
+  assert.ok(second.ships.find((s) => s.id === 'stalker-real').notes.includes('Not in latest'));
+});
+
+// --- Scoring ---------------------------------------------------------------
+const small = { id: 's', name: 'Small', cargoCapacity: 8, maxContainerSCU: 4, benchmarkSeconds: 200, benchmarkFuel: 400, quantumSpeed: 200e6, hullHP: 10000, isSpaceship: true, productionStatus: 'flight-ready' };
+const huge = { id: 'h', name: 'Huge', cargoCapacity: 700, maxContainerSCU: 32, benchmarkSeconds: 80, benchmarkFuel: 1600, quantumSpeed: 500e6, hullHP: 400000, isSpaceship: true, productionStatus: 'flight-ready' };
+const tiny = { id: 't', name: 'Tiny', cargoCapacity: 2, maxContainerSCU: 1, benchmarkSeconds: 220, benchmarkFuel: 300, quantumSpeed: 180e6, hullHP: 5000, isSpaceship: true, productionStatus: 'flight-ready' };
+const fleet = [small, huge, tiny];
+const job = { id: 'c1', quantity: 6, containerSize: 4, credits: 52500, rep: 0, riskLevel: 0, originStationID: 'a', destinationStationID: 'b' };
+// Test distances: a to b is 40 Gm, b to c is 10 Gm, z to a is 5 Gm.
+const LEGS = { 'a>b': 40e9, 'b>c': 10e9, 'z>a': 5e9 };
+const legDistance = (from, to) => {
+  const d = LEGS[from + '>' + to] != null ? LEGS[from + '>' + to] : LEGS[to + '>' + from];
+  return d == null ? null : { distance: d, jumps: 0 };
+};
+function ctx(over) {
+  const base = { stations: [], currentLocationID: 'auto', priority: 'Balanced', candidateShips: fleet, legDistance, selectedShipID: 'auto' };
+  const merged = Object.assign(base, over);
+  merged.fleetStats = merged.fleetStats || scoring.fleetStats(fleet);
+  merged.contractStats = merged.contractStats ||
+    scoring.contractStats([job], (c) => scoring.routeDistance(c, merged.currentLocationID, merged.legDistance), merged.fleetStats);
+  return merged;
+}
+test('right-sized ship beats an oversized one on a zero-risk job', () => {
+  const r = scoring.scoreContract(job, ctx());
+  assert.strictEqual(r.chosen.shipID, 's');
+});
+test('ship that is too small scores 0 with a reason', () => {
+  const r = scoring.scoreContract(job, ctx());
+  const t = r.shipScores.find((s) => s.shipID === 't');
+  assert.strictEqual(t.score, 0);
+  assert.ok(t.reasons[0].includes('Cargo too small'));
+});
+test('a ship with no cargo hold is never recommended, even when quantity is unknown', () => {
+  const noHold = Object.assign({}, tiny, { id: 'f', name: 'Fighter', cargoCapacity: 0 });
+  const r = scoring.scoreContract(Object.assign({}, job, { quantity: 0 }), ctx({ candidateShips: [noHold, small] }));
+  assert.strictEqual(r.chosen.shipID, 's');
+  assert.strictEqual(r.shipScores.find((s) => s.shipID === 'f').score, 0);
+});
+test('container size larger than the cargo grid blocks the ship', () => {
+  const r = scoring.scoreContract(Object.assign({}, job, { containerSize: 8 }), ctx());
+  assert.strictEqual(r.shipScores.find((s) => s.shipID === 's').score, 0);
+});
+test('a ship scores the same alone as it does among others', () => {
+  const all = scoring.scoreContract(job, ctx()).shipScores.find((s) => s.shipID === 'h').score;
+  const alone = scoring.scoreContract(job, ctx({ candidateShips: [huge] })).shipScores[0].score;
+  assert.strictEqual(all, alone);
+});
+test('selecting a ship never scores above the automatic pick', () => {
+  const auto = scoring.scoreContract(job, ctx()).chosen.score;
+  const picked = scoring.scoreContract(job, ctx({ selectedShipID: 'h' })).chosen.score;
+  assert.ok(picked <= auto);
+});
+test('credits priority weights fuel economy more than rep priority does', () => {
+  const credits = scoring.scoreContract(job, ctx({ priority: 'AUEC Credits', candidateShips: [huge] })).chosen.score;
+  const rep = scoring.scoreContract(job, ctx({ priority: 'AUEC Rep', candidateShips: [huge] })).chosen.score;
+  assert.ok(rep > credits, 'fast but thirsty ship should do better under rep/speed priority');
+});
+
+// --- Parser ----------------------------------------------------------------
+// Lines laid out like the in-game contract screen (positions approximate).
+const L = (text, x, y, w, h) => ({ text, x, y, w: w || 0.2, h: h || 0.015 });
+const screen = [
+  L('OFFERS', 0.34, 0.07), L('ACCEPTED (1/10)', 0.41, 0.07), L('HISTORY', 0.52, 0.07), L('BEACONS', 0.59, 0.07),
+  L('Reward', 0.67, 0.155, 0.03), L('¤ 52,500', 0.86, 0.154, 0.04),
+  L('Contract Deadline', 0.67, 0.178, 0.07), L('N/A', 0.875, 0.178, 0.02),
+  L('Contracted By', 0.67, 0.2, 0.055), L('Red Wind Linehaul', 0.82, 0.2, 0.07),
+  L('HAULING', 0.1, 0.18, 0.05), L('Seeking New Haulers', 0.4, 0.185, 0.14, 0.03),
+  L('RED WIND SEEKING NEW HAULERS', 0.095, 0.243, 0.125, 0.012), L('52k', 0.275, 0.24, 0.015),
+  L('DETAILS', 0.35, 0.28, 0.05), L('PRIMARY OBJECTIVES', 0.63, 0.278, 0.14),
+  L('Deliver 0/6 SCU of Ship Ammunition to Augus', 0.642, 0.316, 0.185),
+  L('Collect Ship Ammunition from CRU-L5 B', 0.656, 0.36, 0.16),
+  L('you check those boxes, and have a ship that can handle', 0.35, 0.412, 0.17), L('4 SCU', 0.54, 0.4115, 0.02),
+  L('cargo containers', 0.35, 0.43, 0.06), L(', then give this trial run a shot.', 0.41, 0.4305, 0.11),
+  L('PICK UP', 0.35, 0.462, 0.03),
+  L('Freight elevator at', 0.35, 0.478, 0.065), L("Beautiful Glen Station at Crusader's LS", 0.416, 0.4775, 0.135),
+  L('Lagrange point.', 0.35, 0.495, 0.05),
+  L('DROP OFF', 0.35, 0.527, 0.035),
+  L('Freight elevator at', 0.35, 0.543, 0.065), L('August Dunlow Spaceport in Orison.', 0.416, 0.5435, 0.125),
+  L('3,444,135', 0.2, 0.92, 0.05, 0.02),
+];
+test('reads the contract screen layout', () => {
+  const d = parser.parse(screen);
+  assert.strictEqual(d.title, 'Red Wind Seeking New Haulers');
+  assert.strictEqual(d.credits, '52500');
+  assert.strictEqual(d.faction, 'Red Wind Linehaul');
+  assert.strictEqual(d.cargoName, 'Ship Ammunition');
+  assert.strictEqual(d.quantity, '6');
+  assert.strictEqual(d.containerSize, '4');
+  assert.strictEqual(d.origin, "Beautiful Glen Station at Crusader's L5 Lagrange point");
+  assert.strictEqual(d.destination, 'August Dunlow Spaceport in Orison');
+});
+test('a garbled reward is flagged, not trusted silently', () => {
+  const bad = screen.map((l) => (l.text === '¤ 52,500' ? Object.assign({}, l, { text: 'a 52,50ął' }) : l));
+  const d = parser.parse(bad);
+  assert.ok(d.warnings.some((w) => w.includes('Reward may be misread')));
+});
+test('falls back to the short objective names when details are unreadable', () => {
+  const d = parser.parse(screen.filter((l) => !/PICK UP|DROP OFF/.test(l.text)));
+  assert.strictEqual(d.origin, 'CRU-L5 B');
+  assert.strictEqual(d.destination, 'Augus');
+});
+
+// Test multi-stop contract parsing
+test('captures multiple pickups and dropoffs in a contract', () => {
+  // Simulate a contract with multiple stops
+  const multiStopScreen = [
+    L('OFFERS', 0.34, 0.07), L('ACCEPTED (1/10)', 0.41, 0.07), L('HISTORY', 0.52, 0.07),
+    L('Reward', 0.67, 0.155, 0.03), L('¤ 75,000', 0.86, 0.154, 0.04),
+    L('Contracted By', 0.67, 0.2, 0.055), L('Multi Stop Logistics', 0.82, 0.2, 0.07),
+    L('HAULING', 0.1, 0.18, 0.05), L('Multi Stop Delivery', 0.4, 0.185, 0.14, 0.03),
+    L('MULTI STOP DELIVERY', 0.095, 0.243, 0.125, 0.012), L('75k', 0.275, 0.24, 0.015),
+    L('DETAILS', 0.35, 0.28, 0.05), L('PRIMARY OBJECTIVES', 0.63, 0.278, 0.14),
+    // Multiple deliveries - format is "delivered/total SCU"
+    // For this test, each stop gets 2-3 SCU of the same cargo type
+    L('Deliver 0/6 SCU of Ore to Station A', 0.642, 0.316, 0.185),
+    L('Deliver 0/6 SCU of Ore to Station B', 0.642, 0.356, 0.185),
+    L('Deliver 0/6 SCU of Ore to Station C', 0.642, 0.396, 0.185),
+    // Multiple pickups
+    L('Collect Ore from Station X', 0.656, 0.43, 0.16),
+    L('Collect Ore from Station Y', 0.656, 0.47, 0.16),
+    L('you check those boxes, and have a ship that can handle', 0.35, 0.512, 0.17), L('6 SCU', 0.54, 0.5115, 0.02),
+    L('cargo containers', 0.35, 0.53, 0.06),
+    L('PICK UP', 0.35, 0.562, 0.03),
+    L('Freight elevator at Station X Main Terminal', 0.416, 0.578, 0.135),
+    L('DROP OFF', 0.35, 0.627, 0.035),
+    L('Freight elevator at Station A', 0.416, 0.643, 0.125),
+    L('Freight elevator at Station B', 0.416, 0.683, 0.125),
+    L('Freight elevator at Station C', 0.416, 0.723, 0.125),
+    L('98,765', 0.2, 0.92, 0.05, 0.02),
+  ];
+  
+  const d = parser.parse(multiStopScreen);
+  
+  // Check that multiple pickups and dropoffs are captured
+  assert.ok(d.pickupStops && d.pickupStops.length === 2, 'Should capture 2 pickup locations');
+  assert.strictEqual(d.lines.length, 3);
+  assert.ok(d.dropoffStops && d.dropoffStops.length === 3, 'Should capture 3 dropoff locations');
+  
+  // Check pickup locations
+  assert.ok(d.pickupStops.some(s => s.location.includes('Station X')), 'Should include Station X pickup');
+  assert.ok(d.pickupStops.some(s => s.location.includes('Station Y')), 'Should include Station Y pickup');
+  
+  // Check dropoff locations
+  assert.ok(d.dropoffStops.some(s => s.location.includes('Station A')), 'Should include Station A dropoff');
+  assert.ok(d.dropoffStops.some(s => s.location.includes('Station B')), 'Should include Station B dropoff');
+  assert.ok(d.dropoffStops.some(s => s.location.includes('Station C')), 'Should include Station C dropoff');
+  
+  // Check total quantity - for multi-stop with same cargo, the totals are summed
+  // Each stop has "Deliver 0/6 SCU", so total = 6+6+6 = 18
+  // OR if it's different cargo at each stop, the total is the sum of individual totals
+  // For this test, we expect the original logic to work (sum of all totals)
+  assert.ok(parseInt(d.quantity) >= 18, 'Total quantity should be at least the sum of all delivery totals');
+  
+});
+
+test('misread headers and a cut-off objective still give the full place names', () => {
+  // "DROP 0FF" with a zero, "LS" for "L5": both seen from text recognition.
+  const details = "ship that can handle 4 SCU cargo containers, then give this trial run a shot. PICK UP Freight elevator at Beautiful Glen Station at Crusader's LS Lagrange point. DROP 0FF Freight elevator at August Dunlow Spaceport in Orison. Complete this contract and we'll send more hauling opportunities your way. And don't forget to pack a handheld tractor beam to bring along.";
+  const found = parser.locationSections(details);
+  assert.deepStrictEqual(found.pickup, ["Beautiful Glen Station at Crusader's LS Lagrange point"]);
+  assert.deepStrictEqual(found.dropoff, ['August Dunlow Spaceport in Orison']);
+});
+test('several places under one header are all captured, and prose is not', () => {
+  const found = parser.locationSections('PICK UP Freight elevator at Alpha Station. Freight elevator at Beta Depot above Pyro VI. DROP OFF Cargo deck at Gamma Port. Thanks for flying with us at short notice.');
+  assert.deepStrictEqual(found.pickup, ['Alpha Station', 'Beta Depot above Pyro VI']);
+  assert.deepStrictEqual(found.dropoff, ['Gamma Port']);
+});
+
+// Real text from Apple Vision on a contract screenshot (2026-11-23). The
+// "DROP OFF" heading and several detail lines were not read at all.
+// Positions are approximate: details on the left, objectives on the right.
+const realRead = (() => {
+  const rows = [
+    ['& MARK ALL READ', 0.2], ['OFFERS', 0.4], ['ACCEPTED (1/10)', 0.45], ['HISTORY', 0.52], ['BEACONS', 0.58],
+    ['Reward', 0.63, 'r1'], ['a 52,500', 0.78, 'r1'], ['W HAULING', 0.2], ['Seeking New Haulers', 0.4, null, 0.03],
+    ['Contract Deadline', 0.63, 'r2'], ['N/A', 0.79, 'r2'], ['Contracted By', 0.63, 'r3'], ['Red Wind Linehaul', 0.75, 'r3'],
+    ['RED WIND SEEKING NEW HAULERS', 0.2], ['52k', 0.34], ['RED WIND LINEHAUL', 0.2], ['6m 20s', 0.34],
+    ['DETAILS', 0.4, 'h'], ['PRIMARY OBJECTIVES', 0.6, 'h'],
+    ['• Deliver 0/6 SCU of Ship Ammunition to Augus', 0.61], ["\"YOUR GOODS IN GOOD HANDS'", 0.4],
+    ['• Collect Ship Ammunition from CRU-L5 B', 0.62], ['Red Wind is looking to bolster our roster of haulers. Need', 0.4],
+    ['PICK UP', 0.4], ["Freight elevator at Beautiful Glen Station at Crusader's L5", 0.4], ['Lagrange point.', 0.4],
+    ['Freight elevator at August Dunlow Spaceport in Orison.', 0.4],
+    ["Complete this contract and we'll send more hauling opportunities", 0.4],
+    ["our way. And don't forget to pack a handheld tractor beam to", 0.4], ['bring along.', 0.4],
+    ['ABANDON', 0.4], ['SHARE', 0.75], ['TRACK', 0.8], ['a 3,444,135', 0.28], ['• REDSHIRTSTEVE', 0.28],
+  ];
+  const rowY = {};
+  let y = 0.05;
+  return rows.map(([text, x, row, h]) => {
+    if (row && rowY[row] != null) return { text, x, y: rowY[row], w: 0.1, h: h || 0.015 };
+    y += 0.025;
+    if (row) rowY[row] = y;
+    return { text, x, y, w: 0.1, h: h || 0.015 };
+  });
+})();
+test('real read with the DROP OFF heading missing still gets both places right', () => {
+  const d = parser.parse(realRead);
+  assert.strictEqual(d.origin, "Beautiful Glen Station at Crusader's L5 Lagrange point");
+  assert.strictEqual(d.destination, 'August Dunlow Spaceport in Orison');
+  assert.strictEqual(d.title, 'Red Wind Seeking New Haulers');
+  assert.strictEqual(d.credits, '52500');
+  assert.strictEqual(d.quantity, '6');
+  assert.strictEqual(d.faction, 'Red Wind Linehaul');
+  // The "4 SCU cargo containers" line was not read, so the size stays blank with a warning.
+  assert.strictEqual(d.containerSize, '');
+  assert.ok(d.warnings.some((w) => w.includes('Container size not found')));
+});
+test('with no objective names to go on, a lost heading still splits pick up from drop off', () => {
+  const sorted = parser.sortLocations({ pickup: ['Alpha Station', 'Beta Depot'], dropoff: [] }, [], []);
+  assert.deepStrictEqual(sorted, { pickup: ['Alpha Station'], dropoff: ['Beta Depot'] });
+});
+
+// --- Routes and quantum time ---------------------------------------------------
+const multi = { id: 'm', quantity: 424, originStationID: 'a', destinationStationID: 'b',
+  pickupStops: [{ cargo: 'Hydrogen Fuel', stationID: 'a' }, { cargo: 'Scrap', stationID: 'a' }],
+  dropoffStops: [{ cargo: 'Hydrogen Fuel', total: 288, stationID: 'b' }, { cargo: 'Scrap', total: 96, stationID: 'c' }, { cargo: 'Cobalt', total: 40, stationID: 'b' }] };
+test('a multi-stop contract visits every stop once, in order', () => {
+  assert.deepStrictEqual(scoring.routeStopIDs(multi), ['a', 'b', 'c']);
+  assert.strictEqual(scoring.routeDistance(multi, 'auto', legDistance).distance, 50e9);
+});
+test('a contract without saved stops still uses origin and destination', () => {
+  assert.deepStrictEqual(scoring.routeStopIDs(job), ['a', 'b']);
+  assert.strictEqual(scoring.routeDistance(job, 'auto', legDistance).distance, 40e9);
+});
+test('the current location adds the leg to the first stop', () => {
+  assert.strictEqual(scoring.routeDistance(job, 'z', legDistance).distance, 45e9);
+});
+test('time is quantum travel only: distance divided by quantum speed', () => {
+  const r = scoring.scoreContract(job, ctx({ candidateShips: [huge] }));
+  // 40 Gm at 500,000 km/s is 80 seconds. No loading or docking time is added.
+  assert.ok(Math.abs(r.quantumMinutes - 80 / 60) < 1e-9);
+  assert.strictEqual(scoring.formatMinutes(r.quantumMinutes), '1 min');
+});
+test('cargo quantity does not change the travel time', () => {
+  const light = scoring.scoreContract(Object.assign({}, job, { quantity: 1 }), ctx({ candidateShips: [huge] })).quantumMinutes;
+  const heavy = scoring.scoreContract(Object.assign({}, job, { quantity: 600, containerSize: null }), ctx({ candidateShips: [huge] })).quantumMinutes;
+  assert.strictEqual(light, heavy);
+});
+test('an unknown distance gives an unknown time, never a made-up one', () => {
+  const r = scoring.scoreContract(Object.assign({}, job, { destinationStationID: 'nowhere' }), ctx({ candidateShips: [huge] }));
+  assert.strictEqual(r.distance, null);
+  assert.strictEqual(r.quantumMinutes, null);
+});
+test('route fuel scales from the benchmark trip', () => {
+  // Huge burns 1600 over its benchmark of 80 s at 500e6 m/s, which is 40 Gm. Same distance, same fuel.
+  assert.ok(Math.abs(scoring.quantumFuel(40e9, huge) - 1600) < 1e-6);
+  assert.ok(Math.abs(scoring.quantumFuel(20e9, huge) - 800) < 1e-6);
+});
+test('the route label never starts with the current location', () => {
+  const r = scoring.scoreContract(job, ctx({ currentLocationID: 'z', stations: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }, { id: 'z', name: 'Zed' }] }));
+  assert.strictEqual(r.route, 'Alpha → Beta');
+});
+test('a short, well-paid hop outranks a long one when distances are known', () => {
+  const near = { id: 'n', quantity: 6, credits: 50000, rep: 0, originStationID: 'b', destinationStationID: 'c' };
+  const far = { id: 'f', quantity: 6, credits: 50000, rep: 0, originStationID: 'a', destinationStationID: 'b' };
+  const stats = scoring.fleetStats(fleet);
+  const cStats = scoring.contractStats([near, far], (c) => scoring.routeDistance(c, 'auto', legDistance), stats);
+  assert.strictEqual(cStats.byTime, true);
+  const a = scoring.scoreContract(near, ctx({ contractStats: cStats, candidateShips: [small] })).chosen.score;
+  const b = scoring.scoreContract(far, ctx({ contractStats: cStats, candidateShips: [small] })).chosen.score;
+  assert.ok(a > b);
+});
+
+// --- Location names and distances ------------------------------------------------
+// Names are real ones from the wiki API location list, plus the two from a
+// contract screenshot (Ruin Station, Pyro VI). Positions here are invented
+// test values, not game data.
+const LOCS = [
+  { id: 'L1', name: 'Baijini Point', type: 'Manmade', system: 'stanton', x: 0, y: 0, z: 0 },
+  { id: 'L2', name: 'Baijini Point Clinic', type: 'Outpost', system: 'stanton', x: 0, y: 0, z: 0 },
+  { id: 'L3', name: 'CRU-L5 Beautiful Glen Station', type: 'Manmade', system: 'stanton', x: 3e9, y: 4e9, z: 0 },
+  { id: 'L4', name: 'CRU-L5 Beautiful Glen Clinic', type: 'Outpost', system: 'stanton', x: 3e9, y: 4e9, z: 0 },
+  { id: 'L5', name: 'Orison', type: 'LandingZone', system: 'stanton', x: 0, y: 10e9, z: 0 },
+  { id: 'L6', name: 'August Dunlow Exhibition Hall', type: 'PointOfInterest', system: 'stanton', x: 0, y: 10e9, z: 0 },
+  { id: 'L7', name: 'Ruin Station', type: 'Manmade', system: 'pyro', x: 6e9, y: 0, z: 0 },
+  { id: 'L8', name: 'Pyro VI', type: 'Planet', system: 'pyro', x: 6e9, y: 1e9, z: 0 },
+  { id: 'J1', name: 'Stanton Pyro Jump Point', type: 'JumpPoint', system: 'stanton', x: 0, y: 0, z: 8e9 },
+  { id: 'J2', name: 'Pyro Stanton Jump Point', type: 'JumpPoint', system: 'pyro', x: 0, y: 0, z: 0 },
+];
+const JUMPS = [{ entryID: 'J1', exitID: 'J2' }];
+const nameOf = (text) => { const m = locations.matchLocation(text, LOCS); return m ? m.location.name : null; };
+
+test('trailing punctuation and "above <planet>" still match the station', () => {
+  assert.strictEqual(nameOf('Baijini Point.'), 'Baijini Point');
+  assert.strictEqual(nameOf('Ruin Station above Pyro VI.'), 'Ruin Station');
+  assert.strictEqual(nameOf('Ruin Station above'), 'Ruin Station');
+});
+test('a reworded name matches by its words', () => {
+  assert.strictEqual(nameOf("Beautiful Glen Station at Crusader's L5 Lagrange point"), 'CRU-L5 Beautiful Glen Station');
+});
+test('one misread letter is tolerated', () => {
+  assert.strictEqual(nameOf('August Ounlow Exhibition Hall'), 'August Dunlow Exhibition Hall');
+});
+test('a place inside a city falls back to the city', () => {
+  assert.strictEqual(nameOf('August Dunlow Spaceport in Orison'), 'Orison');
+});
+test('the pick up never turns into the drop off city', () => {
+  // The whole details paragraph must not be read as one place name.
+  assert.strictEqual(nameOf("Beautiful Glen Station at Crusader's LS Lagrange point"), 'CRU-L5 Beautiful Glen Station');
+  assert.strictEqual(nameOf("Beautiful Glen Station at Crusader's L5 Lagrange point. DROP 0FF Freight elevator at August Dunlow Spaceport in Orison. Complete this contract"), 'CRU-L5 Beautiful Glen Station');
+});
+test('a cut-off objective name breaks a tie between similar places', () => {
+  const m = locations.matchLocation('Beautiful Glen', LOCS, 'CRU-L5 Beautiful Glen S');
+  assert.strictEqual(m.location.name, 'CRU-L5 Beautiful Glen Station');
+});
+test('a cut-off name matches only when it is unambiguous', () => {
+  assert.strictEqual(nameOf('Ruin Sta'), 'Ruin Station');
+  assert.strictEqual(nameOf('CRU-L5 B'), null); // station or clinic: cannot tell
+});
+test('unrelated text matches nothing', () => {
+  assert.strictEqual(nameOf('Somewhere Else Entirely'), null);
+});
+test('distance inside one system is the straight line', () => {
+  assert.strictEqual(locations.distanceBetween('L1', 'L3', LOCS, JUMPS).distance, 5e9);
+});
+test('distance across systems goes through the jump point', () => {
+  const d = locations.distanceBetween('L1', 'L7', LOCS, JUMPS);
+  // 8 Gm to the Stanton jump point, then 6 Gm from the Pyro side. The tunnel is not counted.
+  assert.strictEqual(d.distance, 14e9);
+  assert.strictEqual(d.jumps, 1);
+});
+test('a missing position gives no distance', () => {
+  assert.strictEqual(locations.distanceBetween('L1', 'nope', LOCS, JUMPS), null);
+});
+
+// --- Planner -------------------------------------------------------------------
+// Stations on a line: A at 0, B at 10 Gm, C at 20 Gm, D at 200 Gm (far away).
+const POS = { A: 0, B: 10e9, C: 20e9, D: 200e9 };
+const planLeg = (a, b) => (POS[a] == null || POS[b] == null ? null : { distance: Math.abs(POS[a] - POS[b]), jumps: 0 });
+const hauler = { id: 'hauler', name: 'Hauler', cargoCapacity: 100, maxContainerSCU: 16, quantumSpeed: 100e6, benchmarkSeconds: 100, benchmarkFuel: 500 };
+const K = (id, from, to, qty, credits, extra) => Object.assign({ id, originStationID: from, destinationStationID: to, quantity: qty, credits, rep: 0, cargoName: 'Goods' }, extra);
+const planInput = (contracts, over) => Object.assign({ contracts, mandatoryIDs: [], ship: hauler, startStationID: 'A', legDistance: planLeg,
+  hasPosition: (id) => POS[id] != null, priority: 'AUEC Credits', minutesPerStop: 0, maxContracts: 10 }, over);
+
+test('takes two jobs that share a route', () => {
+  const p = planner.planForShip(planInput([K('1', 'A', 'B', 40, 50000), K('2', 'A', 'B', 40, 50000)]));
+  assert.deepStrictEqual(p.contractIDs.sort(), ['1', '2']);
+  assert.strictEqual(p.distance, 10e9);
+  assert.strictEqual(p.peakLoad, 80);
+});
+test('skips a far-away job that would drag the rate down, and says why', () => {
+  const p = planner.planForShip(planInput([K('near', 'A', 'B', 40, 50000), K('far', 'A', 'D', 40, 60000)]));
+  assert.deepStrictEqual(p.contractIDs, ['near']);
+  const why = p.skipped.find((s) => s.contractID === 'far');
+  assert.ok(why.reason.startsWith('Not worth the detour'));
+});
+test('never overfills the hold: delivers one load before taking the next', () => {
+  // 60 + 60 SCU cannot ride together in a 100 SCU hold.
+  const p = planner.planForShip(planInput([K('1', 'A', 'B', 60, 50000), K('2', 'B', 'C', 60, 50000)]));
+  assert.deepStrictEqual(p.contractIDs.sort(), ['1', '2']);
+  assert.ok(p.peakLoad <= 100);
+  assert.deepStrictEqual(p.steps.map((s) => s.stationID), ['A', 'B', 'C']);
+});
+test('two jobs from the same place that cannot fit together are not both taken in one trip', () => {
+  const p = planner.planForShip(planInput([K('1', 'A', 'C', 60, 50000), K('2', 'A', 'C', 60, 40000)]));
+  // Both could be done with a return trip, but that doubles the time for less than double the pay.
+  assert.deepStrictEqual(p.contractIDs, ['1']);
+});
+test('a load larger than the hold is refused with the numbers', () => {
+  const p = planner.planForShip(planInput([K('big', 'A', 'B', 150, 90000), K('ok', 'A', 'B', 50, 10000)]));
+  assert.deepStrictEqual(p.contractIDs, ['ok']);
+  assert.ok(p.skipped.find((s) => s.contractID === 'big').reason.includes('150 SCU'));
+});
+test('containers too large for the cargo grid are refused', () => {
+  const p = planner.planForShip(planInput([K('c', 'A', 'B', 32, 90000, { containerSize: 32 })]));
+  assert.strictEqual(p.ok, false);
+});
+test('accepted contracts stay in the plan even when an offer pays better', () => {
+  const p = planner.planForShip(planInput([K('mine', 'A', 'D', 40, 1000), K('offer', 'A', 'B', 40, 90000)], { mandatoryIDs: ['mine'] }));
+  assert.ok(p.contractIDs.includes('mine'));
+  assert.deepStrictEqual(p.acceptIDs, ['offer']);
+});
+test('a ship that cannot carry an accepted contract is ruled out', () => {
+  const p = planner.planForShip(planInput([K('mine', 'A', 'B', 150, 50000), K('offer', 'A', 'B', 10, 1000)], { mandatoryIDs: ['mine'] }));
+  assert.strictEqual(p.ok, false);
+  assert.ok(p.reason.startsWith('Cannot carry a contract you already accepted'));
+});
+test('a contract with an unmatched location is left out, not guessed', () => {
+  const p = planner.planForShip(planInput([K('lost', 'A', 'Nowhere', 10, 99999), K('ok', 'A', 'B', 10, 1000)]));
+  assert.deepStrictEqual(p.contractIDs, ['ok']);
+  assert.ok(p.skipped.find((s) => s.contractID === 'lost').reason.includes('not matched'));
+});
+test('a multi-cargo contract is planned line by line', () => {
+  const c = { id: 'm', credits: 363000, rep: 0, quantity: 424, originStationID: 'A', destinationStationID: 'B',
+    pickupStops: [{ cargo: 'Hydrogen Fuel', stationID: 'A' }, { cargo: 'Scrap', stationID: 'A' }],
+    dropoffStops: [{ cargo: 'Hydrogen Fuel', total: 60, stationID: 'B' }, { cargo: 'Scrap', total: 30, stationID: 'C' }] };
+  const p = planner.planForShip(planInput([c]));
+  assert.deepStrictEqual(p.steps.map((s) => s.stationID), ['A', 'B', 'C']);
+  assert.strictEqual(p.peakLoad, 90);
+});
+test('pickiness decides whether a smaller add-on job is taken', () => {
+  // Job 2 continues the route but pays 40% as much for the same extra distance.
+  const jobs = [K('1', 'A', 'B', 40, 50000), K('2', 'B', 'C', 40, 20000)];
+  assert.deepStrictEqual(planner.planForShip(planInput(jobs, { pickiness: 1 })).contractIDs, ['1']);
+  assert.deepStrictEqual(planner.planForShip(planInput(jobs, { pickiness: 0.5 })).contractIDs, ['1']);
+  assert.strictEqual(planner.planForShip(planInput(jobs, { pickiness: 0 })).contractIDs.length, 2);
+  // At 80% of the pay it clears the default bar.
+  const closer = [K('1', 'A', 'B', 40, 50000), K('2', 'B', 'C', 40, 40000)];
+  assert.strictEqual(planner.planForShip(planInput(closer, { pickiness: 0.5 })).contractIDs.length, 2);
+});
+test('minutes per stop is the player\'s own number and is counted per stop', () => {
+  const jobs = [K('1', 'A', 'B', 40, 50000)];
+  const none = planner.planForShip(planInput(jobs, { minutesPerStop: 0 }));
+  const some = planner.planForShip(planInput(jobs, { minutesPerStop: 10 }));
+  assert.strictEqual(none.minutes, none.quantumMinutes);
+  assert.strictEqual(some.minutes, some.quantumMinutes + 20); // two stops: pick up and drop off
+});
+test('ships are compared and the better plan comes first', () => {
+  const slow = Object.assign({}, hauler, { id: 'slow', name: 'Slow', quantumSpeed: 20e6 });
+  const plans = planner.plan(Object.assign(planInput([K('1', 'A', 'C', 40, 50000)]), { ships: [slow, hauler] }));
+  assert.strictEqual(plans[0].ship.id, 'hauler');
+});
+
+test('an external-only ship is kept away from stations known to have no external freight', () => {
+  const hullC = Object.assign({}, hauler, { id: 'hc', name: 'External Only', externalOnly: true });
+  const freight = { A: true, B: true, C: false };
+  const p = planner.planForShip(planInput([K('ok', 'A', 'B', 40, 50000), K('no', 'A', 'C', 40, 90000)], { ship: hullC, hasExternalFreight: (id) => freight[id], stationName: (id) => 'Station ' + id }));
+  assert.deepStrictEqual(p.contractIDs, ['ok']);
+  assert.ok(p.skipped.find((s) => s.contractID === 'no').reason.includes('Station C'));
+});
+test('an external-only ship may use a station whose external freight is unknown', () => {
+  const hullC = Object.assign({}, hauler, { id: 'hc', name: 'External Only', externalOnly: true });
+  const freight = { A: true, B: null };
+  const p = planner.planForShip(planInput([K('k', 'A', 'B', 40, 50000)], { ship: hullC, hasExternalFreight: (id) => freight[id], stationName: (id) => 'Station ' + id }));
+  assert.deepStrictEqual(p.contractIDs, ['k']);
+});
+test('stop time depends on the station, so an external elevator stop can beat a hangar stop', () => {
+  // Same pay and distance. B has an external elevator (5 min), C needs a hangar (20 min).
+  const jobs = [K('ext', 'A', 'B', 40, 50000), K('hangar', 'A', 'C', 40, 50000)];
+  const minutes = { A: 5, B: 5, C: 20 };
+  const equalDistance = (a, b) => (a === b ? { distance: 0, jumps: 0 } : { distance: 10e9, jumps: 0 });
+  const p = planner.planForShip(planInput(jobs, { legDistance: equalDistance, stopMinutes: (id) => minutes[id], pickiness: 1 }));
+  assert.deepStrictEqual(p.contractIDs, ['ext']);
+  assert.strictEqual(p.stopMinutes, 10);
+});
+
+// --- Reputation lookup -----------------------------------------------------------
+test('rep is read from the rank word in a Red Wind title', () => {
+  const r = missions.repFor({ title: 'Rookie Hauler Needed for Direct Bulk Shipment', faction: 'Red Wind Linehaul', rep: 0 }, null);
+  assert.strictEqual(r.rep, 200);
+  assert.strictEqual(r.source, 'rank');
+  assert.strictEqual(missions.repFor({ title: 'Senior Hauler Needed', faction: 'Red Wind Linehaul' }, null).rep, 2000);
+});
+test('rank values are not applied to other contractors', () => {
+  assert.strictEqual(missions.repFor({ title: 'Junior Courier Wanted', faction: 'Someone Else' }, null).source, 'none');
+});
+test('a rep you entered always wins', () => {
+  const r = missions.repFor({ title: 'Rookie Hauler Needed', faction: 'Red Wind Linehaul', rep: 999 }, null);
+  assert.strictEqual(r.rep, 999);
+  assert.strictEqual(r.source, 'entered');
+});
+test('API mission data is used when every record with that title agrees', () => {
+  const index = missions.buildIndex([{ title: 'A Batch from Scratch', rep: 1000 }, { title: 'Mixed Job', rep: 100 }, { title: 'Mixed Job', rep: 200 }]);
+  assert.strictEqual(missions.repFor({ title: 'A batch from scratch' }, index).rep, 1000);
+  assert.strictEqual(missions.repFor({ title: 'Mixed Job' }, index).source, 'none');
+});
+test('an external-only ship scores 0 only when a stop is known to lack external freight', () => {
+  const hullC = Object.assign({}, huge, { id: 'hc', name: 'External Only', externalOnly: true });
+  const none = [{ id: 'a', name: 'Alpha', hasExternalCargo: true }, { id: 'b', name: 'Beta', hasExternalCargo: false }];
+  const r = scoring.scoreContract(job, ctx({ candidateShips: [hullC], stations: none }));
+  assert.strictEqual(r.chosen.score, 0);
+  assert.ok(r.chosen.reasons[0].includes('Beta'));
+  const unknown = [{ id: 'a', name: 'Alpha', hasExternalCargo: true }, { id: 'b', name: 'Beta', hasExternalCargo: null }];
+  assert.ok(scoring.scoreContract(job, ctx({ candidateShips: [hullC], stations: unknown })).chosen.score > 0);
+});
+test('the location picker groups a system into stations, planets and outposts', () => {
+  const L = [
+    { id: 'star', name: 'Stanton', type: 'Star', system: 'stanton', parentID: null },
+    { id: 'hur', name: 'Hurston', type: 'Planet', system: 'stanton', parentID: 'star' },
+    { id: 'abe', name: 'Aberdeen', type: 'Moon', system: 'stanton', parentID: 'hur' },
+    { id: 'eve', name: 'Everus Harbor', type: 'Manmade', system: 'stanton', parentID: 'hur' },
+    { id: 'clinic', name: 'Everus Harbor Clinic', type: 'Outpost', system: 'stanton', parentID: 'eve' },
+    { id: 'lor', name: 'Lorville', type: 'LandingZone', system: 'stanton', parentID: 'hur' },
+    { id: 'edm', name: 'HDMS-Edmond', type: 'Outpost', system: 'stanton', parentID: 'hur' },
+    { id: 'bad', name: 'Hidden Bunker', type: 'Outpost_InvalidQT', system: 'stanton', parentID: 'hur' },
+    { id: 'l1', name: 'HUR-L1 Green Glade Station', type: 'Manmade_VisibleOnInteraction', system: 'stanton', parentID: 'star' },
+    { id: 'rock', name: 'Rock', type: 'Asteroid', system: 'stanton', parentID: 'star' },
+    { id: 'ruin', name: 'Ruin Station', type: 'Manmade', system: 'pyro', parentID: null },
+    { id: 'odd', name: 'Odd Place', type: 'SomethingNew', system: 'nyx', parentID: null },
+  ];
+  assert.deepStrictEqual(locations.systemsOf(L), ['nyx', 'pyro', 'stanton']);
+  const stanton = locations.placesIn('stanton', L);
+  assert.deepStrictEqual(stanton.stations.map((l) => l.id), ['eve', 'l1']);
+  assert.deepStrictEqual(stanton.bodies.map((l) => l.id), ['hur']); // Aberdeen has nothing on it
+  assert.deepStrictEqual(locations.outpostsOf('hur', L).map((l) => l.id), ['edm', 'lor']);
+  assert.deepStrictEqual(locations.pickerPath('lor', L), { system: 'stanton', bodyID: 'hur' });
+  assert.deepStrictEqual(locations.pickerPath('eve', L), { system: 'stanton', bodyID: null });
+  // Nothing recognised in Nyx, so it falls back to a flat list instead of going empty.
+  assert.deepStrictEqual(locations.placesIn('nyx', L).flat.map((l) => l.id), ['odd']);
+});
+test('one drop off shared by several loads is normal and gets no warning', () => {
+  // From a real offer: two pick ups, two cargo types, everything to Seraphim Station.
+  const text = [
+    'Rookie Rank - Solar Small Cargo Haul', 'Reward', '42,000', 'Contracted By', 'Covalex Independent Contractors',
+    'PRIMARY OBJECTIVES',
+    'Collect Waste from CRU-L5 Beautiful Glen Station.', 'Deliver 0/2 SCU of Waste to Seraphim Station above Crusader.',
+    'Collect Waste from CRU-L4 Shallow Fields Station.', 'Deliver 0/3 SCU of Waste to Seraphim Station above Crusader.',
+    'Collect Scrap from CRU-L5 Beautiful Glen Station.', 'Deliver 0/2 SCU of Scrap to Seraphim Station above Crusader.',
+    'Collect Scrap from CRU-L4 Shallow Fields Station.', 'Deliver 0/3 SCU of Scrap to Seraphim Station above Crusader.',
+  ];
+  const draft = parser.parse(text.map((t, i) => ({ text: t, x: 0.6, y: 0.1 + i * 0.03, w: 0.3, h: 0.02 })));
+  assert.ok(!draft.warnings.some((w) => /more than once|Nyx Gateway/.test(w)), draft.warnings.join(' | '));
+  assert.strictEqual(Number(draft.quantity), 10);
+  assert.strictEqual(draft.dropoffStops.length, 4);
+  // Each delivery takes the pick up listed directly above it, not the first one with the same cargo.
+  assert.deepStrictEqual(draft.lines.map((l) => l.cargo + ' ' + l.qty + ' ' + l.from.slice(0, 6)), ['Waste 2 CRU-L5', 'Waste 3 CRU-L4', 'Scrap 2 CRU-L5', 'Scrap 3 CRU-L4']);
+});
+test('a planet named after a place is not taken for the place', () => {
+  const L = [{ id: 'mt', name: 'microTech', type: 'Planet' }, { id: 'cov', name: 'Covalex Distribution Centre S4DC05', type: 'Outpost' }];
+  assert.strictEqual(locations.matchLocation('Shubin Mining Facility SMO-22 on microTech', L), null);
+  assert.strictEqual(locations.matchLocation('microTech', L).location.id, 'mt');
+  // American and British spelling of the same place still match, flagged as a close match.
+  const m = locations.matchLocation('Covalex Distribution Center S4DC05', L);
+  assert.strictEqual(m.location.id, 'cov');
+  assert.notStrictEqual(m.how, 'exact');
+});
+test('reads the short "Deliver n/n SCU to" wording, bulleted drop offs and delivered progress', () => {
+  const P = (t, x, y) => ({ text: t, x, y, w: 0.3, h: 0.02 });
+  const d = parser.parse([
+    P('Experienced Rank - Local Small Cargo Haul', 0.36, 0.21), P('DETAILS', 0.36, 0.30), P('PRIMARY OBJECTIVES', 0.64, 0.30),
+    P("There's a load of stims at Covalex Distribution Center S4DC05 on", 0.36, 0.364), P('microTech ready to be picked up from a freight elevator and', 0.36, 0.38),
+    P('delivered to a few spots. They will be packaged up in containers 4', 0.36, 0.395), P('SCU or smaller. Any chance you can knock this one out for me?', 0.36, 0.41),
+    P("Doesn't matter what order you drop them off.", 0.36, 0.442), P('DROP OFF LOCATIONS (ANY ORDER)', 0.36, 0.473),
+    P('- Freight elevator at Shubin Mining Facility SMO-13 on microTech', 0.36, 0.503), P('- Freight elevator at Shubin Mining Facility SMO-18 on microTech', 0.36, 0.519),
+    P('- Freight elevator at Shubin Mining Facility SMO-10 on microTech', 0.36, 0.534), P('- Freight elevator at Shubin Mining Facility SMO-22 on microTech', 0.36, 0.55),
+    P('Glad I never picked up the habit myself because I swear I get more', 0.36, 0.581),
+    // "from" damaged by screen clutter, as in the real screenshot.
+    P('Collect Stims lrom Covalex Distribution Center S4DC05.', 0.653, 0.334),
+    P('Deliver 3/3 SCU to Shubin Mining Facility SMO-18.', 0.666, 0.359), P('Deliver 2/2 SCU to Shubin Mining Facility SMO-13.', 0.666, 0.387),
+    P('Deliver 0/2 SCU to Shubin Mining Facility SMO-22.', 0.666, 0.415), P('Deliver 3/3 SCU to Shubin Mining Facility SMO-10.', 0.666, 0.443),
+  ]);
+  assert.strictEqual(d.dropoffStops.length, 4);
+  assert.deepStrictEqual(d.lines, [{ cargo: 'Stims', qty: 2, from: 'Covalex Distribution Center S4DC05.', to: 'Shubin Mining Facility SMO-22 on microTech' }]);
+  assert.strictEqual(d.containerSize, '4');
+  assert.ok(d.warnings.some((w) => w.includes('3 of 4 loads are already delivered')));
+  assert.ok(!d.warnings.some((w) => /not found/.test(w) && /Pick up|Drop off/.test(w)));
+});
+test('reads objectives that wrap onto a second line, with the Collect nested under the Deliver', () => {
+  // From a real offer: Deliver lines are the parents, each with its Collect indented below it.
+  const P = (t, x, y) => ({ text: t, x, y, w: 0.3, h: 0.014 });
+  const d = parser.parse([
+    P('Rookie Hauler Needed for Large Shipment', 0.39, 0.30), P('DETAILS', 0.39, 0.374), P('PRIMARY OBJECTIVES', 0.60, 0.374),
+    P('DROP OFF LOCATIONS (ANY ORDER)', 0.39, 0.569), P('- Freight elevator at Canard View on Pyro VI', 0.39, 0.597), P("- Freight elevator at Jackson's Swap on Pyro II", 0.39, 0.611),
+    P("You'll need enough room for 16 SCU cargo containers, and your", 0.39, 0.639),
+    P('Deliver 0/32 SCU of Ship Ammunition to Canard View on', 0.611, 0.405), P('Pyro VI.', 0.611, 0.421),
+    P('Collect Ship Ammunition from ArcCorp Mining Area', 0.621, 0.443), P('048.', 0.621, 0.459),
+    P('Deliver 0/32 SCU of Hydrogen to Canard View on Pyro VI.', 0.611, 0.487),
+    P('Collect Hydrogen from Other Depot 7.', 0.621, 0.509),
+    P("Deliver 0/20 SCU of Medical Supplies to Jackson's Swap", 0.611, 0.537), P('on Pyro II.', 0.611, 0.553),
+    P('Collect Medical Supplies from ArcCorp Mining Area', 0.621, 0.575), P('048.', 0.621, 0.591),
+  ]);
+  assert.deepStrictEqual(d.lines.map((l) => [l.cargo, l.qty, l.from, l.to]), [
+    ['Ship Ammunition', 32, 'ArcCorp Mining Area 048.', 'Canard View on Pyro VI'],
+    ['Hydrogen', 32, 'Other Depot 7.', 'Canard View on Pyro VI'],
+    ['Medical Supplies', 20, 'ArcCorp Mining Area 048.', "Jackson's Swap on Pyro II"],
+  ]);
+  assert.strictEqual(d.containerSize, '16');
+});
+test('a stop that lost its second line is filled in from a matching stop in the same contract', () => {
+  const P = (t, x, y) => ({ text: t, x, y, w: 0.3, h: 0.014 });
+  const d = parser.parse([
+    P('PRIMARY OBJECTIVES', 0.60, 0.374),
+    P('Deliver 0/32 SCU of Hydrogen to Canard View on Pyro VI.', 0.611, 0.405), P('Collect Hydrogen from ArcCorp Mining Area 048.', 0.621, 0.427),
+    // The "048." under this one was not read.
+    P("Deliver 0/32 SCU of Ship Ammunition to Jackson's Swap on Pyro II.", 0.611, 0.487), P('Collect Ship Ammunition from ArcCorp Mining Area', 0.621, 0.509),
+  ]);
+  assert.deepStrictEqual(d.lines.map((l) => l.from), ['ArcCorp Mining Area 048.', 'ArcCorp Mining Area 048.']);
+  assert.ok(d.warnings.some((w) => w.includes('looked cut short')));
+});
+test('the hold picture: each row adds up to the hold after that stop', () => {
+  const p = planner.planForShip(planInput([K('a', 'A', 'B', 40, 50000), K('b', 'A', 'C', 30, 60000)]));
+  const rows = glyphs.holdRows(p);
+  assert.strictEqual(rows.length, p.steps.length);
+  rows.forEach((row, i) => assert.strictEqual(row.total, p.steps[i].holdAfter));
+  // Cargo that leaves first sits on the right.
+  const first = rows[0].segments;
+  if (first.length === 2) assert.ok(p.steps.findIndex((s) => s.unload.includes(first[0].line)) >= p.steps.findIndex((s) => s.unload.includes(first[1].line)));
+});
+test('the visual code: a cargo always looks the same, boxes become bars, unknown stays plain', () => {
+  assert.deepStrictEqual(glyphs.cargoStyle('Scrap'), glyphs.cargoStyle('  scrap '));
+  assert.deepStrictEqual(glyphs.boxes(32, 8), { count: 4, percent: 25 });
+  assert.strictEqual(glyphs.boxes(32, null), null);
+  assert.strictEqual(glyphs.boxes(4, 24), null); // a box bigger than the load makes no sense
+  // Shown together, up to ten cargos never share a colour.
+  const names = ['Waste', 'Scrap', 'Stims', 'Hydrogen Fuel', 'Potassium', 'Quartz', 'Ship Ammunition', 'Medical Supplies', 'Agricium', 'Fresh Food'];
+  const styleOf = glyphs.distinctStyles(names);
+  assert.strictEqual(new Set(names.map((n) => styleOf(n).colour)).size, names.length);
+  // A load can carry its own box size, which reaches the picture through the plan.
+  const job = { id: 'j', lines: [{ cargo: 'Quartz', qty: 8, box: 1, fromStationID: 'A', toStationID: 'B' }] };
+  assert.strictEqual(planner.cargoLinesFor(job)[0].box, 1);
+});
+test('a job saved with rows plans each load from its own pick up', () => {
+  const job = { id: 'j', cargoName: 'Waste, Scrap', quantity: 10, originStationID: 'A', destinationStationID: 'C', lines: [
+    { cargo: 'Waste', qty: 2, fromStationID: 'A', toStationID: 'C' }, { cargo: 'Waste', qty: 3, fromStationID: 'B', toStationID: 'C' },
+  ] };
+  assert.deepStrictEqual(planner.cargoLinesFor(job).map((l) => l.from + l.qty + l.to), ['A2C', 'B3C']);
+  // A job from before rows existed still plans, by the old stop pairing.
+  const old = { id: 'o', cargoName: 'Ore', quantity: 6, originStationID: 'A', destinationStationID: 'B' };
+  assert.deepStrictEqual(planner.cargoLinesFor(old), [{ contractID: 'o', cargo: 'Ore', qty: 6, from: 'A', to: 'B' }]);
+  assert.strictEqual(planner.cargoLinesFor({ id: 'x', lines: [{ cargo: 'Ore', qty: null, fromStationID: 'A', toStationID: 'B' }] }), null);
+});
+test('the Nyx Gateway quirk is flagged, not silently changed', () => {
+  const quirk = realRead.map((l) => (l.text.includes('Deliver 0/6') ? Object.assign({}, l, { text: '• Deliver 0/6 SCU of Ship Ammunition to Destination address' }) : l));
+  assert.ok(parser.parse(quirk).warnings.some((w) => w.includes('Nyx Gateway')));
+});
+
+// --- Found by the fake-contract check on 2026-11-24 (checks/screenshots) --------
+// Each of these went wrong in the app. They are built on the real layouts above.
+test('a single pick up named in full in the details is used for the cargo row', () => {
+  // The objectives say "CRU-L5 B"; the details say "Beautiful Glen Station at
+  // Crusader's L5 Lagrange point". The row used to keep the code, which then
+  // matched the Lagrange point marker instead of the station.
+  for (const read of [screen, realRead]) {
+    const d = parser.parse(read);
+    assert.strictEqual(d.lines.length, 1);
+    assert.strictEqual(d.lines[0].from, "Beautiful Glen Station at Crusader's L5 Lagrange point");
+  }
+});
+test('the title is never a line from the description, however tall it was read', () => {
+  const tall = realRead.map((l) => (/^Freight elevator at Beautiful/.test(l.text) ? Object.assign({}, l, { h: 0.06 }) : l));
+  assert.strictEqual(parser.parse(tall).title, 'Red Wind Seeking New Haulers');
+});
+test('a two-word title is read', () => {
+  const two = screen.map((l) => (l.text === 'Seeking New Haulers' ? Object.assign({}, l, { text: 'Cargo Run' }) : l.text === 'RED WIND SEEKING NEW HAULERS' ? Object.assign({}, l, { text: 'CARGO RUN' }) : l));
+  assert.strictEqual(parser.parse(two).title, 'Cargo Run');
+});
+test('with only the objectives in the picture, the title is blank and flagged', () => {
+  const d = parser.parse(screen.filter((l) => l.x >= 0.62));
+  assert.strictEqual(d.title, '');
+  assert.ok(d.warnings.some((w) => w.includes('Title not found')));
+  assert.strictEqual(d.lines.length, 1);
+});
+test('a sentence in the description is not read as a load', () => {
+  const d = parser.parse(screen.concat([
+    L('Last month we moved 12 SCU of Scrap to a buyer in a hurry and', 0.35, 0.60, 0.25),
+    L('it went badly. Deliver on time and collect your pay from us, no excuses.', 0.35, 0.616, 0.25),
+  ]));
+  assert.strictEqual(d.lines.length, 1);
+  assert.strictEqual(d.lines[0].cargo, 'Ship Ammunition');
+  assert.strictEqual(d.quantity, '6');
+});
+test('a description line starting with "Reward" does not replace the reward', () => {
+  const d = parser.parse(screen.concat([L('Reward is paid in full on delivery.', 0.35, 0.60, 0.25)]));
+  assert.strictEqual(d.credits, '52500');
+});
+test('a contract with every load delivered offers nothing to haul', () => {
+  const P = (t, x, y) => ({ text: t, x, y, w: 0.3, h: 0.02 });
+  const d = parser.parse([
+    P('Rookie Rank - Local Small Cargo Haul', 0.36, 0.21), P('DETAILS', 0.36, 0.30), P('PRIMARY OBJECTIVES', 0.64, 0.30),
+    P('Collect Quartz from Port Tressler.', 0.653, 0.334), P('Deliver 4/4 SCU of Quartz to New Babbage.', 0.666, 0.359),
+  ]);
+  assert.strictEqual(d.allDelivered, true);
+  assert.deepStrictEqual(d.lines, []);
+  assert.strictEqual(d.quantity, '');
+});
+test('Deliver lines with their Collect below pair up even when the indent is lost', () => {
+  // Same x for every line: a bullet read as a character cancels the indent.
+  const P = (t, y) => ({ text: t, x: 0.652, y, w: 0.3, h: 0.014 });
+  const d = parser.parse([
+    { text: 'Rookie Hauler Needed for Large Shipment', x: 0.39, y: 0.30, w: 0.3, h: 0.03 }, { text: 'DETAILS', x: 0.39, y: 0.374, w: 0.05, h: 0.014 }, { text: 'PRIMARY OBJECTIVES', x: 0.64, y: 0.374, w: 0.1, h: 0.014 },
+    P('Deliver 0/12 SCU of Ship Ammunition to CRU-L4 Shallow Fields Station.', 0.40), P('Collect Ship Ammunition from ArcCorp Mining Area 141.', 0.43),
+    P('Deliver 0/10 SCU of Ship Ammunition to CRU-L4 Shallow Fields Station.', 0.46), P('Collect Ship Ammunition from ArcCorp Mining Area 157.', 0.49),
+  ]);
+  assert.deepStrictEqual(d.lines.map((l) => [l.qty, l.from]), [[12, 'ArcCorp Mining Area 141.'], [10, 'ArcCorp Mining Area 157.']]);
+});
+test('Collect lines with their Deliver lines below still pair up when the indent is lost', () => {
+  const P = (t, y) => ({ text: t, x: 0.652, y, w: 0.3, h: 0.014 });
+  const d = parser.parse([
+    { text: 'PRIMARY OBJECTIVES', x: 0.64, y: 0.374, w: 0.1, h: 0.014 },
+    P('Collect Waste from CRU-L5 Beautiful Glen Station.', 0.40), P('Deliver 0/2 SCU of Waste to Seraphim Station.', 0.43),
+    P('Collect Scrap from CRU-L4 Shallow Fields Station.', 0.46), P('Deliver 0/3 SCU of Scrap to Seraphim Station.', 0.49),
+  ]);
+  assert.deepStrictEqual(d.lines.map((l) => [l.qty, l.cargo, l.from]), [[2, 'Waste', 'CRU-L5 Beautiful Glen Station.'], [3, 'Scrap', 'CRU-L4 Shallow Fields Station.']]);
+});
+
+test('loads that each fit but not together: the ship is eligible and says it needs more than one trip', () => {
+  const split = { id: 'sp', quantity: 12, containerSize: 4, credits: 30000, rep: 0, riskLevel: 0, originStationID: 'a', destinationStationID: 'b',
+    lines: [{ cargo: 'Stims', qty: 6, fromStationID: 'a', toStationID: 'b' }, { cargo: 'Waste', qty: 6, fromStationID: 'a', toStationID: 'b' }] };
+  const c = ctx({ candidateShips: [small] });
+  c.contractStats = scoring.contractStats([split], (x) => scoring.routeDistance(x, 'auto', legDistance), c.fleetStats);
+  const s = scoring.scoreContract(split, c).chosen;
+  assert.strictEqual(s.eligible, true);
+  assert.ok(s.reasons.some((r) => r.includes('Too small for one trip')));
+  // The plan agrees: it carries the two loads one after the other.
+  const p = planner.planForShip({ contracts: [split], mandatoryIDs: [], ship: small, legDistance, hasPosition: () => true, priority: 'Balanced' });
+  assert.strictEqual(p.ok, true);
+  // One load bigger than the hold still rules the ship out, in both.
+  const big = Object.assign({}, split, { quantity: 15, lines: [{ cargo: 'Stims', qty: 9, fromStationID: 'a', toStationID: 'b' }, { cargo: 'Stims', qty: 6, fromStationID: 'a', toStationID: 'c' }] });
+  const b = scoring.scoreContract(big, c).chosen;
+  assert.strictEqual(b.eligible, false);
+  assert.ok(b.reasons[0].includes('one load is 9'));
+});
+test('a name found in two systems means the one in the system you are in', () => {
+  const L = [{ id: 'gp', name: 'Nyx Gateway', type: 'Manmade', system: 'Pyro System' }, { id: 'gs', name: 'Nyx Gateway', type: 'Manmade', system: 'Stanton System' }, { id: 'pt', name: 'Port Tressler', type: 'Manmade', system: 'Stanton System' }];
+  const found = locations.matchLocation('Nyx Gateway', L).location;
+  assert.deepStrictEqual(locations.sameNameChoice(found, L, 'Stanton System'), { location: L[1], ambiguous: false });
+  assert.deepStrictEqual(locations.sameNameChoice(found, L, 'Pyro System'), { location: L[0], ambiguous: false });
+  // Not known where you are, or you are somewhere with no such place: flagged, not guessed.
+  assert.strictEqual(locations.sameNameChoice(found, L, '').ambiguous, true);
+  assert.strictEqual(locations.sameNameChoice(found, L, 'Nyx System').ambiguous, true);
+  // A name that exists once is never flagged.
+  assert.deepStrictEqual(locations.sameNameChoice(L[2], L, ''), { location: L[2], ambiguous: false });
+});
+
+test('a ship that takes the job in one trip is preferred to one that must go back', () => {
+  const split = { id: 'sp2', quantity: 12, containerSize: 4, credits: 30000, rep: 0, riskLevel: 0, originStationID: 'a', destinationStationID: 'b',
+    lines: [{ cargo: 'Stims', qty: 6, fromStationID: 'a', toStationID: 'b' }, { cargo: 'Waste', qty: 6, fromStationID: 'a', toStationID: 'b' }] };
+  const twelve = Object.assign({}, small, { id: 's12', name: 'Twelve', cargoCapacity: 12 });
+  const c = ctx({ candidateShips: [small, twelve] });
+  c.contractStats = scoring.contractStats([split], (x) => scoring.routeDistance(x, 'auto', legDistance), c.fleetStats);
+  assert.strictEqual(scoring.scoreContract(split, c).chosen.shipID, 's12');
+});
+test('look-alike jobs: a repeat is spotted, two different contracts with the same pay are not', () => {
+  const steel = { id: '1', title: 'Junior Rank - Local Medium Cargo Haul', faction: 'Red Wind Linehaul', credits: 74300, lines: [{ cargo: 'Steel', qty: 8, fromStationID: 'bp', toStationID: 'a141' }] };
+  // The same contract read from a cropped picture: no title, more loads.
+  const again = { id: '2', title: '', faction: 'Red Wind Linehaul', credits: 74300, lines: [{ cargo: 'Steel', qty: 8, fromStationID: 'bp', toStationID: 'a18' }, { cargo: 'Hydrogen Fuel', qty: 12, fromStationID: 'bp', toStationID: 'a141' }] };
+  // A different contract: same pay, same contractor, shares Area 141 (seen in the fake set).
+  const ammo = { id: '3', title: 'Rookie Hauler Needed for Large Shipment', faction: 'Red Wind Linehaul', credits: 74300, lines: [{ cargo: 'Ship Ammunition', qty: 12, fromStationID: 'a141', toStationID: 'l4' }] };
+  assert.strictEqual(scoring.looksLikeSameContract(steel, again), true);
+  assert.strictEqual(scoring.looksLikeSameContract(steel, ammo), false);
+  assert.strictEqual(scoring.looksLikeSameContract(again, ammo), false);
+  assert.strictEqual(scoring.looksLikeSameContract(steel, Object.assign({}, steel, { id: '4', credits: 0 })), false);
+});
+test('objectives are still found when the heading was read in an odd place, with a warning', () => {
+  // Heading far to the right of the objectives, so none of them is "under" it.
+  const d = parser.parse(screen.map((l) => (l.text === 'PRIMARY OBJECTIVES' ? Object.assign({}, l, { x: 0.8 }) : l)));
+  assert.strictEqual(d.quantity, '6');
+  assert.ok(d.warnings.some((w) => w.includes('whole picture was searched')));
+});
+
+// --- From the real Apple Vision reads of 24 Nov (checks/reads) --------------------
+test('a bullet read as "o" or "0" still starts a new objective', () => {
+  // Text and positions as Apple Vision read them from the part-delivered contract.
+  const R = (text, x, y) => ({ text, x, y, w: 0.25, h: 0.016 });
+  const d = parser.parse([
+    R('Experienced Rank - Local Small Cargo Haul', 0.36, 0.18), R('DETAILS', 0.349, 0.282), R('PRIMARY OBJECTIVES', 0.629, 0.279),
+    R('Collect Stims from Baijini Point.', 0.647, 0.318), R('o Deliver 2/5 SCU to ArcCorp Mining Area 045.', 0.650, 0.346),
+    R('• Deliver 3/3 SCU to ArcCorp Mining Area 048.', 0.650, 0.375), R('o Deliver 0/4 SCU to ArcCorp Mining Area 056.', 0.650, 0.399),
+    R('up in containers 4 SCU or smaller.', 0.349, 0.351), R('DROP OFF LOCATIONS (ANY ORDER)', 0.349, 0.411),
+    R('- Freight elevator at ArcCorp Mining Area 045 on Wala', 0.349, 0.429), R('- Freight elevator at ArcCorp Mining Area 048 on Wala', 0.349, 0.444), R('- Freight elevator at ArcCorp Mining Area 056 on Wala', 0.349, 0.460),
+  ]);
+  assert.deepStrictEqual(d.lines.map((l) => [l.qty, l.cargo, l.to]), [[3, 'Stims', 'ArcCorp Mining Area 045 on Wala'], [4, 'Stims', 'ArcCorp Mining Area 056 on Wala']]);
+  assert.ok(d.lines.every((l) => /^Baijini Point/.test(l.from)));
+  // "0 Deliver" as well, and no objective is glued onto the one above.
+  const two = parser.parse([
+    R('PRIMARY OBJECTIVES', 0.628, 0.279), R('• Collect Steel from Baijini Point.', 0.638, 0.315), R('• Collect Hydrogen Fuel from Baijini Point.', 0.640, 0.346),
+    R('• Deliver 0/8 SCU of Steel to Area18.', 0.640, 0.375), R('0 Deliver 0/12 SCU of Hydrogen Fuel to ArcCorp Mining Area 141.', 0.638, 0.400),
+  ]);
+  assert.deepStrictEqual(two.lines.map((l) => [l.qty, l.cargo, l.to]), [[8, 'Steel', 'Area18.'], [12, 'Hydrogen Fuel', 'ArcCorp Mining Area 141.']]);
+});
+test('a misread pick up sentence plus its cut-off code finds the station, not the Lagrange point marker', () => {
+  const L = [{ id: 'm', name: 'CRU L5', type: 'Asteroid' }, { id: 's', name: 'CRU-L5 Beautiful Glen Station', type: 'Manmade' }, { id: 'c', name: 'CRU-L5 Beautiful Glen Clinic', type: 'Outpost' }, { id: 'o', name: 'Orison', type: 'LandingZone' }];
+  for (const read of ['Beautftul Gien Station at Crusader s L5 Lagrange', "Beautiftul Gien Station at Crusader's L5 Lagrange"]) {
+    assert.strictEqual(locations.matchLocation(read, L, 'CRU-L5 B').location.id, 's');
+  }
+  // With nothing useful in the main text the code alone still cannot choose between station and clinic.
+  assert.notStrictEqual((locations.matchLocation('zzzz qqqq', L, 'CRU-L5 B') || { location: {} }).location.id, 'c');
+});
+
+test('more accepted loads than the planner can route gives the real reason', () => {
+  const big = Object.assign({}, huge);
+  const jobsMany = Array.from({ length: 8 }, (_, i) => ({ id: 'm' + i, credits: 1000, status: 'accepted', lines: Array.from({ length: 4 }, () => ({ cargo: 'Stims', qty: 2, fromStationID: 'a', toStationID: 'b' })) }));
+  const p = planner.planForShip({ contracts: jobsMany, mandatoryIDs: jobsMany.map((c) => c.id), ship: big, legDistance, hasPosition: () => true, priority: 'Balanced' });
+  assert.strictEqual(p.ok, false);
+  assert.ok(/32 loads/.test(p.reason) && /up to 30/.test(p.reason), p.reason);
+});
+test('a left-out offer with no reward read does not claim it pays 0', () => {
+  const near = { id: 'n', credits: 50000, rewardKnown: true, lines: [{ cargo: 'Stims', qty: 2, fromStationID: 'a', toStationID: 'b' }] };
+  const far = { id: 'f', credits: 0, rewardKnown: false, lines: [{ cargo: 'Scrap', qty: 2, fromStationID: 'b', toStationID: 'c' }] };
+  const p = planner.planForShip({ contracts: [near, far], mandatoryIDs: [], ship: huge, legDistance, hasPosition: () => true, priority: 'AUEC Credits', pickiness: 1 });
+  const why = p.skipped.find((s) => s.contractID === 'f');
+  assert.ok(why && !/ 0 aUEC/.test(why.reason), why && why.reason);
+});
+
+console.log('\n' + passed + ' passed');

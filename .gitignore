@@ -1,0 +1,26 @@
+# Downloaded or built on each machine
+node_modules/
+ocr/bin/
+
+# Wiki data dump. Fetch it with: npm run fetch-reference
+# Kept out of the repository because the wiki's terms ask for credit and non-commercial use.
+reference/
+
+# Made per machine by scripts/make-launcher.sh (it points at a local path)
+Citizen Ship.app/
+
+# The checker's working files, including what the app read from real screenshots
+checks/reads/
+checks/reports/
+checks/last-report.txt
+
+# Leftovers
+.DS_Store
+*.bak
+*.bak[0-9]
+_before_*/
+
+# Fake contract pictures for the checker. Left out for now: they show a real
+# player's handle copied from a public video. EXPECTED.md describes each one.
+checks/screenshots/*.png
+checks/screenshots/*.jpg

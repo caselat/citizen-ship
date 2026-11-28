@@ -1,0 +1,1545 @@
+// The interface. Plain JavaScript, no framework and no build step:
+// edit a file, then restart the app (or press Cmd/Ctrl+R in the window).
+(function () {
+  'use strict';
+
+  const { scoring, catalogue, parser, locations, planner, missions, glyphs } = window.HC;
+  const api = window.hc;
+
+  const STATUSES = ['available', 'accepted', 'traveling', 'docked', 'loading', 'inTransit', 'unloading', 'completed', 'abandoned'];
+  const FINISHED = new Set(['completed', 'abandoned']);
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  // Everything in `state` is saved to disk. `ui` is not.
+  const state = {
+    priority: 'AUEC Rep',
+    currentLocationID: 'auto',
+    hereConfirmedAt: null, // when you last chose or confirmed where you are
+    selectedShipID: 'auto',
+    considerAllShips: false,
+    gameBuild: '',
+    ships: [],
+    ownedShipIDs: [],
+    externalOverrides: {},
+    newShipIDs: [],
+    catalogueVersion: '',
+    lastSync: null,
+    stations: [],
+    contracts: [],
+    routeLegs: [],
+    // Starmap positions and jump connections from the wiki API, used to match
+    // location names and to measure quantum distance.
+    locations: [],
+    jumps: [],
+    // Station facilities from the API: { 'Loading Dock': [{ id, name, system, parent }], ... }
+    amenities: {},
+    // Hauling mission records from the API, used to look up reputation by title.
+    missions: [],
+    commodities: [], // cargo names from the wiki API, for the job form's type-ahead
+    // Ships that cannot land with cargo (your tick on the Fleet tab): { shipID: true/false }
+    externalOnlyOverrides: {},
+    // Planner settings. Stop times are the player's own numbers, 0 = not counted.
+    minutesExternalStop: 0, // a stop at an external freight elevator
+    minutesHangarStop: 0, // a stop that needs a hangar or pad landing
+    planStyle: 'balanced', // 'best' | 'balanced' | 'everything'
+    defaultStatus: 'available', // status given to newly read contracts
+    ground: 'light', // 'light' | 'dark'
+    // The run in progress: a frozen copy of the plan with a tick box per action.
+    run: null,
+  };
+
+  const ui = { tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
+
+  // ---- Helpers ---------------------------------------------------------------
+
+  const $ = (selector) => document.querySelector(selector);
+  const esc = (value) =>
+    String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n) => (n == null || isNaN(n) ? 'n/a' : Math.round(n).toLocaleString('en-US'));
+  // Short form for money and rep: 5,000 is 5k, 12,500 is 12.5k, 1,250,000 is 1.25M.
+  // Three significant figures at most. Cargo counts stay exact because you load to them.
+  const short = (n) => {
+    if (n == null || isNaN(n)) return 'n/a';
+    const value = Math.round(n);
+    const size = Math.abs(value);
+    if (size < 1000) return String(value);
+    const scaled = (divisor) => {
+      const v = value / divisor;
+      return parseFloat(v.toFixed(Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2));
+    };
+    if (size < 999500) return scaled(1e3) + 'k';
+    if (size < 999500000) return scaled(1e6) + 'M';
+    return scaled(1e9) + 'B';
+  };
+  const newID = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+  const digits = (text) => String(text == null ? '' : text).replace(/\D/g, '');
+
+  let saveTimer = null;
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => api.saveState(state), 250);
+  }
+
+  function setStatus(message) {
+    ui.status = message;
+    $('#status').textContent = message;
+  }
+
+  // Ships that cannot land with cargo and so need external freight elevators.
+  // Not something the user sets. The Hull C, D and E are treated this way (a
+  // player guide says so for the Hull C; D and E are assumed to behave the
+  // same). The wiki API has no field for it, so this rule is the only source.
+  const shipExternalOnly = (ship) => /\bhull\s+[cde]\b/i.test(ship.name || '');
+  const withShipFlags = (ship) => Object.assign({}, ship, { externalOnly: shipExternalOnly(ship) });
+
+  // Reputation for a contract: entered by you, else looked up (see core/missions.js).
+  let missionIndex = null;
+  function repInfo(contract) {
+    if (!missionIndex) missionIndex = missions.buildIndex(state.missions);
+    return missions.repFor(contract, missionIndex);
+  }
+  const withRep = (contract) => (contract.rep > 0 ? contract : Object.assign({}, contract, { rep: repInfo(contract).rep }));
+
+  // True when the contract has a pick up at the station you are at.
+  function pickupIsHere(contract) {
+    if (state.currentLocationID === 'auto') return false;
+    const lines = planner.cargoLinesFor(contract);
+    return lines ? lines.some((l) => l.from === state.currentLocationID) : contract.originStationID === state.currentLocationID;
+  }
+
+  function activeShips() {
+    if (state.considerAllShips || !state.ownedShipIDs.length) return state.ships;
+    const owned = new Set(state.ownedShipIDs);
+    const mine = state.ships.filter((s) => owned.has(s.id));
+    return mine.length ? mine : state.ships;
+  }
+
+  function stationName(id) {
+    const station = state.stations.find((s) => s.id === id);
+    return station ? station.name : id || '?';
+  }
+
+  // The system you are in: from where you said you are, else the system picked
+  // in the "I am in" list. '' when neither is set.
+  function hereSystem() {
+    const station = state.currentLocationID === 'auto' ? null : state.stations.find((s) => s.id === state.currentLocationID);
+    const loc = station && station.locationID ? state.locations.find((l) => l.id === station.locationID) : null;
+    return (loc && loc.system) || (ui.here && ui.here.system) || '';
+  }
+
+  // A job that looks like one already in the list: same reward, same
+  // contractor and at least one stop in common. Returns the earlier job or null.
+  // It only looks alike, so the app warns and offers to merge; it never merges by itself.
+  function duplicateOf(contract) {
+    if (FINISHED.has(contract.status)) return null;
+    for (const other of state.contracts) {
+      if (other.id === contract.id) return null; // only jobs added before this one
+      if (!FINISHED.has(other.status) && scoring.looksLikeSameContract(contract, other)) return other;
+    }
+    return null;
+  }
+
+  // The station record for a real location, added on first use.
+  function stationIDForLocation(loc) {
+    let station = state.stations.find((s) => s.locationID === loc.id);
+    if (!station) {
+      const id = state.stations.some((s) => s.id === loc.id) ? 'loc-' + loc.id : loc.id;
+      station = { id, name: loc.name, locationID: loc.id, system: loc.system || '', hasExternalCargo: null, riskLevel: 0, notes: '' };
+      state.stations.push(station);
+    }
+    return station.id;
+  }
+
+  // Finds a station by name, or adds one with unverified capabilities.
+  // Finds or creates the station for a location name. When the name matches a
+  // real location from the wiki API the station is tied to it (locationID),
+  // which is what makes a quantum distance possible.
+  function stationIDForName(name) {
+    const raw = locations.cleanName(name);
+    if (!raw) return 'unknown';
+    const match = locations.matchLocation(raw, state.locations);
+    if (match) return stationIDForLocation(locations.sameNameChoice(match.location, state.locations, hereSystem()).location);
+    const existing = state.stations.find((s) => s.name.toLowerCase() === raw.toLowerCase());
+    if (existing) return existing.id;
+    const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'station';
+    let id = slug;
+    for (let n = 2; state.stations.some((s) => s.id === id); n++) id = slug + '-' + n;
+    state.stations.push({ id, name: raw, hasExternalCargo: null, riskLevel: 0, notes: 'Not matched to a known location, so travel time is unknown.' });
+    return id;
+  }
+
+  // Drops station records that matched no known location and that nothing uses
+  // any more (a misread such as "us, no" left behind when its job is removed).
+  // Stations tied to a real location are kept: they are harmless and reused.
+  function pruneStations() {
+    const used = new Set([state.currentLocationID]);
+    for (const c of state.contracts) {
+      [c.originStationID, c.destinationStationID].forEach((id) => used.add(id));
+      for (const stop of (c.pickupStops || []).concat(c.dropoffStops || [])) used.add(stop.stationID);
+      for (const line of c.lines || []) { used.add(line.fromStationID); used.add(line.toStationID); }
+    }
+    for (const step of (state.run && state.run.steps) || []) used.add(step.stationID);
+    state.stations = state.stations.filter((s) => s.locationID || used.has(s.id));
+  }
+
+  // Points every reference to station `fromID` at `toID`, then removes `fromID`.
+  function mergeStation(fromID, toID) {
+    for (const c of state.contracts) {
+      if (c.originStationID === fromID) c.originStationID = toID;
+      if (c.destinationStationID === fromID) c.destinationStationID = toID;
+      for (const stop of (c.pickupStops || []).concat(c.dropoffStops || [])) if (stop.stationID === fromID) stop.stationID = toID;
+      for (const line of c.lines || []) {
+        if (line.fromStationID === fromID) line.fromStationID = toID;
+        if (line.toStationID === fromID) line.toStationID = toID;
+      }
+    }
+    if (state.currentLocationID === fromID) state.currentLocationID = toID;
+    state.stations = state.stations.filter((s) => s.id !== fromID);
+  }
+
+  // Re-checks saved stations against the location list. Stations that turn out
+  // to be the same place ("Ruin Station above" and "Ruin Station above Pyro VI.")
+  // are merged into one. Runs at startup and after every sync.
+  function rematchStations() {
+    for (const station of state.stations.slice()) {
+      if (!state.stations.includes(station)) continue;
+      if (!station.locationID) {
+        station.name = locations.cleanName(station.name);
+        const match = locations.matchLocation(station.name, state.locations);
+        if (match) {
+          station.locationID = match.location.id;
+          station.name = match.location.name;
+          station.system = match.location.system || '';
+          station.notes = '';
+        }
+      }
+      const twin = state.stations.find(
+        (other) => other !== station && ((station.locationID && other.locationID === station.locationID) || other.name.toLowerCase() === station.name.toLowerCase())
+      );
+      if (twin) mergeStation(station.id, twin.id);
+    }
+  }
+
+  // Quantum distance between two stations, or null when either one is not
+  // tied to a location with a known position. Answers are remembered until
+  // the next render, because the planner asks for the same legs many times.
+  let distanceCache = new Map();
+  function legDistance(fromStationID, toStationID) {
+    const key = fromStationID + '>' + toStationID;
+    if (distanceCache.has(key)) return distanceCache.get(key);
+    const from = state.stations.find((s) => s.id === fromStationID);
+    const to = state.stations.find((s) => s.id === toStationID);
+    let result = null;
+    if (from && to && from.locationID && to.locationID) {
+      result = from.locationID === to.locationID ? { distance: 0, jumps: 0 } : locations.distanceBetween(from.locationID, to.locationID, state.locations, state.jumps);
+    }
+    distanceCache.set(key, result);
+    return result;
+  }
+
+  // Facilities the API lists for a station ("Loading Dock", "Docking", ...).
+  // Matched by location id, or by exact name as a fallback.
+  function stationAmenities(station) {
+    if (!station) return [];
+    const name = String(station.name || '').toLowerCase();
+    return Object.keys(state.amenities || {}).filter((label) =>
+      (state.amenities[label] || []).some((l) => (station.locationID && l.id === station.locationID) || l.name.toLowerCase() === name)
+    );
+  }
+
+  // Whether a station can load external cargo (Hull-series style).
+  // Your own Yes/No on the Stations tab wins. Otherwise a "Loading Dock" in the
+  // API data means yes. No listing means unknown (null), not no: most
+  // locations have no facility data at all.
+  function externalCargoAt(station) {
+    if (!station) return null;
+    // From the synced facility data only. Yes or no ticks saved by older
+    // versions are ignored, because there is no longer a screen to change them.
+    return stationAmenities(station).includes('Loading Dock') ? true : null;
+  }
+
+  // True when a station is tied to a location that has a starmap position.
+  function stationHasPosition(stationID) {
+    const station = state.stations.find((s) => s.id === stationID);
+    if (!station || !station.locationID) return false;
+    const loc = state.locations.find((l) => l.id === station.locationID);
+    return !!loc && [loc.x, loc.y, loc.z].every((n) => typeof n === 'number');
+  }
+
+  // Why a contract has no travel time, in plain words. '' when it has one.
+  function missingDistanceReason(contract) {
+    if (!state.locations.length) return 'No position data yet. Click Sync Data on the Fleet tab while online.';
+    const unmatched = scoring.routeStopIDs(contract)
+      .map((id) => state.stations.find((s) => s.id === id))
+      .filter((s) => !s || !s.locationID)
+      .map((s) => (s ? s.name : 'unknown'));
+    if (unmatched.length) return 'No known location matches: ' + [...new Set(unmatched)].join(', ') + '. Edit the contract to correct the name.';
+    if (scoring.routeStopIDs(contract).length < 2) return 'Needs a pick up and a drop off.';
+    return 'No position or jump route is known between these locations.';
+  }
+
+  // One line per cargo type for a multi-cargo contract: what, how much, from, to.
+  // Returns [] for an ordinary single-cargo contract.
+  function cargoLines(contract) {
+    const lines = planner.cargoRows(contract);
+    if (lines.length < 2) return [];
+    return lines.map((l) => ({ cargo: l.cargo || '?', quantity: l.qty, from: stationName(l.fromStationID), to: stationName(l.toStationID) }));
+  }
+
+  function scoreAll() {
+    const candidates = activeShips();
+    if (state.selectedShipID !== 'auto' && !candidates.some((s) => s.id === state.selectedShipID)) state.selectedShipID = 'auto';
+    const live = state.contracts.filter((c) => !FINISHED.has(c.status));
+    const ctx = {
+      // Stations as the scorer sees them, with external cargo filled in from the API.
+      stations: state.stations.map((st) => Object.assign({}, st, { hasExternalCargo: externalCargoAt(st) })),
+      legDistance,
+      currentLocationID: state.currentLocationID,
+      priority: state.priority,
+      candidateShips: candidates.map(withShipFlags),
+      selectedShipID: state.selectedShipID,
+      fleetStats: scoring.fleetStats(state.ships),
+    };
+    ctx.contractStats = scoring.contractStats(live.map(withRep), (c) => scoring.routeDistance(c, state.currentLocationID, legDistance), ctx.fleetStats);
+    return state.contracts
+      .map((contract) => ({ contract, result: scoring.scoreContract(withRep(contract), ctx) }))
+      .sort((a, b) => {
+        const fa = FINISHED.has(a.contract.status) ? 1 : 0;
+        const fb = FINISHED.has(b.contract.status) ? 1 : 0;
+        return fa - fb || b.result.chosen.score - a.result.chosen.score;
+      });
+  }
+
+  function catalogueSummary() {
+    if (!state.ships.length) return 'No ships yet. Click Sync Data while online.';
+    const when = state.lastSync ? new Date(state.lastSync).toLocaleDateString() : 'unknown date';
+    return state.ships.length + ' ships, game data ' + (state.catalogueVersion || 'unknown') + ', synced ' + when;
+  }
+
+  // ---- Views -------------------------------------------------------------------
+  // Every view returns HTML built from tiles. styles.css explains what each
+  // tile colour means. Keep screens sparse: one large figure per tile, and
+  // anything secondary behind a fold.
+
+  function options(list, selected) {
+    return list.map(([value, label]) => '<option value="' + esc(value) + '"' + (value === selected ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
+  }
+
+  function reasonsList(reasons) {
+    return '<ul class="reasons">' + reasons.map((r) => '<li>' + esc(r) + '</li>').join('') + '</ul>';
+  }
+
+  // A tile with a small label and one large figure.
+  function stat(colour, label, figure, sub, extra) {
+    return (
+      '<div class="tile stat ' + colour + (colour ? ' on-colour' : '') + '"><div class="label">' + label + '</div><div><div class="numeral">' + figure + '</div>' +
+      (sub ? '<div class="sub">' + sub + '</div>' : '') + (extra || '') + '</div></div>'
+    );
+  }
+
+  const routeHTML = (ids) => (ids.length ? ids.map((id) => esc(stationName(id))).join('<span class="to">→</span>') : 'Route unknown');
+
+  // "12 min, 38 Gm, 1 jump" for the chosen ship, or null when the distance is unknown.
+  function quantumText(result) {
+    if (result.distance == null) return null;
+    const parts = [];
+    if (result.quantumMinutes != null) parts.push(scoring.formatMinutes(result.quantumMinutes));
+    parts.push(scoring.formatDistance(result.distance));
+    if (result.jumps) parts.push(result.jumps + (result.jumps === 1 ? ' jump' : ' jumps'));
+    return parts.join(', ');
+  }
+
+  // ---- Plan: which offers to accept, with which ship, in what order -------------
+
+  const PLAN_STYLES = { best: 1, balanced: 0.5, everything: 0 };
+  const MAX_PLAN_SHIPS = 15;
+
+  function buildPlans() {
+    const live = state.contracts.filter((c) => !FINISHED.has(c.status));
+    let ships = activeShips().filter((s) => s.cargoCapacity > 0 && s.isSpaceship !== false && (!s.productionStatus || s.productionStatus === 'flight-ready')).map(withShipFlags);
+    if (state.selectedShipID !== 'auto') ships = ships.filter((s) => s.id === state.selectedShipID);
+    if (!live.length) return { empty: 'No active contracts. Add offers from the Queue tab first.' };
+    if (!ships.length) return { empty: 'No cargo ship to plan with. Sync data and tick your ships on the Fleet tab.' };
+    if (ships.length > MAX_PLAN_SHIPS) return { empty: 'Planning compares up to ' + MAX_PLAN_SHIPS + ' ships. Tick the ships you own on the Fleet tab, or pick one ship above.' };
+    const start = state.currentLocationID !== 'auto' && stationHasPosition(state.currentLocationID) ? state.currentLocationID : null;
+    const stationByID = (id) => state.stations.find((st) => st.id === id);
+    const plans = planner.plan({
+      contracts: live.map(withRep),
+      mandatoryIDs: live.filter((c) => c.status !== 'available').map((c) => c.id),
+      ships,
+      startStationID: start,
+      legDistance,
+      hasPosition: stationHasPosition,
+      priority: state.priority,
+      // Your own stop times: an external elevator stop or a hangar stop.
+      stopMinutes: (id) => (externalCargoAt(stationByID(id)) === true ? Number(state.minutesExternalStop) || 0 : Number(state.minutesHangarStop) || 0),
+      hasExternalFreight: (id) => externalCargoAt(stationByID(id)),
+      stationName,
+      pickiness: PLAN_STYLES[state.planStyle] == null ? 0.5 : PLAN_STYLES[state.planStyle],
+      maxContracts: 10,
+    });
+    return { plans, live, start };
+  }
+
+  // ---- Run checklist ------------------------------------------------------------------
+
+  // Freezes a plan into a checklist the player ticks off while flying it.
+  function startRun(plan) {
+    const steps = plan.steps.map((step) => ({
+      stationID: step.stationID,
+      stationName: stationName(step.stationID),
+      external: externalCargoAt(state.stations.find((st) => st.id === step.stationID)) === true,
+      needsElevator: shipExternalOnly(plan.ship),
+      leg: step.leg,
+      actions: step.unload.map((i) => ({ type: 'unload', index: i })).concat(step.load.map((i) => ({ type: 'load', index: i }))).map((a) => {
+        const line = plan.lines[a.index];
+        return { type: a.type, contractID: line.contractID, cargo: line.cargo, qty: line.qty, to: stationName(line.to), done: false };
+      }),
+    }));
+    for (const id of plan.acceptIDs) state.contracts.find((c) => c.id === id).status = 'accepted';
+    state.run = { shipName: plan.ship.name, startedAt: new Date().toISOString(), contractIDs: plan.contractIDs.slice(), steps };
+    state.selectedShipID = plan.ship.id;
+  }
+
+  // Keeps contract statuses and your current location in step with the ticks.
+  function syncRunProgress() {
+    const run = state.run;
+    if (!run) return;
+    const actions = [].concat(...run.steps.map((step) => step.actions));
+    for (const id of run.contractIDs) {
+      const contract = state.contracts.find((c) => c.id === id);
+      if (!contract) continue;
+      const mine = actions.filter((a) => a.contractID === id);
+      const loads = mine.filter((a) => a.type === 'load');
+      const drops = mine.filter((a) => a.type === 'unload');
+      if (drops.length && drops.every((a) => a.done)) contract.status = 'completed';
+      else if (drops.some((a) => a.done) || (loads.length && loads.every((a) => a.done))) contract.status = 'inTransit';
+      else if (loads.some((a) => a.done)) contract.status = 'loading';
+      else contract.status = 'accepted';
+    }
+    // You are at the last stop where you ticked something.
+    for (let i = run.steps.length - 1; i >= 0; i--) {
+      if (run.steps[i].actions.some((a) => a.done)) {
+        if (state.stations.some((st) => st.id === run.steps[i].stationID)) { state.currentLocationID = run.steps[i].stationID; confirmHere(); }
+        break;
+      }
+    }
+  }
+
+  function runProgress() {
+    const actions = [].concat(...state.run.steps.map((step) => step.actions));
+    return { done: actions.filter((a) => a.done).length, total: actions.length };
+  }
+
+  // ---- Run: the checklist for the plan you are flying ---------------------------------
+
+  function viewRun() {
+    const run = state.run;
+    const progress = runProgress();
+    const nextIndex = run.steps.findIndex((step) => step.actions.some((a) => !a.done));
+    const jobTitle = (id) => {
+      const c = state.contracts.find((x) => x.id === id);
+      return c ? c.title || c.cargoName || '' : '';
+    };
+    const checks = (step, si) =>
+      step.actions.map((a, ai) =>
+        '<label class="check' + (a.done ? ' done' : '') + '"><input type="checkbox" data-run="' + si + ':' + ai + '"' + (a.done ? ' checked' : '') + '>' +
+        '<span class="verb">' + (a.type === 'unload' ? 'Unload' : 'Load') + '</span><span>' + esc(fmt(a.qty)) + ' SCU ' + esc(a.cargo) +
+        ' <span class="for">' + (a.type === 'load' ? 'for ' + esc(a.to) + ', ' : '') + esc(jobTitle(a.contractID)) + '</span></span></label>'
+      ).join('');
+    const where = (step) => (step.leg > 0 ? esc(scoring.formatDistance(step.leg)) + ' quantum, ' : '') + (step.external ? 'external elevator' : step.needsElevator ? 'elevator not confirmed' : 'hangar landing');
+
+    let hero;
+    if (nextIndex < 0) {
+      hero =
+        '<div class="tile green hero span-3 on-colour"><div class="label">Every load and unload is ticked</div>' +
+        '<p class="headline">Run complete</p><div class="row"><button class="btn solid" data-action="run-end">Finish run</button></div></div>';
+    } else {
+      const step = run.steps[nextIndex];
+      hero =
+        '<div class="tile red span-3 on-colour"><div class="row"><div class="label">Stop ' + (nextIndex + 1) + ' of ' + run.steps.length + ', ' + where(step) + '</div>' +
+        '<button class="btn small push" data-action="run-stop" data-id="' + nextIndex + '">Tick all</button></div>' +
+        '<p class="headline" style="margin:18px 0 14px">' + esc(step.stationName) + '</p>' + checks(step, nextIndex) + '</div>';
+    }
+
+    const others = run.steps
+      .map((step, si) => {
+        if (si === nextIndex) return '';
+        const complete = step.actions.every((a) => a.done);
+        return (
+          '<div class="tile ' + (complete ? 'outline' : '') + '"><div class="row"><div><div class="route">' + (si + 1) + '. ' + esc(step.stationName) +
+          (complete ? '<span class="chip green">Done</span>' : '') + '</div><div class="muted small">' + where(step) + '</div></div>' +
+          '<button class="btn small quiet push" data-action="run-stop" data-id="' + si + '">' + (complete ? 'Untick all' : 'Tick all') + '</button></div>' +
+          (complete ? '<details class="fold"><summary>Show what was done here</summary>' + checks(step, si) + '</details>' : checks(step, si)) + '</div>'
+        );
+      })
+      .join('');
+
+    return (
+      '<div class="bento">' + hero +
+      stat('', 'Done so far', progress.done + '<small>of ' + progress.total + '</small>', esc(run.shipName),
+        '<div class="bar"><div style="width:' + (progress.total ? Math.round((progress.done / progress.total) * 100) : 0) + '%"></div></div>' +
+        (nextIndex < 0 ? '' : '<div class="row" style="margin-top:14px"><button class="btn small" data-action="run-end">End run early</button></div>')) +
+      '</div><div class="stack section">' + others + '</div>'
+    );
+  }
+
+  // ---- Where you are: system, then station or planet, then outpost ---------------------
+
+  const systemLabel = (system) => String(system).replace(/\s+system$/i, '').replace(/^./, (c) => c.toUpperCase());
+
+  function herePicker() {
+    // Before the first sync there is no location list, so offer the stations named in jobs.
+    if (!state.locations.length) {
+      return '<label>I am at<select data-bind="currentLocationID">' +
+        options([['auto', 'Not set']].concat(state.stations.map((s) => [s.id, s.name])), state.currentLocationID) + '</select></label>';
+    }
+    const station = state.currentLocationID === 'auto' ? null : state.stations.find((s) => s.id === state.currentLocationID);
+    const path = station && station.locationID ? locations.pickerPath(station.locationID, state.locations) : null;
+    if (path) ui.here = path;
+    const here = ui.here;
+    const opt = (value, label, selected) => '<option value="' + esc(value) + '"' + (selected ? ' selected' : '') + '>' + esc(label) + '</option>';
+    const atID = path ? station.locationID : '';
+
+    let html = '<label>I am in<select data-here="system">' + opt('', 'Not set', !here.system) +
+      locations.systemsOf(state.locations).map((s) => opt(s, systemLabel(s), s === here.system)).join('') + '</select></label>';
+    if (!here.system) return html;
+
+    const places = locations.placesIn(here.system, state.locations);
+    const group = (label, items) => (items.length ? '<optgroup label="' + esc(label) + '">' + items.join('') + '</optgroup>' : '');
+    html += '<label>Station or planet<select data-here="place">' + opt('', 'Choose', !here.bodyID && !atID) +
+      group('Stations', places.stations.map((l) => opt('loc:' + l.id, l.name, !here.bodyID && l.id === atID))) +
+      group('Planets and moons', places.bodies.map((l) => opt('body:' + l.id, l.name, l.id === here.bodyID))) +
+      places.flat.map((l) => opt('loc:' + l.id, l.name, l.id === atID)).join('') + '</select></label>';
+    if (here.bodyID) {
+      html += '<label>Outpost<select data-here="outpost">' + opt('', 'Choose', !atID) +
+        locations.outpostsOf(here.bodyID, state.locations).map((l) => opt('loc:' + l.id, l.name, l.id === atID)).join('') + '</select></label>';
+    }
+    // A station read from a job that matched no known location cannot be shown in the lists.
+    if (station && !path) html += '<span class="muted small" style="padding-bottom:9px">At ' + esc(station.name) + '</span>';
+    return html;
+  }
+
+  // Where you are is needed to plan (the route starts there) and to read a
+  // place name that exists in two systems. It is known once it is a place with
+  // a starmap position.
+  const HERE_STALE_MS = 2 * 60 * 60 * 1000;
+  const hereKnown = () => state.currentLocationID !== 'auto' && stationHasPosition(state.currentLocationID);
+  function confirmHere() {
+    state.hereConfirmedAt = new Date().toISOString();
+    ui.hereConfirmed = true;
+  }
+  // Worth asking again: not confirmed since the app was opened, or not for two hours.
+  const hereStale = () => hereKnown() && (!ui.hereConfirmed || !state.hereConfirmedAt || Date.now() - new Date(state.hereConfirmedAt).getTime() > HERE_STALE_MS);
+
+  function pickHere(level, value) {
+    const locationID = value.startsWith('loc:') ? value.slice(4) : '';
+    const loc = locationID ? state.locations.find((l) => l.id === locationID) : null;
+    if (level === 'system') ui.here = { system: value, bodyID: null };
+    else if (level === 'place') ui.here = { system: ui.here.system, bodyID: value.startsWith('body:') ? value.slice(5) : null };
+    state.currentLocationID = loc ? stationIDForLocation(loc) : 'auto';
+    if (loc) confirmHere();
+  }
+
+  // ---- Plan: what to take, in which ship, in what order --------------------------------
+
+  function viewPlan() {
+    if (state.run) return viewRun();
+
+    const shipOptions = [['auto', 'Compare my ships']].concat(activeShips().slice(0, 400).map((s) => [s.id, s.name]));
+    const controls =
+      '<div class="filters">' +
+      '<label>Priority<select data-bind="priority">' + options(scoring.PRIORITIES.map((p) => [p, p]), state.priority) + '</select></label>' +
+      '<label>Ship<select data-bind="selectedShipID">' + options(shipOptions, state.selectedShipID) + '</select></label>' +
+      herePicker() +
+      '</div>' +
+      '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune the plan</summary><div class="filters" style="margin-top:8px">' +
+      '<label>How picky<select data-bind="planStyle">' +
+      options([['best', 'Only the best rate'], ['balanced', 'Balanced'], ['everything', 'Everything that fits']], state.planStyle) + '</select></label>' +
+      '<label>My minutes at an external elevator<input type="number" min="0" max="120" data-bind="minutesExternalStop" value="' + esc(state.minutesExternalStop) + '"></label>' +
+      '<label>My minutes at a hangar stop<input type="number" min="0" max="120" data-bind="minutesHangarStop" value="' + esc(state.minutesHangarStop) + '"></label>' +
+      '</div><p class="muted small" style="max-width:70ch">Offers are jobs marked "available". Anything else counts as already accepted and is always included. ' +
+      'Time is quantum travel plus your own stop times. Leave both at 0 to count travel only.</p></details>';
+
+    // No plan without knowing where you are: the route starts there.
+    const liveJobs = state.contracts.some((c) => !FINISHED.has(c.status));
+    if (state.locations.length && liveJobs && !hereKnown()) {
+      return controls + '<div class="tile outline"><div class="empty"><strong>Where are you?</strong>Choose where you are in the lists above. The plan starts from there, and a place name found in two systems is read as the one in your system.</div></div>';
+    }
+    const stillHere = hereStale()
+      ? '<div class="tile outline" style="margin-bottom:12px"><div class="row" style="gap:12px;align-items:center"><span>Are you still at <strong>' + esc(stationName(state.currentLocationID)) + '</strong>?</span>' +
+        '<button class="btn small light" data-action="here-yes">Yes, still here</button><button class="btn small" data-action="here-no">No, I have moved</button></div></div>'
+      : '';
+
+    const built = buildPlans();
+    if (built.empty) {
+      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>Nothing to plan yet</strong>' + esc(built.empty) +
+        '<div class="row" style="margin-top:16px"><button class="btn light" data-action="tab" data-id="jobs">Go to Jobs</button></div></div></div>';
+    }
+
+    const best = built.plans[0];
+    const byID = new Map(built.live.map((c) => [c.id, c]));
+    const jobLine = (id, right) => {
+      const c = byID.get(id);
+      if (!c) return '';
+      return '<li><span>' + routeHTML(scoring.routeStopIDs(c)) + (pickupIsHere(c) ? '<span class="chip green">Pick up here</span>' : '') +
+        '<div class="muted small">' + esc(c.title || c.cargoName || '') + ', ' + fmt(c.quantity) + ' SCU</div>' + (right && right.note ? '<div class="small" style="margin-top:2px">' + esc(right.note) + '</div>' : '') + '</span>' +
+        (right && right.amount ? '<span class="amount">' + right.amount + '</span>' : '') + '</li>';
+    };
+    const leftOut = (plan) =>
+      plan.skipped.length ? '<ul class="list">' + plan.skipped.map((sk) => jobLine(sk.contractID, { note: sk.reason })).join('') + '</ul>' : '<p class="muted small">Nothing was left out.</p>';
+
+    if (!best.ok) {
+      return controls + stillHere + '<div class="bento"><div class="tile red hero span-2 on-colour"><div class="label">No workable plan</div><p class="headline" style="font-size:44px">' + esc(best.reason) + '</p><div></div></div>' +
+        '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div></div>';
+    }
+
+    const timed = (Number(state.minutesExternalStop) || 0) + (Number(state.minutesHangarStop) || 0) > 0;
+    const kept = best.contractIDs.filter((id) => !best.acceptIDs.includes(id));
+    const offerCount = built.live.filter((c) => c.status === 'available').length;
+    const time = best.quantumMinutes == null ? 'unknown' : scoring.formatMinutes(best.quantumMinutes);
+
+    // Cargo is grouped by where it is going, because two loads of the same
+    // commodity for different places are easy to mix up.
+    const destinations = [...new Set(best.lines.map((l) => l.to))];
+    // The picture of the hold (see core/glyphs.js). Colour says which cargo,
+    // width says how much, and every box is its own bar with a black cut
+    // between bars. With no box size the block is one solid piece.
+    const styleOf = glyphs.distinctStyles(best.lines.map((l) => l.cargo));
+    const boxOf = (line) => { const c = byID.get(line.contractID); return line.box || (c ? c.containerSize : null); };
+    const block = (line, widthPercent) => {
+      const split = glyphs.boxes(line.qty, boxOf(line));
+      const title = fmt(line.qty) + ' SCU ' + line.cargo + (split ? ', ' + split.count + (split.count === 1 ? ' box of ' : ' boxes of ') + boxOf(line) + ' SCU' : ', box size not known');
+      const open = '<span class="cargo-block" title="' + esc(title) + '" style="width:' + widthPercent + '%;--c:' + styleOf(line.cargo).colour + '">';
+      if (!split) return open + '<i></i></span>';
+      // Too many boxes to draw one by one: fine stripes instead.
+      if (split.count > 96) return open.replace('class="cargo-block"', 'class="cargo-block fine"').replace('">', ';--box:' + split.percent + '%">') + '</span>';
+      return open + '<i></i>'.repeat(split.count) + '</span>';
+    };
+    const hold = glyphs.holdRows(best);
+    const widest = Math.max(1, ...hold.map((row) => row.total));
+    // One load as a row of aligned cells: colour, SCU, cargo, box size and,
+    // when loading for more than one place, where it is going.
+    const lineText = (i, loading) => {
+      const line = best.lines[i];
+      return '<span class="swatch" style="background:' + styleOf(line.cargo).colour + '"></span>' +
+        '<span class="num">' + esc(fmt(line.qty)) + ' SCU</span><span>' + esc(line.cargo) + '</span>' +
+        '<span class="muted">' + (boxOf(line) ? esc(boxOf(line)) + ' SCU boxes' : '') + '</span>' +
+        '<span class="muted">' + (loading && destinations.length > 1 ? 'for ' + esc(stationName(line.to)) : '') + '</span>';
+    };
+    const moveList = (indexes, loading) => (indexes.length ? '<div class="lines">' + indexes.map((i) => lineText(i, loading)).join('') + '</div>' : none);
+    const mixups = [];
+    // An external-only ship is planned through stops whose elevators are unknown, with this warning.
+    if (shipExternalOnly(best.ship)) {
+      const unknown = [...new Set(best.steps.map((step) => step.stationID))].filter((id) => externalCargoAt(state.stations.find((st) => st.id === id)) !== true);
+      if (unknown.length) mixups.push('The ' + best.ship.name + ' loads only at external freight elevators. Not confirmed at: ' + unknown.map(stationName).join(', ') + '. Check before you fly.');
+    }
+    best.steps.forEach((step) => {
+      const byCargo = new Map();
+      for (const i of step.load) {
+        const line = best.lines[i];
+        const key = line.cargo.toLowerCase();
+        if (!byCargo.has(key)) byCargo.set(key, []);
+        byCargo.get(key).push(line);
+      }
+      for (const lines of byCargo.values()) {
+        if (new Set(lines.map((l) => l.to)).size > 1) {
+          mixups.push('At ' + stationName(step.stationID) + ', ' + lines[0].cargo + ' goes to different places: ' +
+            lines.map((l) => fmt(l.qty) + ' SCU for ' + stationName(l.to)).join(', ') + '. Bring each load up separately and tell them apart by SCU total.');
+        }
+      }
+    });
+    const stopKind = (stationID) => {
+      const external = externalCargoAt(state.stations.find((st) => st.id === stationID)) === true;
+      return external ? 'External elevator' : shipExternalOnly(best.ship) ? 'Elevator not confirmed' : 'Hangar landing';
+    };
+    const none = '<span class="muted">nothing</span>';
+    const stops = best.steps.map((step, index) =>
+      '<div class="stop"><div class="n">' + (index + 1) + '</div>' +
+      '<div class="where"><div class="name">' + esc(stationName(step.stationID)) + '</div>' +
+      '<div>' + (step.leg > 0 ? esc(scoring.formatDistance(step.leg)) + ', ' : '') + esc(stopKind(step.stationID)) + '</div>' +
+      '<div>' + fmt(step.holdAfter) + ' SCU aboard</div></div>' +
+      '<div class="manifest">' +
+      '<div class="strip" role="img" aria-label="Hold after this stop: ' + fmt(step.holdAfter) + ' SCU">' +
+      (hold[index].segments.length ? hold[index].segments.map((seg) => block(seg, (seg.qty / widest) * 100)).join('') : '<span class="empty-hold">Hold empty</span>') + '</div>' +
+      '<div class="moves"><div><div class="col-label">Unload</div>' + moveList(step.unload, false) + '</div>' +
+      '<div><div class="col-label">Load</div>' + moveList(step.load, true) + '</div></div>' +
+      '</div></div>'
+    ).join('');
+
+    const compare = built.plans.length > 1
+      ? '<details class="fold section"><summary>Compare ships</summary><div class="tile" style="margin-top:6px"><table><thead><tr><th>Ship</th><th class="num">Jobs</th><th class="num">Reward</th><th class="num">Quantum travel</th><th class="num">Quantum fuel</th>' +
+        (timed ? '<th class="num">aUEC per hour</th>' : '') + '</tr></thead><tbody>' +
+        built.plans.map((p) =>
+          p.ok
+            ? '<tr><td>' + esc(p.ship.name) + '</td><td class="num">' + p.contractIDs.length + '</td><td class="num">' + short(p.credits) + '</td><td class="num">' +
+              (p.quantumMinutes == null ? 'unknown' : esc(scoring.formatMinutes(p.quantumMinutes))) + '</td><td class="num">' + short(p.fuel) + '</td>' + (timed ? '<td class="num">' + short(p.creditsPerHour) + '</td>' : '') + '</tr>'
+            : '<tr><td>' + esc(p.ship.name) + '</td><td colspan="' + (timed ? 5 : 4) + '" class="muted small">' + esc(p.reason) + '</td></tr>'
+        ).join('') + '</tbody></table><p class="muted small">Ranked by value per minute. Fuel is shown for comparison and is not priced in.</p></div></details>'
+      : '';
+
+    const headline = best.acceptIDs.length ? 'Take ' + best.acceptIDs.length + ' of ' + offerCount + ' offers' : kept.length === 1 ? 'Fly your accepted job' : 'Fly your ' + kept.length + ' accepted jobs';
+
+    return (
+      controls + stillHere +
+      '<div class="bento">' +
+      '<div class="tile lilac hero span-2 rows-2 on-colour"><div class="label">Best plan for ' + esc(state.priority) + '</div>' +
+      '<div><p class="headline">' + esc(headline) + '</p><div style="margin-top:12px;font-size:18px">in the ' + esc(best.ship.name) + '</div></div>' +
+      '<div class="row"><button class="btn solid" data-action="run-start">Start this run</button>' +
+      (best.acceptIDs.length ? '<button class="btn" data-action="plan-accept">Mark as accepted</button>' : '') + '</div></div>' +
+      stat('yellow', 'Reward', short(best.credits) + '<small>aUEC</small>', timed && best.creditsPerHour != null ? short(best.creditsPerHour) + ' per hour at your stop times' : '') +
+      stat('pink', 'Reputation', '+' + short(best.rep), '') +
+      stat('olive', 'Quantum travel', esc(time), esc(scoring.formatDistance(best.distance)) + ', ' + best.steps.length + ' stops' + (best.stopMinutes ? ', plus ' + esc(scoring.formatMinutes(best.stopMinutes)) + ' at stops' : '')) +
+      stat('', 'Fullest the hold gets', fmt(best.peakLoad) + '<small>of ' + fmt(best.ship.cargoCapacity) + ' SCU</small>', '',
+        '<div class="bar"><div style="width:' + Math.min(100, Math.round((best.peakLoad / Math.max(1, best.ship.cargoCapacity)) * 100)) + '%"></div></div>') +
+      '<div class="tile ink span-4"><div class="row"><h2>Route</h2><span class="muted small push">Hold after each stop. One bar is one box. The widest row is ' + fmt(widest) + ' of ' + fmt(best.ship.cargoCapacity) + ' SCU.</span></div>' + mixups.map((m) => '<div class="warn">' + esc(m) + '</div>').join('') + '<div class="stops">' + stops + '</div>' +
+      '</div>' +
+      '<div class="tile fog span-2 on-colour"><h2>' + (best.acceptIDs.length ? 'Take these' : 'Your jobs') + '</h2><ul class="list">' +
+      best.acceptIDs.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits) })).join('') +
+      kept.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits), note: best.acceptIDs.length ? 'Already accepted' : '' })).join('') + '</ul></div>' +
+      '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div>' +
+      '</div>' + compare
+    );
+  }
+
+  // ---- Jobs: every contract you have added ------------------------------------------------
+
+  function viewJobs(scored) {
+    const bar =
+      '<div class="row" style="margin-bottom:10px"><button class="btn light" data-action="paste">Paste screenshot</button>' +
+      '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Add by hand</button>' +
+      (scored.length ? '<button class="btn quiet push" data-action="clear-contracts">Clear all</button>' : '') + '</div>';
+    if (!scored.length) {
+      return bar + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>';
+    }
+
+    const cards = scored
+      .map(({ contract: c, result: r }) => {
+        const open = ui.open.has(c.id);
+        const finished = FINISHED.has(c.status);
+        const mine = !finished && c.status !== 'available';
+        const cargo = cargoLines(c);
+        const cargoKinds = new Set(cargo.map((l) => String(l.cargo).toLowerCase())).size;
+        const rep = repInfo(c);
+        const quantum = quantumText(r);
+        const colour = finished ? 'outline done' : mine ? 'fog on-colour' : '';
+        let html =
+          '<div class="tile job ' + colour + '"><div><div class="route">' + routeHTML(scoring.routeStopIDs(c)) + '</div>' +
+          '<div class="small"><span class="muted">' + esc([c.title, c.faction].filter(Boolean).join(', ')) + '</span>' +
+          (c.status === 'available' ? '<span class="chip lilac">Offer</span>' : '') + (pickupIsHere(c) ? '<span class="chip green">Pick up here</span>' : '') +
+          (c.needsReview ? '<span class="chip red">Check fields</span>' : '') + '</div></div>' +
+          '<div class="money"><div class="numeral">' + (c.rewardKnown === false ? '?' : short(c.credits)) + '<small>aUEC</small></div></div>' +
+          '<div class="facts"><span><b>' + fmt(c.quantity) + ' SCU</b> ' + (cargo.length ? cargo.length + ' loads, ' + (cargoKinds === 1 ? esc(cargo[0].cargo) : cargoKinds + ' cargo types') : esc(c.cargoName)) + (c.containerSize ? ', ' + esc(c.containerSize) + ' SCU boxes' : '') + '</span>' +
+          (rep.source === 'none' ? '<span>Rep unknown</span>' : '<span><b>+' + short(rep.rep) + '</b> rep</span>') +
+          '<span>' + (quantum ? '<b>' + esc(quantum) + '</b>' : 'Travel time unknown') + '</span>' +
+          '<span>' + esc(r.chosen.shipName) + '</span></div>' +
+          '<div class="tools"><select aria-label="Status" data-status="' + esc(c.id) + '">' + options(STATUSES.map((st) => [st, st]), c.status) + '</select>' +
+          '<button class="btn small quiet" data-action="toggle" data-id="' + esc(c.id) + '">' + (open ? 'Hide detail' : 'Why this ship') + '</button>' +
+          '<button class="btn small quiet" data-action="edit" data-id="' + esc(c.id) + '">Edit</button>' +
+          '<button class="btn small quiet" data-action="remove" data-id="' + esc(c.id) + '">Remove</button></div>';
+        if (cargo.length) {
+          const sameRoute = cargo.every((l) => l.from === cargo[0].from && l.to === cargo[0].to);
+          html += '<div class="chips full">' + cargo.map((l) => '<span class="chip' + (mine ? ' ink' : '') + '">' + (l.quantity == null ? '?' : fmt(l.quantity)) + ' ' + esc(l.cargo) + (sameRoute ? '' : ' to ' + esc(l.to || '?')) + '</span>').join('') + '</div>';
+        }
+        if (c.rewardKnown === false) html += '<div class="warn full">Reward was not read. Edit the job to enter it.</div>';
+        const trips = (r.chosen.reasons || []).find((reason) => reason.startsWith('Too small for one trip'));
+        if (trips) html += '<div class="warn full">' + esc(r.chosen.shipName) + ': ' + esc(trips) + '.</div>';
+        const twin = duplicateOf(c);
+        if (twin) html += '<div class="warn full row" style="gap:12px;align-items:center">Looks like a second copy of a job already here (same reward, contractor and cargo).' +
+          '<button class="btn small" data-action="merge" data-id="' + esc(c.id) + '" title="Keeps the copy with more cargo and removes the other">Merge the two</button></div>';
+        if (r.distance == null) html += '<div class="warn full">' + esc(missingDistanceReason(c)) + '</div>';
+        if (open) {
+          const top = r.shipScores.slice(0, 8);
+          html +=
+            '<div class="why full"><strong>' + esc(r.chosen.shipName) + ', score ' + r.chosen.score.toFixed(1) + '</strong>' + reasonsList(r.chosen.reasons) +
+            (rep.source === 'entered' || !rep.rep ? '' : '<p class="small muted">Rep is ' + esc(rep.label) + '.</p>') +
+            '<table style="margin-top:8px"><tbody>' +
+            top.map((sh) =>
+              '<tr><td>' + esc(sh.shipName) + '</td><td class="num">' + sh.score.toFixed(1) + '</td><td class="num">' + (sh.minutes == null ? '' : esc(scoring.formatMinutes(sh.minutes))) + '</td>' +
+              '<td class="small muted">' + esc(sh.reasons[0] || '') + '</td></tr>'
+            ).join('') + '</tbody></table></div>';
+        }
+        return html + '</div>';
+      })
+      .join('');
+    return bar + '<div class="stack">' + cards + '</div>';
+  }
+
+  // ---- Fleet --------------------------------------------------------------------------------
+
+  function fleetRows() {
+    const owned = new Set(state.ownedShipIDs);
+    const fresh = new Set(state.newShipIDs);
+    const query = ui.fleetSearch.trim().toLowerCase();
+    const ships = state.ships.filter((s) => (!ui.ownedOnly || owned.has(s.id)) && (!query || s.name.toLowerCase().includes(query)));
+    if (!ships.length) return '<div class="empty">' + (state.ships.length ? 'No ships match.' : 'No ships yet. Choose Sync now in Settings while online.') + '</div>';
+    return (
+      '<table><thead><tr><th>Mine</th><th>Ship</th><th class="num">Cargo SCU</th><th class="num">Largest box</th></tr></thead><tbody>' +
+      ships.map((s) =>
+        '<tr><td><input type="checkbox" aria-label="Mine: ' + esc(s.name) + '" data-own="' + esc(s.id) + '"' + (owned.has(s.id) ? ' checked' : '') + '></td>' +
+        '<td>' + esc(s.name) + (fresh.has(s.id) ? '<span class="chip green">New</span>' : '') + (s.notes ? '<div class="muted small">' + esc(s.notes) + '</div>' : '') + '</td>' +
+        '<td class="num">' + fmt(s.cargoCapacity) + '</td><td class="num">' + (s.maxContainerSCU == null ? 'n/a' : esc(s.maxContainerSCU) + ' SCU') + '</td>' +
+        '</tr>'
+      ).join('') + '</tbody></table>'
+    );
+  }
+
+  function viewFleet() {
+    const owned = new Set(state.ownedShipIDs);
+    const mine = state.ships.filter((s) => owned.has(s.id));
+    const tiles = mine.length
+      ? mine.map((s) =>
+          stat('fog', esc(s.name), fmt(s.cargoCapacity) + '<small>SCU</small>',
+            (s.maxContainerSCU == null ? 'Box size unknown' : 'Boxes up to ' + esc(s.maxContainerSCU) + ' SCU') +
+            (s.benchmarkSeconds ? ', ' + fmt(s.benchmarkSeconds) + ' s benchmark jump' : ''))
+        ).join('')
+      : '<div class="tile outline span-4"><div class="empty"><strong>Tick the ships you own</strong>Plans and recommendations then come from your own fleet instead of every ship in the game.</div></div>';
+    return (
+      '<div class="bento">' + tiles + '</div>' +
+      '<div class="tile section"><div class="row"><h2>All ships</h2>' +
+      '<input type="search" id="fleet-search" placeholder="Search" value="' + esc(ui.fleetSearch) + '" style="width:220px;margin-left:10px">' +
+      '<label class="inline small"><input type="checkbox" id="owned-only"' + (ui.ownedOnly ? ' checked' : '') + '> Mine only</label>' +
+      '<span class="muted small push">' + state.ships.length + ' ships</span></div>' +
+      '<div class="fleet-list" id="fleet-list">' + fleetRows() + '</div>' +
+      '</div>'
+    );
+  }
+
+  function applyAppearance() {
+    document.documentElement.dataset.ground = state.ground === 'dark' ? 'dark' : 'light';
+  }
+
+  function viewSettings() {
+    const when = state.lastSync ? new Date(state.lastSync).toLocaleString() : 'never';
+    return (
+      '<div class="bento">' +
+      '<div class="tile span-2"><h2>Game data</h2><ul class="list">' +
+      '<li><span>Ships</span><span class="amount">' + state.ships.length + '</span></li>' +
+      '<li><span>Locations</span><span class="amount">' + state.locations.length + '</span></li>' +
+      '<li><span>Hauling missions</span><span class="amount">' + state.missions.length + '</span></li>' +
+      '<li><span>Game version in the data</span><span class="amount">' + esc(state.catalogueVersion || 'unknown') + '</span></li>' +
+      '<li><span>Last synced</span><span class="amount">' + esc(when) + '</span></li></ul>' +
+      '<div class="row" style="margin-top:14px"><button class="btn light" data-action="sync"' + (ui.syncing ? ' disabled' : '') + '>' + (ui.syncing ? 'Syncing' : 'Sync now') + '</button>' +
+      '<span class="muted small">The only thing that needs internet.</span></div></div>' +
+      '<div class="tile"><h2>Backup</h2><p class="muted small">Save your jobs, stations and ship ticks to a file, or load one.</p>' +
+      '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
+      '<div class="tile"><h2>Start over</h2><p class="muted small">Clearing keeps your synced ships and ticks.</p>' +
+      '<div class="row"><button class="btn" data-action="clear-contracts">Clear jobs</button><button class="btn" data-action="clear-all">Clear jobs and stations</button></div></div>' +
+      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label></div></div>' +
+      '<div class="tile span-4"><h2>Demo job</h2><p class="muted small" style="max-width:70ch">Adds one made-up accepted job that uses every part of the hold picture: seven cargo types, each box size from 1 to 32 SCU, one load with no box size, two pick ups and two drop offs. It uses real stations from your synced list so it can be planned.</p>' +
+      '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
+      (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Jobs and Plan tabs into the checks/reports folder in the project. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
+        '<div class="row"><button class="btn" data-action="debug-report"' + (ui.debugBusy ? ' disabled' : '') + '>' + (ui.debugBusy ? 'Saving' : 'Save debug report') + '</button></div></div>' : '') +
+      '<div class="tile outline span-4">' +
+      '<p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>' +
+      '</div>'
+    );
+  }
+
+  function render() {
+    applyAppearance();
+    distanceCache = new Map();
+    const scored = scoreAll();
+    const tabs = [['plan', state.run ? 'Run' : 'Plan'], ['jobs', 'Jobs'], ['fleet', 'Fleet'], ['settings', 'Settings']];
+    if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
+    $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
+    const views = { plan: viewPlan, jobs: viewJobs, fleet: viewFleet, settings: viewSettings };
+    $('#view').innerHTML = views[ui.tab](scored);
+    $('#status').textContent = ui.status;
+  }
+
+  // ---- Contract draft dialog ---------------------------------------------------
+
+  const DRAFT_FIELDS = [
+    ['title', 'Title'], ['faction', 'Contracted by'], ['credits', 'Reward (aUEC)'], ['rep', 'Rep'], ['containerSize', 'Largest box (SCU)'],
+  ];
+
+  // Checks a location name against the synced location list.
+  // status: 'known' (the name is a real location), 'guess' (matched from a
+  // cut-off or misread name, so worth a look), 'unknown', or '' when there is
+  // nothing to check against. Never adds a station record.
+  function resolveLocation(text, hint) {
+    const raw = locations.cleanName(text);
+    if (!raw || !state.locations.length) return { name: raw, id: '', status: '', raw };
+    const match = locations.matchLocation(raw, state.locations, hint);
+    if (!match) return { name: raw, id: '', status: 'unknown', raw };
+    // A name that exists in more than one system means the one in the system you are in.
+    const pick = locations.sameNameChoice(match.location, state.locations, hereSystem());
+    return { name: pick.location.name, id: pick.location.id, status: match.how === 'exact' && !pick.ambiguous ? 'known' : 'guess', raw: pick.ambiguous ? pick.location.name + ' (this name is in more than one system)' : raw };
+  }
+
+  // The form's rows: one per load. Built from what the reader found, or from
+  // a saved job.
+  function draftRows(draft) {
+    if (Array.isArray(draft.lines) && draft.lines.length) return draft.lines.map((l) => Object.assign({}, l));
+    // Every load already delivered: nothing is left to haul, so no load is offered.
+    if (draft.allDelivered) return [{ cargo: '', qty: '', from: '', to: '' }];
+    return [{ cargo: draft.cargoName || '', qty: draft.quantity || '', from: draft.origin || '', to: draft.destination || '' }];
+  }
+
+  const rowNote = (status, was) =>
+    status === 'known' ? '<span class="ok">Known location</span>'
+      : status === 'guess' ? '<span class="warn">Matched from "' + esc(was) + '". Check it.</span>'
+      : status === 'unknown' ? '<span class="warn">' + (was ? 'Read as "' + esc(was) + '", which is not a known location. ' : '') + 'Choose the right one.</span>' : '';
+
+  // Every known stop as <option>s, grouped by system and then by planet or
+  // moon. Built once per form and shared by every location list in it.
+  function placeOptions() {
+    const ids = new Set();
+    const group = (label, list) => {
+      list.forEach((l) => ids.add(l.id));
+      return list.length ? '<optgroup label="' + esc(label) + '">' + list.map((l) => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</optgroup>' : '';
+    };
+    const html = locations.systemsOf(state.locations).map((system) => {
+      const places = locations.placesIn(system, state.locations);
+      const name = systemLabel(system);
+      return group(name + ', stations', places.stations) +
+        places.bodies.map((body) => group(name + ', ' + body.name, locations.outpostsOf(body.id, state.locations))).join('') + group(name, places.flat);
+    }).join('');
+    return { html, ids };
+  }
+
+  // The status of one location cell: known, a guess to check, or still to choose.
+  function cellStatus(row, field) {
+    if (row[field + 'ID']) return row[field + 'Was'] ? 'guess' : 'known';
+    return String(row[field] || '').trim() ? 'unknown' : '';
+  }
+
+  function rowsHTML() {
+    const rows = ui.draft.rows;
+    const total = rows.reduce((sum, r) => sum + (parseInt(digits(r.qty), 10) || 0), 0);
+    const strict = state.locations.length > 0;
+    if (strict && !ui.draft.places) ui.draft.places = placeOptions();
+    const cargoList = ui.draft.cargoNames || [];
+    return (
+      '<table class="sheet"><thead><tr><th style="width:21%">Cargo</th><th style="width:9%">SCU</th><th>Pick up</th><th>Drop off</th><th style="width:34px"></th></tr></thead><tbody>' +
+      rows.map((r, i) => {
+        const cell = (field) => {
+          const label = (field === 'from' ? 'Pick up' : 'Drop off') + ', row ' + (i + 1);
+          const id = r[field + 'ID'] || '';
+          // Known locations only. Free text is offered only before the first sync, when there is no list to choose from.
+          const control = strict
+            ? '<select data-row="' + i + '" data-field="' + field + 'ID" data-value="' + esc(id) + '" aria-label="' + label + '"><option value="">Choose a location</option>' +
+              (id && !ui.draft.places.ids.has(id) ? '<option value="' + esc(id) + '">' + esc(r[field]) + '</option>' : '') + ui.draft.places.html + '</select>'
+            : '<input type="text" data-row="' + i + '" data-field="' + field + '" value="' + esc(r[field]) + '" aria-label="' + label + '">';
+          return '<td>' + control + '<div class="note" id="note-' + field + '-' + i + '">' + (strict ? rowNote(cellStatus(r, field), r[field + 'Was'] || (id ? '' : r[field])) : '') + '</div></td>';
+        };
+        const cargo = cargoList.length
+          ? '<select data-row="' + i + '" data-field="cargo" data-value="' + esc(r.cargo) + '" aria-label="Cargo, row ' + (i + 1) + '"><option value="">Choose cargo</option>' +
+            [...new Set(cargoList.concat(r.cargo ? [r.cargo] : []))].sort((a, b) => a.localeCompare(b)).map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') + '</select>'
+          : '<input type="text" data-row="' + i + '" data-field="cargo" value="' + esc(r.cargo) + '" aria-label="Cargo, row ' + (i + 1) + '">';
+        return '<tr><td>' + cargo + '</td>' +
+          '<td><input type="text" inputmode="numeric" data-row="' + i + '" data-field="qty" value="' + esc(r.qty == null ? '' : r.qty) + '" aria-label="SCU, row ' + (i + 1) + '"></td>' +
+          cell('from') + cell('to') +
+          '<td><button class="btn quiet small" data-action="draft-row-remove" data-id="' + i + '" aria-label="Remove row ' + (i + 1) + '"' + (rows.length < 2 ? ' disabled' : '') + '>&times;</button></td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<div class="row" style="margin-top:8px"><button class="btn small" data-action="draft-row-add">Add a row</button>' +
+      '<button class="btn small quiet" data-action="draft-row-copy">Copy the last row</button>' +
+      '<span class="muted small push" id="draft-total">' + fmt(total) + ' SCU in total</span></div>'
+    );
+  }
+
+  // Puts the rows into the form and selects each list's saved value.
+  function showRows() {
+    $('#draft-rows').innerHTML = rowsHTML();
+    document.querySelectorAll('#draft-rows select[data-value]').forEach((el) => { el.value = el.dataset.value; });
+  }
+
+  // Warnings the rows already answer are not repeated above them.
+  const COVERED_BY_ROWS = /paragraph was not readable|No known location matches|Container size not found/i;
+
+  function openDraft(draft, meta) {
+    ui.draft = { draft, meta: meta || {}, rows: draftRows(draft), places: null, cargoNames: [] };
+    const d = draft;
+    const m = ui.draft.meta;
+    const dialog = $('#draft-dialog');
+    // Cargo is chosen from the synced commodity list. Until that list exists, it is typed.
+    ui.draft.cargoNames = state.commodities.length ? state.commodities : [];
+    const warnings = (d.warnings || []).filter((w) => !COVERED_BY_ROWS.test(w));
+    const lookedUp = repInfo({ title: d.title, faction: d.faction, rep: 0 });
+    dialog.innerHTML =
+      '<h2>' + (m.editingID ? 'Edit job' : m.engine ? 'Job from screenshot' : 'New job') + '</h2>' +
+      (m.engine ? '<p class="muted small">Read on this computer with ' + esc(m.engine) + (m.seconds != null ? ' in ' + esc(m.seconds) + ' s' : '') + '. Check it before adding.</p>' : '') +
+      (m.problems || []).map((p) => '<div class="warn">' + esc(p) + '</div>').join('') +
+      '<div class="sheet-head">' +
+      DRAFT_FIELDS.map(([key, label]) => '<label class="f-' + key + '">' + label + '<input type="text" id="d-' + key + '" value="' + esc(d[key]) + '"></label>').join('') +
+      '<label class="f-status">Status<select id="d-status">' + options(STATUSES.map((st) => [st, st]), d.status || state.defaultStatus) + '</select></label>' +
+      '</div>' +
+      (!(parseInt(digits(d.rep), 10) > 0) && lookedUp.rep ? '<div class="muted small">Rep left blank will use ' + short(lookedUp.rep) + ' (' + esc(lookedUp.label) + ').</div>' : '') +
+      '<h3>Cargo, one row per load</h3><div id="draft-rows"></div>' +
+      (state.locations.length ? '' : '<div class="warn">No location list yet, so places are typed for now. Sync in Settings to choose from known locations.</div>') +
+      warnings.map((w) => '<div class="warn">' + esc(w) + '</div>').join('') +
+      '<details class="fold"><summary>More</summary><div class="row" style="gap:18px;margin-top:6px">' +
+      '<label class="inline small">Risk, 0 to 5 <input type="number" id="d-riskLevel" min="0" max="5" value="' + esc(d.riskLevel || 0) + '" style="width:70px"></label>' +
+      '<label class="inline small"><input type="checkbox" id="d-requiresExternalCargo"' + (d.requiresExternalCargo ? ' checked' : '') + '> Cargo must ride outside the ship</label></div></details>' +
+      (m.preview ? '<details class="fold"><summary>Screenshot</summary><img class="preview" alt="The screenshot that was read" src="' + esc(m.preview) + '"></details>' : '') +
+      (d.rawText ? '<details class="fold"><summary>Raw text read from the image</summary><pre class="raw">' + esc(d.rawText) + '</pre></details>' : '') +
+      '<div class="row" style="margin-top:16px">' +
+      (d.rawText ? '<button class="btn quiet" data-action="copy-raw">Copy raw text</button>' : '') +
+      '<span class="push"></span><button class="btn" data-action="draft-cancel">Cancel</button>' +
+      '<button class="btn light" data-action="draft-save">' + (m.editingID ? 'Save job' : 'Add job') + '</button></div>';
+    showRows();
+    if (!dialog.open) dialog.showModal();
+  }
+
+  // Typing in a row writes straight to ui.draft.rows. Leaving a location box
+  // checks the name and swaps in the real one when it is recognised.
+  function draftRowEdited(el, finished) {
+    const row = ui.draft.rows[Number(el.dataset.row)];
+    const field = el.dataset.field;
+    if (!row) return;
+    row[field] = el.value;
+    if (field === 'qty') {
+      const total = ui.draft.rows.reduce((sum, r) => sum + (parseInt(digits(r.qty), 10) || 0), 0);
+      $('#draft-total').textContent = fmt(total) + ' SCU in total';
+    }
+    if (field === 'fromID' || field === 'toID') {
+      // A location was chosen from the list: it is known, whatever was read before.
+      const name = field.slice(0, -2);
+      const loc = state.locations.find((l) => l.id === el.value);
+      row[name] = loc ? loc.name : '';
+      row[name + 'Was'] = '';
+      $('#note-' + name + '-' + el.dataset.row).innerHTML = rowNote(cellStatus(row, name), '');
+    }
+  }
+
+  // The station for a chosen location, or for a typed or misread name when none was chosen.
+  function stationIDFor(locationID, name) {
+    const loc = locationID ? state.locations.find((l) => l.id === locationID) : null;
+    return loc ? stationIDForLocation(loc) : stationIDForName(name);
+  }
+
+  // Turns the reviewed form into the fields of a saved job.
+  // values: { title, faction, containerSize, credits, rep, riskLevel, requiresExternalCargo, status }
+  // rows:   [{ cargo, qty, from, to }] with location names
+  function contractFields(values, rows) {
+    const lines = (rows || [])
+      .filter((r) => r && (String(r.cargo || '').trim() || String(r.from || '').trim() || String(r.to || '').trim() || parseInt(digits(r.qty), 10)))
+      .map((r) => ({
+        cargo: String(r.cargo || '').trim(),
+        qty: parseInt(digits(r.qty), 10) || null,
+        box: r.box || null,
+        fromStationID: stationIDFor(r.fromID, r.from),
+        toStationID: stationIDFor(r.toID, r.to),
+      }));
+    const fields = {
+      title: String(values.title || '').trim(),
+      faction: String(values.faction || '').trim(),
+      cargoName: [...new Set(lines.map((l) => l.cargo).filter(Boolean))].join(', '),
+      quantity: lines.reduce((sum, l) => sum + (l.qty || 0), 0),
+      containerSize: parseInt(digits(values.containerSize), 10) || null,
+      credits: parseInt(digits(values.credits), 10) || 0,
+      // False when no reward was read or entered. Shown as unknown, never as 0.
+      rewardKnown: digits(values.credits) !== '',
+      rep: parseInt(digits(values.rep), 10) || 0,
+      originStationID: lines.length ? lines[0].fromStationID : 'unknown',
+      destinationStationID: lines.length ? lines[0].toStationID : 'unknown',
+      riskLevel: Math.max(0, Math.min(5, parseInt(values.riskLevel, 10) || 0)),
+      requiresExternalCargo: !!values.requiresExternalCargo,
+      status: values.status || state.defaultStatus,
+      lines,
+    };
+    // Older parts of the app read the stops, so they are kept in step with the rows.
+    const many = lines.length > 1;
+    fields.pickupStops = many ? lines.map((l) => ({ cargo: l.cargo, location: stationName(l.fromStationID), stationID: l.fromStationID })) : undefined;
+    fields.dropoffStops = many ? lines.map((l) => ({ cargo: l.cargo, location: stationName(l.toStationID), stationID: l.toStationID, total: l.qty })) : undefined;
+    return fields;
+  }
+
+  function saveDraft() {
+    const read = (key) => $('#d-' + key).value;
+    const fields = contractFields(
+      {
+        title: read('title'), faction: read('faction'), containerSize: read('containerSize'), credits: read('credits'), rep: read('rep'),
+        riskLevel: read('riskLevel'), requiresExternalCargo: $('#d-requiresExternalCargo').checked, status: read('status'),
+      },
+      ui.draft.rows
+    );
+    fields.needsReview = false;
+    const editingID = ui.draft.meta.editingID;
+    if (editingID) {
+      Object.assign(state.contracts.find((c) => c.id === editingID), fields);
+      setStatus('Job saved');
+    } else {
+      state.contracts.push(Object.assign({ id: newID(), notes: ui.draft.meta.engine ? 'From screenshot' : 'Added manually' }, fields));
+      state.defaultStatus = fields.status; // the next contract starts with the same status
+      setStatus('Job added');
+    }
+    closeDraft();
+    ui.tab = 'jobs';
+    save();
+    render();
+  }
+
+  function closeDraft() {
+    ui.draft = null;
+    const dialog = $('#draft-dialog');
+    if (dialog.open) dialog.close();
+  }
+
+  function draftFromContract(c) {
+    return {
+      title: c.title || '', faction: c.faction || '', containerSize: c.containerSize || '', credits: c.credits || '', rep: c.rep || '',
+      riskLevel: c.riskLevel || 0, requiresExternalCargo: !!c.requiresExternalCargo, status: c.status, warnings: [], rawText: '',
+      // Jobs saved before rows existed are turned into rows the same way the planner reads them.
+      lines: planner.cargoRows(c).map((l) => {
+        const locationOf = (stationID) => { const st = state.stations.find((x) => x.id === stationID); return (st && st.locationID) || ''; };
+        return { cargo: l.cargo, qty: l.qty == null ? '' : l.qty, box: l.box || null, from: stationName(l.fromStationID), to: stationName(l.toStationID), fromID: locationOf(l.fromStationID), toID: locationOf(l.toStationID) };
+      }),
+    };
+  }
+
+  // Replaces messy location text in a draft with the real location name, and
+  // records what was changed so the review sheet can show it.
+  function tidyDraftLocations(draft) {
+    const origin = resolveLocation(draft.origin, draft.originShort);
+    const destination = resolveLocation(draft.destination, draft.destinationShort);
+    const rawOrigin = locations.cleanName(draft.origin);
+    const rawDestination = locations.cleanName(draft.destination);
+    draft.origin = origin.name;
+    draft.destination = destination.name;
+    // Last resort for a name that matched nothing: if it is the start of exactly
+    // one known location whose full name appears elsewhere in the text that was
+    // read (the details often name the place in a sentence), use that one.
+    const fold = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const readText = fold(draft.rawText);
+    const fromText = (found) => {
+      if (found.status !== 'unknown' || fold(found.raw).length < 6) return found;
+      const fits = state.locations.filter((l) => fold(l.name).startsWith(fold(found.raw)) && readText.includes(fold(l.name)));
+      const names = [...new Set(fits.map((l) => l.name))];
+      return names.length === 1 ? { name: fits[0].name, id: fits[0].id, status: 'guess', raw: found.raw } : found;
+    };
+    const resolve = (text) => fromText(resolveLocation(text));
+    draft.lines = draftRows(draft).map((line) => {
+      // A row that uses the contract's own pick up or drop off shares its match, cut-off hint included.
+      const from = locations.cleanName(line.from) === rawOrigin ? fromText(origin) : resolve(line.from);
+      const to = locations.cleanName(line.to) === rawDestination ? fromText(destination) : resolve(line.to);
+      return { cargo: line.cargo, qty: line.qty, from: from.name, to: to.name, fromID: from.id, toID: to.id, fromWas: from.status === 'guess' ? from.raw : '', toWas: to.status === 'guess' ? to.raw : '' };
+    });
+    draft.warnings = [...new Set(draft.warnings)];
+  }
+
+  async function readContract(source) {
+    setStatus('Reading screenshot');
+    const result = source === 'file' ? await api.readImageFileContract() : source === 'selftest' ? await api.selfTestOcr() : await api.readClipboardContract();
+    if (!result.ok) {
+      setStatus(result.cancelled ? 'Ready' : result.error);
+      return;
+    }
+
+    // Several image files at once: add them all as offers, flagged for a check.
+    if (Array.isArray(result.results)) {
+      let added = 0;
+      let finishedJobs = 0;
+      let notContracts = 0;
+      for (const one of result.results) {
+        if (!one.ok || !one.lines.length) continue;
+        const draft = parser.parse(one.lines);
+        // Nothing left to haul, or nothing that looks like a contract: not saved as a job.
+        if (draft.allDelivered) { finishedJobs++; continue; }
+        if (!draft.lines.length && !draft.origin && !draft.destination && !draft.credits) { notContracts++; continue; }
+        tidyDraftLocations(draft);
+        const fields = contractFields(Object.assign({}, draft, { status: 'available' }), draft.lines);
+        state.contracts.push(Object.assign({ id: newID(), notes: 'From screenshot' }, fields, { needsReview: true }));
+        added++;
+      }
+      save();
+      ui.tab = 'jobs';
+      const readers = [...new Set(result.results.filter((one) => one.ok).map((one) => one.engine))].join(' and ');
+      setStatus('Added ' + added + ' of ' + result.results.length + ' screenshots as offers' + (readers ? ', read with ' + readers : '') + '.' +
+        (result.notRead ? ' ' + result.notRead + ' more were not read: 20 at a time is the limit.' : '') + (finishedJobs ? ' ' + finishedJobs + ' already delivered, not added.' : '') + (notContracts ? ' ' + notContracts + ' not a contract, not added.' : '') + ' Check the fields on each card.');
+      render();
+      return;
+    }
+
+    if (!result.lines.length) {
+      setStatus('No text found in the image');
+      return;
+    }
+    setStatus('Read ' + result.lines.length + ' lines with ' + result.engine + (result.seconds != null ? ' in ' + result.seconds + ' s' : ''));
+    const draft = parser.parse(result.lines);
+    // Nothing that looks like a contract: say so plainly, with no form of blanks.
+    if (!draft.lines.length && !draft.allDelivered && !draft.origin && !draft.destination && !draft.credits) {
+      setStatus('No contract found in that picture (read ' + result.lines.length + ' lines with ' + result.engine + ').');
+      return;
+    }
+    draft.status = state.defaultStatus;
+    tidyDraftLocations(draft);
+    openDraft(draft, { engine: result.engine, seconds: result.seconds, problems: result.problems, preview: result.preview });
+  }
+
+  // ---- Ship sync ------------------------------------------------------------------
+
+  function applyVehicles(vehicles) {
+    const merged = catalogue.mergeCatalogue(state.ships, vehicles, state.ownedShipIDs, {});
+    state.ships = merged.ships;
+    state.newShipIDs = merged.newIDs;
+    state.catalogueVersion = merged.version;
+    state.lastSync = new Date().toISOString();
+    save();
+    return merged;
+  }
+
+  async function syncData(quiet) {
+    if (ui.syncing) return;
+    ui.syncing = true;
+    setStatus('Syncing ships and locations from the wiki API');
+    render();
+
+    const messages = [];
+    const shipResult = await api.syncShips();
+    if (shipResult.ok && shipResult.vehicles.length) {
+      const merged = applyVehicles(shipResult.vehicles);
+      messages.push(merged.ships.length + ' ships' + (merged.newIDs.length ? ' (' + merged.newIDs.length + ' new)' : ''));
+    }
+
+    const locationResult = await api.syncLocations();
+    if (locationResult.ok && locationResult.locations.length) {
+      state.locations = locationResult.locations;
+      state.jumps = locationResult.jumps;
+      if (locationResult.amenities && Object.keys(locationResult.amenities).length) state.amenities = locationResult.amenities;
+      rematchStations();
+      save();
+      const docks = ((state.amenities || {})['Loading Dock'] || []).length;
+      messages.push(state.locations.length + ' locations' + (docks ? ' (' + docks + ' with loading docks)' : locationResult.amenitiesError ? ' (facilities failed: ' + locationResult.amenitiesError + ')' : ''));
+    }
+
+    const missionResult = await api.syncMissions();
+    if (missionResult.ok && missionResult.missions.length) {
+      state.missions = missionResult.missions;
+      missionIndex = null;
+      save();
+      messages.push(state.missions.length + ' hauling missions');
+    }
+
+    // Cargo names for the job form. A bonus: a failure here is not reported as a failed sync.
+    const cargoResult = await api.syncCommodities();
+    if (cargoResult.ok && cargoResult.names.length) { state.commodities = cargoResult.names; save(); }
+
+    ui.syncing = false;
+    if (messages.length === 3) {
+      setStatus('Synced ' + messages.join(', '));
+    } else {
+      const failed = [];
+      if (!shipResult.ok || !shipResult.vehicles.length) failed.push('ships: ' + (shipResult.offline ? 'offline' : shipResult.error || 'none returned'));
+      if (!locationResult.ok || !locationResult.locations.length) failed.push('locations: ' + (locationResult.offline ? 'offline' : locationResult.error || 'none returned'));
+      if (!missionResult.ok || !missionResult.missions.length) failed.push('missions: ' + (missionResult.offline ? 'offline' : missionResult.error || 'none returned'));
+      const kept = state.ships.length ? ' Using saved data where available.' : '';
+      setStatus((messages.length ? 'Synced ' + messages.join(', ') + '. ' : '') + (quiet && !messages.length && !state.ships.length ? 'No connection and no saved data yet. Sync once while online.' : 'Not synced, ' + failed.join('; ') + '.' + kept));
+    }
+    render();
+  }
+
+  // ---- Events ------------------------------------------------------------------------
+
+  const actions = {
+    tab: (id) => { ui.tab = id; render(); },
+    paste: () => readContract('clipboard'),
+    'open-image': () => readContract('file'),
+    'new-contract': () => openDraft({ status: state.defaultStatus, riskLevel: 0, warnings: [], rawText: '' }, {}),
+    toggle: (id) => { ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); render(); },
+    edit: (id) => { const c = state.contracts.find((x) => x.id === id); if (c) openDraft(draftFromContract(c), { editingID: id }); },
+    remove: (id) => { state.contracts = state.contracts.filter((c) => c.id !== id); pruneStations(); save(); setStatus('Job removed'); render(); },
+    // Folds a look-alike job into its twin: the one with more cargo read is kept,
+    // blanks on it are filled from the other, and the other is removed.
+    merge: (id) => {
+      const c = state.contracts.find((x) => x.id === id);
+      const twin = c && duplicateOf(c);
+      if (!twin) return;
+      if (state.run) { setStatus('End the run before merging jobs'); return; }
+      const keep = (c.quantity || 0) > (twin.quantity || 0) ? c : twin;
+      const drop = keep === c ? twin : c;
+      for (const key of ['title', 'containerSize', 'rep']) if (!keep[key] && drop[key]) keep[key] = drop[key];
+      if (keep.status === 'available' && drop.status !== 'available') keep.status = drop.status;
+      state.contracts = state.contracts.filter((x) => x !== drop);
+      pruneStations();
+      ui.open.delete(drop.id);
+      save(); setStatus('Merged two copies of one contract'); render();
+    },
+    'debug-report': () => debugReport(),
+    'here-yes': () => { confirmHere(); save(); render(); },
+    // Moved: where you are is cleared (the system is kept), so the plan waits for the new place.
+    'here-no': () => { state.currentLocationID = 'auto'; ui.here = { system: (ui.here && ui.here.system) || '', bodyID: null }; save(); setStatus('Choose where you are now'); render(); },
+    'clear-contracts': () => { state.contracts = []; state.run = null; pruneStations(); ui.open.clear(); save(); setStatus('Jobs cleared'); render(); },
+    'clear-all': () => { state.contracts = []; state.run = null; state.stations = []; state.routeLegs = []; state.currentLocationID = 'auto'; ui.open.clear(); save(); setStatus('Jobs and stations cleared'); render(); },
+    sync: () => syncData(false),
+    'run-start': () => {
+      const built = buildPlans();
+      const best = built.plans && built.plans[0];
+      if (!best || !best.ok) return;
+      startRun(best);
+      save(); setStatus('Run started in the ' + best.ship.name); render();
+    },
+    'run-stop': (index) => {
+      const step = state.run && state.run.steps[Number(index)];
+      if (!step) return;
+      const tick = !step.actions.every((a) => a.done);
+      step.actions.forEach((a) => { a.done = tick; });
+      syncRunProgress(); save(); render();
+    },
+    'run-end': () => {
+      const progress = runProgress();
+      state.run = null;
+      save(); setStatus(progress.done === progress.total ? 'Run finished' : 'Run ended with ' + (progress.total - progress.done) + ' actions not ticked'); render();
+    },
+    'plan-accept': () => {
+      const built = buildPlans();
+      const best = built.plans && built.plans[0];
+      if (!best || !best.ok) return;
+      for (const id of best.acceptIDs) state.contracts.find((c) => c.id === id).status = 'accepted';
+      save(); setStatus('Marked ' + best.acceptIDs.length + ' contracts as accepted'); render();
+    },
+    // One made-up job that exercises every part of the hold picture.
+    'demo-add': () => {
+      const located = (l) => [l.x, l.y, l.z].every((n) => typeof n === 'number');
+      let stops = [];
+      for (const system of locations.systemsOf(state.locations)) {
+        const found = locations.placesIn(system, state.locations).stations.filter(located);
+        if (found.length > stops.length) stops = found;
+        if (stops.length >= 4) break;
+      }
+      if (stops.length < 2) { setStatus('The demo job needs synced locations. Choose Sync now first.'); return; }
+      const at = (n) => stationIDForLocation(stops[n % stops.length]);
+      const [a, b, c, d] = [at(0), at(1), at(2), at(3)];
+      const lines = [
+        { cargo: 'Scrap', qty: 64, box: 32, fromStationID: a, toStationID: c },
+        { cargo: 'Hydrogen Fuel', qty: 64, box: 16, fromStationID: a, toStationID: c },
+        { cargo: 'Medical Supplies', qty: 32, box: 8, fromStationID: b, toStationID: c },
+        { cargo: 'Stims', qty: 16, box: 4, fromStationID: b, toStationID: d },
+        { cargo: 'Waste', qty: 12, box: 2, fromStationID: a, toStationID: d },
+        { cargo: 'Quartz', qty: 8, box: 1, fromStationID: b, toStationID: d },
+        { cargo: 'Potassium', qty: 40, box: null, fromStationID: a, toStationID: d },
+      ];
+      state.contracts = state.contracts.filter((x) => !x.demo);
+      state.contracts.push({
+        id: newID(), demo: true, notes: 'Demo', title: 'DEMO Every element', faction: 'Citizen Ship demo', status: 'accepted', needsReview: false,
+        cargoName: lines.map((l) => l.cargo).join(', '), quantity: lines.reduce((sum, l) => sum + l.qty, 0), containerSize: null,
+        credits: 250000, rep: 0, riskLevel: 0, requiresExternalCargo: false, originStationID: a, destinationStationID: c, lines,
+        pickupStops: lines.map((l) => ({ cargo: l.cargo, location: stationName(l.fromStationID), stationID: l.fromStationID })),
+        dropoffStops: lines.map((l) => ({ cargo: l.cargo, location: stationName(l.toStationID), stationID: l.toStationID, total: l.qty })),
+      });
+      save(); ui.tab = 'plan'; setStatus('Demo job added. Remove it in Settings.'); render();
+    },
+    'demo-remove': () => { state.contracts = state.contracts.filter((x) => !x.demo); save(); setStatus('Demo job removed'); render(); },
+    'draft-cancel': closeDraft,
+    'draft-save': saveDraft,
+    'draft-row-add': () => { ui.draft.rows.push({ cargo: '', qty: '', from: '', to: '', fromID: '', toID: '' }); showRows(); },
+    'draft-row-copy': () => { ui.draft.rows.push(Object.assign({}, ui.draft.rows[ui.draft.rows.length - 1])); showRows(); },
+    'draft-row-remove': (index) => { if (ui.draft.rows.length > 1) { ui.draft.rows.splice(Number(index), 1); showRows(); } },
+    'copy-raw': () => { navigator.clipboard.writeText(ui.draft.draft.rawText || ''); setStatus('Raw text copied'); },
+    export: async () => {
+      const r = await api.exportData({ stations: state.stations, ships: state.ships, contracts: state.contracts, routeLegs: state.routeLegs, ownedShipIDs: state.ownedShipIDs });
+      if (r.ok) setStatus('Exported ' + r.name);
+    },
+    import: async () => {
+      const r = await api.importData();
+      if (!r.ok) { if (!r.cancelled) setStatus(r.error); return; }
+      const d = r.data || {};
+      for (const key of ['stations', 'ships', 'contracts', 'routeLegs', 'ownedShipIDs']) if (Array.isArray(d[key])) state[key] = d[key];
+      save(); setStatus('Imported ' + r.name); render();
+    },
+  };
+
+  document.addEventListener('click', (event) => {
+    const target = event.target.closest('[data-action]');
+    if (target && actions[target.dataset.action]) actions[target.dataset.action](target.dataset.id);
+  });
+
+  document.addEventListener('change', (event) => {
+    const el = event.target;
+    if (el.dataset.bind) {
+      state[el.dataset.bind] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value;
+      save(); render();
+    } else if (el.dataset.field && ui.draft) {
+      draftRowEdited(el, true);
+    } else if (el.dataset.here) {
+      pickHere(el.dataset.here, el.value);
+      save(); render();
+    } else if (el.dataset.run) {
+      const [si, ai] = el.dataset.run.split(':').map(Number);
+      state.run.steps[si].actions[ai].done = el.checked;
+      syncRunProgress(); save(); render();
+    } else if (el.dataset.status) {
+      state.contracts.find((c) => c.id === el.dataset.status).status = el.value;
+      save(); render();
+    } else if (el.dataset.own) {
+      const owned = new Set(state.ownedShipIDs);
+      el.checked ? owned.add(el.dataset.own) : owned.delete(el.dataset.own);
+      state.ownedShipIDs = [...owned];
+      save();
+    } else if (el.id === 'owned-only') {
+      ui.ownedOnly = el.checked;
+      $('#fleet-list').innerHTML = fleetRows();
+    }
+  });
+
+  document.addEventListener('toggle', (event) => {
+    const key = event.target && event.target.dataset && event.target.dataset.fold;
+    if (key) ui[key] = event.target.open;
+  }, true);
+
+  document.addEventListener('input', (event) => {
+    if (event.target.dataset && event.target.dataset.field && ui.draft) return draftRowEdited(event.target, false);
+    if (event.target.id === 'fleet-search') {
+      ui.fleetSearch = event.target.value;
+      $('#fleet-list').innerHTML = fleetRows(); // keeps the cursor in the search box
+    }
+  });
+
+  // Cmd/Ctrl+Shift+V anywhere, or a normal paste outside a text box, reads a contract screenshot.
+  document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') {
+      event.preventDefault();
+      readContract('clipboard');
+    }
+  });
+  document.addEventListener('paste', (event) => {
+    const tag = (event.target.tagName || '').toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || ui.draft) return;
+    const hasImage = [...(event.clipboardData ? event.clipboardData.items : [])].some((item) => item.type.startsWith('image/'));
+    if (hasImage) { event.preventDefault(); readContract('clipboard'); }
+  });
+  $('#draft-dialog').addEventListener('close', () => { ui.draft = null; });
+
+  // ---- Debug report (developer use) -----------------------------------------------------
+  // Writes what the app holds and what it shows into checks/reports, so a wrong
+  // result can be studied without retyping or screenshots. Reads only; the one
+  // thing it changes is which tab is showing, and it puts that back.
+  async function debugReport() {
+    if (ui.debugBusy) return;
+    ui.debugBusy = true;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const wasTab = ui.tab;
+    const problems = [];
+    try {
+      const place = (id) => {
+        const st = state.stations.find((s) => s.id === id);
+        const loc = st && st.locationID ? state.locations.find((l) => l.id === st.locationID) : null;
+        return { id, name: st ? st.name : id || null, matched: !!loc, system: loc ? loc.system : (st && st.system) || '', type: loc ? loc.type : '', externalFreight: st ? externalCargoAt(st) : null };
+      };
+      const scored = scoreAll();
+      const jobs = scored.map(({ contract: c, result: r }) => {
+        const twin = duplicateOf(c);
+        const rep = repInfo(c);
+        return {
+          id: c.id, title: c.title, faction: c.faction, status: c.status, needsReview: !!c.needsReview, notes: c.notes,
+          credits: c.credits, rewardKnown: c.rewardKnown !== false, rep: rep.rep, repSource: rep.source, containerSize: c.containerSize, quantity: c.quantity, cargoName: c.cargoName,
+          loads: planner.cargoRows(c).map((l) => ({ cargo: l.cargo, qty: l.qty, box: l.box, from: place(l.fromStationID), to: place(l.toStationID) })),
+          route: scoring.routeStopIDs(c).map(stationName), distance: r.distance, jumps: r.jumps, quantumMinutes: r.quantumMinutes, noTravelTimeBecause: r.distance == null ? missingDistanceReason(c) : '',
+          ship: { name: r.chosen.shipName, score: r.chosen.score, eligible: r.chosen.eligible, reasons: r.chosen.reasons },
+          looksLikeSameContractAs: twin ? twin.id : null,
+        };
+      });
+      const started = performance.now();
+      const built = buildPlans();
+      const planMs = Math.round(performance.now() - started);
+      const plans = (built.plans || []).map((p) => (!p.ok ? { ship: p.ship.name, ok: false, reason: p.reason, skipped: p.skipped } : {
+        ship: p.ship.name, capacity: p.ship.cargoCapacity, ok: true, contractIDs: p.contractIDs, acceptIDs: p.acceptIDs, credits: p.credits, rep: p.rep,
+        distance: p.distance, quantumMinutes: p.quantumMinutes, stopMinutes: p.stopMinutes, minutes: p.minutes, peakLoad: p.peakLoad, fuel: p.fuel,
+        steps: p.steps.map((st) => ({ at: stationName(st.stationID), leg: st.leg, holdAfter: st.holdAfter,
+          unload: st.unload.map((i) => ({ cargo: p.lines[i].cargo, qty: p.lines[i].qty, contractID: p.lines[i].contractID })),
+          load: st.load.map((i) => ({ cargo: p.lines[i].cargo, qty: p.lines[i].qty, contractID: p.lines[i].contractID, for: stationName(p.lines[i].to) })) })),
+        skipped: p.skipped,
+      }));
+      const report = {
+        savedAt: new Date().toISOString(),
+        note: 'Citizen Ship debug report. Holds your real jobs. Stays in this folder.',
+        window: { width: window.innerWidth, height: window.innerHeight, status: ui.status },
+        settings: { priority: state.priority, planStyle: state.planStyle, selectedShip: state.selectedShipID, considerAllShips: state.considerAllShips, whereIAm: state.currentLocationID === 'auto' ? null : place(state.currentLocationID),
+          systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground },
+        data: { ships: state.ships.length, ownedShips: state.ships.filter((s) => state.ownedShipIDs.includes(s.id)).map((s) => ({ name: s.name, cargoCapacity: s.cargoCapacity, maxContainerSCU: s.maxContainerSCU, quantumSpeed: s.quantumSpeed })),
+          locations: state.locations.length, locationsWithPosition: state.locations.filter((l) => typeof l.x === 'number').length, jumps: state.jumps.length, missions: state.missions.length, commodities: state.commodities.length,
+          stations: state.stations.length, unmatchedStations: state.stations.filter((s) => !s.locationID).map((s) => s.name), lastSync: state.lastSync, catalogueVersion: state.catalogueVersion },
+        jobs,
+        plan: { millisecondsToWorkOut: planMs, empty: built.empty || null, startsFrom: built.start ? stationName(built.start) : null, plans },
+        run: state.run ? { shipName: state.run.shipName, steps: (state.run.steps || []).length } : null,
+      };
+      const saved = await api.debugSave(stamp, report);
+      if (!saved || !saved.ok) throw new Error((saved && saved.error) || 'could not save');
+      // Pictures: each tab from the top, one picture per screenful, eight at most.
+      const settle = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 250)));
+      for (const tab of ['jobs', 'plan']) {
+        ui.tab = tab; render(); window.scrollTo(0, 0); await settle();
+        const step = Math.max(200, window.innerHeight - 80);
+        for (let n = 1; n <= 8; n++) {
+          if (!(await api.debugShot(stamp, tab + '-' + n))) problems.push('picture ' + tab + '-' + n);
+          if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2) break;
+          window.scrollTo(0, window.scrollY + step); await settle();
+        }
+      }
+      ui.debugBusy = false;
+      ui.tab = wasTab; render(); window.scrollTo(0, 0);
+      setStatus('Debug report saved in ' + saved.folder + (problems.length ? ' (missing: ' + problems.join(', ') + ')' : ''));
+    } catch (error) {
+      ui.debugBusy = false;
+      ui.tab = wasTab; render();
+      setStatus('Debug report failed: ' + ((error && error.message) || error));
+    }
+  }
+
+  // ---- Start ---------------------------------------------------------------------------
+
+  async function selfTest(info) {
+    const shot = async (name) => { await new Promise((r) => setTimeout(r, 300)); await api.selfTestShot(name); };
+    if (info.vehicles) applyVehicles(info.vehicles);
+    if (info.locations) { state.locations = info.locations.locations; state.jumps = info.locations.jumps; rematchStations(); }
+    ui.tab = 'plan'; render(); await shot('1-plan');
+    if (state.locations.some((l) => l.id === 'P1')) {
+      const was = state.currentLocationID;
+      pickHere('place', 'body:P1'); render(); await shot('1b-planet');
+      pickHere('outpost', 'loc:O1'); render(); await shot('1c-outpost');
+      state.currentLocationID = was; render();
+    }
+    window.scrollTo(0, document.body.scrollHeight); await shot('2-plan-lower'); window.scrollTo(0, 0);
+    state.contracts.forEach((c) => { if (c.status !== 'available') c.status = 'completed'; }); actions['demo-add']();
+    const routeTile = document.querySelector('.tile.ink'); if (routeTile) { window.scrollTo(0, routeTile.offsetTop - 70); await shot('2b-route'); window.scrollTo(0, 0); }
+    ui.tab = 'jobs'; render(); await shot('3-jobs');
+    if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); await shot('4-jobs-why'); ui.open.clear(); }
+    ui.tab = 'fleet'; render(); await shot('5-fleet');
+    ui.tab = 'settings'; render(); await shot('7-settings');
+    if (info.image) { await readContract('selftest'); await shot('8-draft'); closeDraft(); }
+    else if (state.contracts[0]) {
+      // Opening a job saved by an older version and saving it unchanged must not change the plan.
+      const signature = () => { const p = (buildPlans().plans || [])[0]; return p ? JSON.stringify([p.contractIDs, p.steps.map((st) => [st.stationID, st.holdAfter]), p.credits, Math.round(p.distance)]) : 'none'; };
+      const before = signature();
+      actions.edit(state.contracts[0].id); await shot('8-draft');
+      saveDraft();
+      setStatus('Self-test: plan unchanged after re-saving an old job = ' + (signature() === before));
+      const text = ['TEST Rows Haul', 'PRIMARY OBJECTIVES', 'Collect Waste from TEST Alpha Station.', 'Deliver 0/2 SCU of Waste to TEST Gamm', 'Collect Waste from TEST Beta Station.',
+        'Deliver 0/3 SCU of Waste to TEST Gamm', 'Collect Scrap from TEST Alpha Station.', 'Deliver 0/2 SCU of Scrap to Mystery Depot.'];
+      const draft = parser.parse(text.map((t, i) => ({ text: t, x: 0.6, y: 0.1 + i * 0.03, w: 0.3, h: 0.02 })));
+      tidyDraftLocations(draft); openDraft(draft, { engine: 'self-test text', seconds: 0.1 }); await shot('8b-draft-rows'); closeDraft();
+      const mine = state.contracts.length; openDraft(draft, {}); saveDraft(); setStatus('Self-test: saved rows = ' + JSON.stringify((state.contracts[mine] || {}).lines)); ui.tab = 'jobs'; render(); await shot('8c-saved');
+    }
+    ui.tab = 'plan'; actions['run-start']();
+    if (state.run) { actions['run-stop']('0'); if (state.run.steps[1]) state.run.steps[1].actions[0].done = true; syncRunProgress(); render(); }
+    await shot('9-run');
+    if (state.run) { state.run.steps.forEach((st) => st.actions.forEach((a) => { a.done = true; })); syncRunProgress(); render(); }
+    await shot('10-run-complete');
+    await api.selfTestDone();
+  }
+
+  async function start() {
+    api.onSyncProgress((count) => setStatus('Syncing ships: ' + count + ' so far'));
+    const saved = await api.loadState();
+    if (saved && typeof saved === 'object') {
+      for (const key of Object.keys(state)) if (saved[key] !== undefined && saved[key] !== null || key === 'lastSync') state[key] = saved[key] === undefined ? state[key] : saved[key];
+    }
+    if (saved && saved.minutesPerStop > 0 && !saved.minutesExternalStop && !saved.minutesHangarStop) {
+      state.minutesExternalStop = saved.minutesPerStop;
+      state.minutesHangarStop = saved.minutesPerStop;
+    }
+    if (state.locations.length) rematchStations();
+    pruneStations();
+    render();
+    const info = await api.selfTest();
+    if (info) return selfTest(info);
+    // The debug report button shows only while the project has a checks folder.
+    try { ui.debugAvailable = !!(api.debugAvailable && (await api.debugAvailable())); } catch (error) { ui.debugAvailable = false; }
+    if (ui.debugAvailable && ui.tab === 'settings') render();
+    const stale = !state.lastSync || Date.now() - new Date(state.lastSync).getTime() > DAY_MS;
+    if (!state.ships.length || !state.locations.length || !Object.keys(state.amenities || {}).length || !state.missions.length || !state.commodities.length || stale) syncData(true);
+  }
+
+  start();
+})();
