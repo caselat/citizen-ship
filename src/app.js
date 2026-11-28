@@ -65,7 +65,7 @@
     run: null,
   };
 
-  const ui = { loadoutShipID: '', loadoutBusy: false, soldOnly: true, tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
+  const ui = { loadoutShipID: '', loadoutBusy: false, soldOnly: true, tab: 'plan', motion: 'tab', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
 
   // ---- Helpers ---------------------------------------------------------------
 
@@ -2107,6 +2107,7 @@
   // ---- Start ---------------------------------------------------------------------------
 
   async function selfTest(info) {
+    document.documentElement.classList.add('still'); // pictures are taken of the finished screen, not mid-move
     const shot = async (name) => { await new Promise((r) => setTimeout(r, 300)); await api.selfTestShot(name); };
     if (info.vehicles) applyVehicles(info.vehicles);
     if (info.loadouts) {
