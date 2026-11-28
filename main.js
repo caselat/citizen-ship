@@ -282,6 +282,25 @@ ipcMain.handle('loadout:sync', async (_event, uuid) => {
   }
 });
 
+// Every ship gun, for recommending what to fit. One documented, paged route
+// (GET /api/items with filter[classification]); the list records carry the
+// damage figures and shop prices, confirmed live on 28 Nov 2026 (168 guns).
+ipcMain.handle('weapons:sync', async () => {
+  try {
+    const all = [];
+    for (let page = 1; page <= 20; page++) {
+      const body = await getJSON(ITEMS_URL + '?filter[classification]=Ship.Weapon.Gun&page[size]=200&page[number]=' + page);
+      const data = Array.isArray(body && body.data) ? body.data : [];
+      all.push(...data);
+      const last = body && body.meta && body.meta.last_page;
+      if (!data.length || (last && page >= last)) break;
+    }
+    return { ok: true, guns: loadoutCore.gunCatalogue(all), version: (all[0] && all[0].version) || '' };
+  } catch (error) {
+    return { ok: false, guns: [], error: String((error && error.message) || error) };
+  }
+});
+
 // Hauling mission records, used to look up reputation by contract title.
 // Uses the documented filter[reward_scope] parameter (reference/openapi.json).
 ipcMain.handle('missions:sync', async () => {
@@ -463,7 +482,9 @@ ipcMain.handle('selftest:info', () => {
   const locations = fs.existsSync(locationsPath) ? JSON.parse(fs.readFileSync(locationsPath, 'utf8')) : null;
   const loadoutsPath = path.join(SELFTEST_DIR, 'loadouts.json');
   const loadouts = fs.existsSync(loadoutsPath) ? JSON.parse(fs.readFileSync(loadoutsPath, 'utf8')) : null;
-  return { image: fs.existsSync(imagePath), vehicles, locations, loadouts };
+  const weaponsPath = path.join(SELFTEST_DIR, 'weapons.json');
+  const weapons = fs.existsSync(weaponsPath) ? JSON.parse(fs.readFileSync(weaponsPath, 'utf8')) : null;
+  return { image: fs.existsSync(imagePath), vehicles, locations, loadouts, weapons };
 });
 ipcMain.handle('selftest:ocr', () => readContractImage(nativeImage.createFromPath(path.join(SELFTEST_DIR, 'input.png'))));
 ipcMain.handle('selftest:shot', async (_event, name) => {

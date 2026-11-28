@@ -38,6 +38,9 @@
     commodities: [], // cargo names from the wiki API, for the job form's type-ahead
     // Weapon loadouts fetched for single ships: { shipID: loadout } (see core/loadout.js).
     loadouts: {},
+    // Every ship gun worth recommending, from the wiki (see core/loadout.js gunCatalogue).
+    weapons: [],
+    weaponsVersion: '',
     // Ships that cannot land with cargo (your tick on the Fleet tab): { shipID: true/false }
     externalOnlyOverrides: {},
     // Planner settings. Stop times are the player's own numbers, 0 = not counted.
@@ -50,7 +53,7 @@
     run: null,
   };
 
-  const ui = { loadoutShipID: '', loadoutBusy: false, tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
+  const ui = { loadoutShipID: '', loadoutBusy: false, goal: 'sustained', soldOnly: true, tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
 
   // ---- Helpers ---------------------------------------------------------------
 
@@ -841,7 +844,11 @@
   function mountRow(group, lo) {
     const m = group.mount;
     const first = m.items[0];
-    const size = m.minSize === m.maxSize || m.minSize == null ? 'S' + (m.maxSize == null ? '?' : m.maxSize) : 'S' + m.minSize + ' to ' + m.maxSize;
+    // The badge is the size of what the position holds: the gun's own slot when known, else the item, else the mount.
+    const held = first && first.slot && first.slot.maxSize != null ? first.slot : null;
+    const lo0 = held ? held.minSize : first && first.size != null ? first.size : m.minSize;
+    const hi0 = held ? held.maxSize : first && first.size != null ? first.size : m.maxSize;
+    const size = lo0 === hi0 || lo0 == null ? 'S' + (hi0 == null ? '?' : hi0) : 'S' + lo0 + ' to ' + hi0;
     const unit = MOUNT_UNIT[m.mountType] || 'position';
     const mountLine = [
       MOUNT_WORDS[m.mountType] || esc(m.mountType || 'Mount'),
@@ -900,6 +907,57 @@
     return open + where + '<div class="detail">' + body + price + '</div></div>';
   }
 
+  // ---- Fitting a ship for a goal -------------------------------------------------
+
+  const ammoText = (g) => (g.rounds != null ? fmt(g.rounds) + ' rounds' : g.capacitor && g.capacitor.shots != null ? 'No ammunition' : 'not known');
+  const change = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from ' + fmt(now) : 'No change');
+
+  function recommendHTML(lo) {
+    const goals = loadout.GOALS;
+    const head = '<div class="row"><h2>Fit it for a goal</h2><span class="muted small push">Guns only. Mounts, turrets and missiles stay as fitted.</span></div>';
+    if (!state.weapons.length) {
+      return '<div class="tile span-4">' + head + '<p class="muted" style="max-width:70ch">This needs the list of every ship gun from the wiki, fetched once.</p>' +
+        '<div class="row"><button class="btn light" data-action="weapons-sync"' + (ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : 'Get the gun list') + '</button></div></div>';
+    }
+    const r = loadout.recommend(lo, state.weapons, ui.goal, { soldOnly: ui.soldOnly });
+    const controls = '<div class="filters" style="margin:12px 0 0"><label>Goal<select data-ui="goal">' + options(goals.map((g) => [g.id, g.label]), r.goal.id) + '</select></label>' +
+      '<label class="inline small" style="flex-direction:row;padding-bottom:9px"><input type="checkbox" data-ui-check="soldOnly"' + (ui.soldOnly ? ' checked' : '') + '> Only guns with a shop price</label>' +
+      '<span class="muted small" style="padding-bottom:9px">' + esc(r.goal.rule) + '</span></div>';
+    if (r.needsRefresh) return '<div class="tile span-4">' + head + '<p class="warn">This loadout was saved before the app recorded what each slot accepts. Press Refresh at the top, then come back.</p></div>';
+    if (!r.rows.length) return '<div class="tile span-4">' + head + '<p class="muted">This ship has no guns to change.</p></div>';
+
+    const cell = (label, value) => '<div><div class="col-label">' + label + '</div><div>' + value + '</div></div>';
+    const facts = (gun) => (gun && gun.gun ? cell('Sustained', known(gun.gun.sustained60)) + cell('Burst', known(gun.gun.burst)) + cell('Per shot', known(gun.gun.alpha)) +
+      cell('Shot speed', known(gun.gun.speed, ' m/s')) + cell('Range', known(gun.gun.range, ' m')) + cell('Ammunition', ammoText(gun.gun)) : cell('Figures', 'not known'));
+    const rows = r.rows.map((row) => {
+      const title = row.count + ' × ' + esc(row.fittedName) + (row.choice ? '<span class="to">→</span>' + esc(row.choice.name) : '');
+      const price = row.choice ? (row.choice.price ? '<b>' + short(row.choice.price.price) + ' aUEC each</b> at ' + esc(row.choice.price.shop || row.choice.price.place) : 'No shop price listed') : '';
+      const rivals = row.rivals.length > 1 ? '<details class="fold"><summary>Compare the best ' + row.rivals.length + ' for this slot</summary><table class="rivals"><thead><tr><th>Gun</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Shot speed</th><th class="num">Range</th><th>Ammunition</th><th class="num">Price</th></tr></thead><tbody>' +
+        row.rivals.map((g) => '<tr><td>' + esc(g.name) + (g.name === row.fittedName ? ' <span class="muted">(fitted)</span>' : '') + '<div class="muted small">' + esc(g.gun.typeLabel) + '</div></td><td class="num">' + known(g.gun.sustained60) + '</td><td class="num">' + known(g.gun.burst) + '</td><td class="num">' + known(g.gun.alpha) +
+          '</td><td class="num">' + known(g.gun.speed) + '</td><td class="num">' + known(g.gun.range) + '</td><td>' + ammoText(g.gun) + '</td><td class="num">' + (g.price ? short(g.price.price) : 'n/a') + '</td></tr>').join('') + '</tbody></table></details>' : '';
+      return '<div class="swap"><div class="name">' + title + '</div>' +
+        (row.choice
+          ? '<div class="pair"><div class="col-label">Fitted now</div><div class="facts-grid">' + facts(row.fitted) + '</div></div>' +
+            '<div class="pair"><div class="col-label">Suggested</div><div class="facts-grid strong">' + facts(row.choice) + '</div></div><div class="small" style="margin-top:8px">' + price + '</div>'
+          : '<div class="muted small" style="margin-top:4px">' + esc(row.why) + '</div>') + rivals + '</div>';
+    }).join('');
+    const stops = r.shopping.map((v) => '<li><span><b>' + esc(v.place) + '</b><div class="muted small">' + v.items.map((i) => i.count + ' × ' + esc(i.name) + ' at ' + short(i.priceEach) + ' each' + (i.shop ? ', ' + esc(i.shop) : '')).join('<br>') + '</div></span><span class="amount">' + short(v.subtotal) + '</span></li>').join('');
+    const changed = r.rows.some((row) => row.choice);
+    return (
+      '<div class="tile span-4">' + head + controls + '</div>' +
+      stat('ink', 'Sustained per second', fmt(r.next.sustained), change(r.now.sustained, r.next.sustained)) +
+      stat('ink', 'Burst per second', fmt(r.next.burst), change(r.now.burst, r.next.burst)) +
+      stat('yellow', 'Cost', changed ? short(r.cost) + '<small>aUEC</small>' : '0', changed ? plural(r.shopping.length, 'place') + ' to visit' + (r.unpriced.length ? ', ' + plural(r.unpriced.length, 'gun') + ' with no price' : '') : 'Nothing to buy') +
+      stat('ink', 'Per volley', fmt(r.next.alpha), change(r.now.alpha, r.next.alpha)) +
+      '<div class="tile ink span-' + (changed && stops ? '3' : '4') + '"><h2>What to change</h2>' + (r.locked ? '<div class="muted small" style="margin-top:6px">' + plural(r.locked, 'gun slot') + ' on this ship cannot be changed.</div>' : '') + '<div class="swaps">' + rows + '</div></div>' +
+      (changed && stops ? '<div class="tile fog on-colour"><h2>Shopping list</h2><ul class="list">' + stops + '</ul>' +
+        (r.unpriced.length ? '<div class="small" style="margin-top:8px">No shop price listed for: ' + esc(r.unpriced.join(', ')) + '.</div>' : '') +
+        '<div class="small" style="margin-top:10px;opacity:.75">Cheapest listed shop for each gun. Prices are UEX listings copied by the wiki.</div></div>' : '') +
+      '<div class="tile outline span-4"><p class="muted small" style="margin:0">Not checked: whether the ship can power the new guns. Fit rule: the slot is open and untagged, the gun is not made for one ship, and its size matches the slot. ' +
+      'Distortion guns are left out of damage goals because they disable systems instead of doing hull damage. ' + (ui.soldOnly ? '' : 'With unsold guns included, the list can contain guns you cannot buy and may not be able to fit. ') + state.weapons.length + ' guns in the list' + (state.weaponsVersion ? ', game data ' + esc(state.weaponsVersion) : '') + '.</p></div>'
+    );
+  }
+
   function viewLoadout() {
     const ship = state.ships.find((s) => s.id === ui.loadoutShipID);
     const lo = ui.loadoutShipID ? state.loadouts[ui.loadoutShipID] : null;
@@ -935,6 +993,7 @@
       '<div class="tile ink span-4"><div class="row"><h2>Weapons</h2><span class="muted small push">Figures are for each position as fitted. Identical positions are shown once.</span></div>' +
       mismatch.map((line) => '<div class="warn">The data does not add up: ' + esc(line) + '.</div>').join('') +
       '<div class="mounts">' + groups.map((g) => mountRow(g, lo)).join('') + '</div></div>' +
+      recommendHTML(lo) +
       '<div class="tile span-4"><details class="fold"><summary>What these words mean</summary><ul class="reasons" style="max-width:80ch">' +
       '<li><b>S4, S5:</b> the size of a weapon position. The data gives each position a smallest and largest size.</li>' +
       '<li><b>Per shot and volley:</b> damage from one shot. Volley is one shot from every gun together.</li>' +
@@ -1375,6 +1434,16 @@
 
   // ---- Events ------------------------------------------------------------------------
 
+  // Fetches the gun list. Returns true when it was saved.
+  async function fetchWeapons() {
+    const result = await api.syncWeapons();
+    if (!result || !result.ok || !result.guns.length) return false;
+    state.weapons = result.guns;
+    state.weaponsVersion = result.version || '';
+    save();
+    return true;
+  }
+
   const actions = {
     tab: (id) => { ui.tab = id; render(); },
     paste: () => readContract('clipboard'),
@@ -1464,11 +1533,20 @@
       save(); ui.tab = 'plan'; setStatus('Demo job added. Remove it in Settings.'); render();
     },
     'demo-remove': () => { state.contracts = state.contracts.filter((x) => !x.demo); save(); setStatus('Demo job removed'); render(); },
+    'weapons-sync': async () => {
+      if (ui.loadoutBusy) return;
+      ui.loadoutBusy = true; setStatus('Getting the gun list from the wiki'); render();
+      const ok = await fetchWeapons();
+      ui.loadoutBusy = false;
+      setStatus(ok ? state.weapons.length + ' guns saved for offline use' : 'Could not get the gun list. Check your connection.');
+      render();
+    },
     'loadout-sync': async () => {
       const id = ui.loadoutShipID;
       if (!id || ui.loadoutBusy) return;
       ui.loadoutBusy = true; setStatus('Getting the loadout from the wiki'); render();
       const result = await api.syncLoadout(id);
+      if (!state.weapons.length) await fetchWeapons(); // the first loadout also brings the gun list
       ui.loadoutBusy = false;
       if (result && result.ok) {
         state.loadouts[id] = result.loadout;
@@ -1510,6 +1588,12 @@
       save(); render();
     } else if (el.dataset.field && ui.draft) {
       draftRowEdited(el, true);
+    } else if (el.dataset.ui) {
+      ui[el.dataset.ui] = el.value;
+      render();
+    } else if (el.dataset.uiCheck) {
+      ui[el.dataset.uiCheck] = el.checked;
+      render();
     } else if (el.dataset.loadoutShip !== undefined) {
       ui.loadoutShipID = el.value;
       render();
@@ -1645,7 +1729,10 @@
     if (info.vehicles) applyVehicles(info.vehicles);
     if (info.loadouts) {
       state.loadouts = info.loadouts;
-      for (const id of Object.keys(info.loadouts)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower'); window.scrollTo(0, 0); }
+      if (info.weapons) state.weapons = info.weapons;
+      for (const id of Object.keys(info.loadouts)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
+        const fit = [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Fit it for a goal'); if (fit) { window.scrollTo(0, fit.closest('.tile').offsetTop - 70); await shot('L-' + id + '-goal'); ui.goal = 'noammo'; render(); window.scrollTo(0, [...document.querySelectorAll('h2')].find((h) => h.textContent === 'Fit it for a goal').closest('.tile').offsetTop - 70); await shot('L-' + id + '-goal-noammo'); ui.goal = 'sustained'; }
+        window.scrollTo(0, 0); }
     }
     if (info.locations) { state.locations = info.locations.locations; state.jumps = info.locations.jumps; rematchStations(); }
     ui.tab = 'plan'; render(); await shot('1-plan');

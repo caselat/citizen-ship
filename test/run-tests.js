@@ -925,4 +925,87 @@ test('answer key: the M80 matches what Erkul showed on 28 Nov 2026', () => {
   assert.deepStrictEqual([Math.round(gun('Rhino').alpha), Math.round(gun('Rhino').burst), Math.floor(gun('Rhino').sustained60)], [65, 818, 414]);
 });
 
+// --- Recommending guns ---------------------------------------------------------
+test('slots come from the ship\'s own port records, not from the mount', () => {
+  // Shape copied from live records: an M80 gimbal with an editable size 4 slot,
+  // and a Liberator point-defence turret whose slot is locked and tagged.
+  const lo = loadout.mapLoadout({
+    name: 'T', mounting_positions: [
+      { port_id: 'loadout.2', mount_type: 'Gimbal', min_size: 4, max_size: 4, payload: [{ port_id: 'loadout.2.loadout.0', uuid: 'g', name: 'Gun', type: 'WeaponGun.Gun', size: 4, combat_stats: { dps: 10, sustained_dps: 5, alpha: 1 } }] },
+      { port_id: 'loadout.7', mount_type: 'Turret', min_size: 2, max_size: 2, payload: [{ port_id: 'loadout.7.loadout.0', uuid: 'p', name: 'PDC', type: 'WeaponGun.Gun', size: 1, combat_stats: { dps: 10, sustained_dps: 5, alpha: 1 } }] },
+      { port_id: 'loadout.9', mount_type: 'Gimbal', min_size: 3, max_size: 3, payload: [{ port_id: 'missing', uuid: 'x', name: 'Gun', type: 'WeaponGun.Gun', size: 3, combat_stats: { dps: 1 } }] },
+    ],
+    ports: [
+      { port_id: 'loadout.2', editable: false, sizes: { min: 4, max: 4 }, ports: [{ port_id: 'loadout.2.loadout.0', editable: true, sizes: { min: 4, max: 4 }, compatible_types: [{ type: 'WeaponGun', sub_types: ['Gun'] }], required_tags: null }] },
+      { port_id: 'loadout.7', editable: true, sizes: { min: 2, max: 2 }, ports: [{ port_id: 'loadout.7.loadout.0', editable: false, sizes: { min: 1, max: 1 }, compatible_types: [{ type: 'WeaponGun', sub_types: ['Gun'] }], required_tags: ['PDC'] }] },
+    ],
+  });
+  assert.deepStrictEqual(lo.mounts[0].items[0].slot, { editable: true, minSize: 4, maxSize: 4, takesGuns: true, tags: [] });
+  assert.strictEqual(loadout.slotOpen(lo.mounts[0].items[0].slot), true);
+  assert.strictEqual(loadout.slotOpen(lo.mounts[1].items[0].slot), false); // locked and tagged
+  assert.strictEqual(lo.mounts[2].items[0].slot, null); // no port record: unknown, so never offered a swap
+  assert.strictEqual(loadout.slotOpen(null), false);
+});
+test('the gun list drops ship-only and figure-less guns and keeps each name once', () => {
+  const raw = (name, extra) => Object.assign({ uuid: name + Math.random(), name, type: 'WeaponGun', size: 5, vehicle_weapon: { type: 'Laser Repeater', rpm: 750, damage: { burst: 1227.4, sustained_60s: 619.8, alpha_total: 98.2, alpha: { energy: 98.2 } } } }, extra);
+  const guns = loadout.gunCatalogue([
+    raw('Galdereen', { required_tags: ['AEGS_Idris_M_PU'] }), // made for one ship
+    raw('Galdereen', { uex_prices: { purchase: [{ price_buy: 183809, terminal_name: 'CenterMass', starmap_location: { name: 'New Babbage' } }] } }),
+    raw('Galdereen', {}),
+    raw('Tractor Beam', { vehicle_weapon: { type: 'Tractor Beam', damage: {} } }),
+  ]);
+  assert.deepStrictEqual(guns.map((g) => [g.name, g.price && g.price.price]), [['Galdereen', 183809]]);
+});
+test('M80, most damage over time: the best sustained gun for each slot, costed and grouped by shop', () => {
+  const r = loadout.recommend(loadouts.M80, loadouts.GUNS, 'sustained');
+  assert.deepStrictEqual(r.rows.map((row) => [row.count, row.fittedName, row.choice && row.choice.name]), [
+    [2, 'CF-447 Rhino Repeater', 'AD4B Ballistic Gatling'], [2, 'CF-557 Galdereen Repeater', 'AD5B Ballistic Gatling']]);
+  // Now is the ship's own total. Next is two AD5B and two AD4B.
+  assert.ok(Math.abs(r.now.sustained - loadouts.M80.totals.pilot.sustained) < 1);
+  assert.ok(Math.abs(r.next.sustained - (2 * 1273.8 + 2 * 1082.1)) < 0.01);
+  assert.ok(Math.abs(r.next.burst - (2 * 1537.5 + 2 * 1266)) < 0.01);
+  assert.strictEqual(r.cost, 2 * 121735 + 2 * 54105);
+  assert.deepStrictEqual(r.shopping.map((v) => [v.place, v.subtotal, v.items.length]), [['Orison', 351680, 2]]);
+});
+test('M80, other goals: each follows its one rule', () => {
+  const names = (goal, options) => loadout.recommend(loadouts.M80, loadouts.GUNS, goal, options).rows.map((row) => row.choice && row.choice.name);
+  assert.deepStrictEqual(names('noammo'), ['M6A Cannon', 'M7A Cannon']);
+  assert.deepStrictEqual(names('burst'), ['AD4B Ballistic Gatling', 'Deadbolt V Cannon']);
+  // The fitted repeaters already tie for the fastest shots in their sizes, so nothing is bought.
+  assert.deepStrictEqual(names('fast'), [null, null]);
+  assert.deepStrictEqual(names('cheap'), ['AD4B Ballistic Gatling', 'AD5B Ballistic Gatling']);
+  // Distortion guns never win a damage goal, and unsold guns only appear when asked for.
+  const everything = loadout.recommend(loadouts.M80, loadouts.GUNS, 'burst', { soldOnly: false });
+  assert.ok(everything.rows.every((row) => !row.choice || row.choice.gun.damageType !== 'distortion'));
+  assert.deepStrictEqual(everything.rows.map((row) => row.choice.name), ['AD4B Ballistic Gatling', 'Slayer Cannon']);
+  assert.deepStrictEqual(everything.unpriced, ['Slayer Cannon']);
+});
+test('a locked, tagged or unknown slot is never offered a swap', () => {
+  const lo = JSON.parse(JSON.stringify(loadouts.M80));
+  lo.mounts[0].items[0].slot.editable = false;
+  lo.mounts[1].items[0].slot.tags = ['ORIG_m80_Base'];
+  lo.mounts[4].items[0].slot = null;
+  const r = loadout.recommend(lo, loadouts.GUNS, 'sustained');
+  assert.strictEqual(r.locked, 3);
+  assert.deepStrictEqual(r.rows.filter((row) => !row.open).map((row) => row.choice), [null, null, null]);
+  assert.ok(r.rows.find((row) => !row.slot).why.includes('Refresh'));
+  // A loadout saved before slots were recorded asks for a refresh instead of guessing.
+  const old = JSON.parse(JSON.stringify(loadouts.M80));
+  old.mounts.forEach((m) => m.items.forEach((i) => { delete i.slot; }));
+  const stale = loadout.recommend(old, loadouts.GUNS, 'sustained');
+  assert.strictEqual(stale.needsRefresh, true);
+  assert.strictEqual(stale.cost, 0);
+});
+test('answer key: the M80 refitted for most damage matches Erkul with the same four guns', () => {
+  // On Erkul (28 Nov 2026), swapping in two AD5B and two AD4B gave volley 374, sustained 4 719, burst 5 607.
+  // Erkul's own fit lists for these slots were the same guns as ours: 11 at size 4, and 8 at size 5
+  // (ours also lists the Slayer Cannon, which has no shop price and is hidden unless unsold guns are asked for).
+  const r = loadout.recommend(loadouts.M80, loadouts.GUNS, 'sustained');
+  assert.strictEqual(Math.round(r.next.alpha), 374);
+  assert.strictEqual(Math.round(r.next.burst), 5607);
+  assert.ok(Math.abs(r.next.sustained - 4719) / 4719 < 0.003);
+  const fitting = (size) => loadouts.GUNS.filter((g) => loadout.fits({ editable: true, takesGuns: true, tags: [], minSize: size, maxSize: size }, g)).length;
+  assert.deepStrictEqual([fitting(4), fitting(5)], [11, 9]);
+});
+
 console.log('\n' + passed + ' passed');

@@ -72,11 +72,48 @@ const packed = {
   },
 };
 
+// Every untagged size 4 and size 5 ship gun with damage figures, from
+// GET /api/items?filter[classification]=Ship.Weapon.Gun on the same day, as mapped by gunCatalogue().
+//   [uuid (shortened), name, size, maker, type, damage type, per shot, burst, sustained, shots a minute, range, shot speed, rounds, [charge shots, refill], [price, shop, place, shops]]
+const packedGuns = [
+  ['2e0a3446', 'Absolution Distortion Scattergun', 5, 'Preacher Armament', 'Distortion Scattergun', 'distortion', 720, 720, 671.6, 60, 1501, 750.6, null, [75, 15], null],
+  ['e4afc8b4', 'AD4B Ballistic Gatling', 4, 'Behring Applied Technology', 'Ballistic Gatling', 'physical', 84.4, 1266, 1082.1, 900, 2799, 1296, 5220, null, [54105, 'Ship Weapons - Crusader Showroom - Orison', 'Orison', 3]],
+  ['f52975b5', 'AD5B Ballistic Gatling', 5, 'Behring Applied Technology', 'Ballistic Gatling', 'physical', 102.5, 1537.5, 1273.8, 900, 4003, 1251, 5004, null, [121735, 'Ship Weapons - Crusader Showroom - Orison', 'Orison', 2]],
+  ['8d868b78', 'Attrition-4 Repeater', 4, 'Hurston Dynamics', 'Laser Repeater', 'energy', 100, 583.3, 402.8, 350, 2246, 1440, null, [75, 15], [116665, 'Hurston Dynamics Showcase - Lorville', 'Lorville', 13]],
+  ['2c9b3880', 'Attrition-5 Repeater', 5, 'Hurston Dynamics', 'Laser Repeater', 'energy', 150, 875, 602.9, 350, 3197, 1390, null, [75, 15], [262495, 'Hurston Dynamics Showcase - Lorville', 'Lorville', 1]],
+  ['353a4aae', 'Breakneck S4 Gatling', 4, "Grey's Market", 'Ballistic Gatling', 'physical', 52, 953.3, 615.1, 1100, 2799, 1296, 10500, null, null],
+  ['6635dc5f', 'C-788 Cannon', 4, 'Behring Applied Technology', 'Ballistic Cannon', 'physical', 975, 812.5, 567.4, 50, 3502, 1152, 270, null, [135265, 'Ship Weapons - CRU-L5', 'CRU-L5 Beautiful Glen Station', 5]],
+  ['ecac1df2-4f6f-49df-9cce-f188d118a789', 'CF-447 Rhino Repeater', 4, 'Klaus & Werner', 'Laser Repeater', 'energy', 65.4, 817.9, 414.5, 750, 2246, 1440, null, [75, 15], [81694, 'CenterMass - New Babbage', 'New Babbage', 15]],
+  ['4170fcb0-0cef-4228-a3d5-7efc41ba4ea3', 'CF-557 Galdereen Repeater', 5, 'Klaus & Werner', 'Laser Repeater', 'energy', 98.2, 1227.4, 619.8, 750, 3197, 1390, null, [75, 15], [183809, 'CenterMass - New Babbage', 'New Babbage', 2]],
+  ['45a6750e', 'Deadbolt IV Cannon', 4, 'Esperia', 'Ballistic Cannon', 'physical', 610, 1016.7, 763.3, 100, 3502, 1152, 381, null, [128145, 'CenterMass - New Babbage', 'New Babbage', 2]],
+  ['76775574', 'Deadbolt V Cannon', 5, 'Esperia', 'Ballistic Cannon', 'physical', 950, 1583.3, 1165.1, 100, 5004, 1112, 369, null, [288325, 'CenterMass - New Babbage', 'New Babbage', 2]],
+  ['060aac99', 'Lightstrike IV Cannon', 4, 'Esperia', 'Laser Cannon', 'energy', 166.2, 692.6, 264.1, 250, 2799, 1152, null, [25, 3], [160180, 'CenterMass - New Babbage', 'New Babbage', 2]],
+  ['5eef2a62', 'Lightstrike V Cannon', 5, 'Esperia', 'Laser Cannon', 'energy', 248.7, 1036.1, 393.4, 250, 4003, 1112, null, [25, 3], [360405, 'CenterMass - New Babbage', 'New Babbage', 2]],
+  ['52c1793e', 'M6A Cannon', 4, 'Behring Applied Technology', 'Laser Cannon', 'energy', 615.3, 1025.5, 621.9, 100, 2799, 1152, null, [25, 3], [160626, 'Ship Weapons - Pyro Gateway (Stanton)', 'Pyro Gateway', 15]],
+  ['b94c54b2', 'M7A Cannon', 5, 'Behring Applied Technology', 'Laser Cannon', 'energy', 921.8, 1536.3, 929.1, 100, 4003, 1112, null, [25, 3], [361409, 'Ship Weapons - Pyro Gateway (Stanton)', 'Pyro Gateway', 15]],
+  ['cf57c4df', 'Omnisky XII Cannon', 4, 'Amon & Reese Co.', 'Laser Cannon', 'energy', 327.9, 819.7, 435.2, 150, 2799, 1152, null, [25, 3], [169080, 'Ship Weapons - Seraphim', 'Seraphim Station', 7]],
+  ['c778d7c0', 'Omnisky XV Cannon', 5, 'Amon & Reese Co.', 'Laser Cannon', 'energy', 492.2, 1230.4, 653.3, 150, 4003, 1112, null, [25, 3], [380430, 'Ship Weapons - MIC-L2', 'MIC-L2 Long Forest Station', 5]],
+  ['df89e9ca-8a11-477c-8abd-f4837a277dbe', 'Revenant Gatling', 4, 'Apocalypse Arms', 'Ballistic Gatling', 'physical', 63.3, 1266, 874.9, 1200, 2799, 1296, 3660, null, [56955, 'Ship Weapons - Seraphim', 'Seraphim Station', 6]],
+  ['76706adf', 'Salvation Distortion Scattergun', 4, 'Preacher Armament', 'Distortion Scattergun', 'distortion', 480, 480, 447.9, 60, 1050, 777.6, null, [75, 15], null],
+  ['60c7754c', 'Slayer Cannon', 5, 'Roberts Space Industries', 'Ballistic Cannon', 'physical', 18500, 3700, 5, 12, 5004, 1112, 309, null, null],
+];
+const GUNS = packedGuns.map(([uuid, name, size, maker, typeLabel, damageType, alpha, burst, sustained60, rpm, range, speed, rounds, cap, price]) => ({
+  uuid, name, maker, kind: 'WeaponGun', size, grade: 'A', description: '', version: '4.10.3-LIVE.13165946', tags: [], baseVariant: true, missile: null,
+  price: price ? { price: price[0], shop: price[1], place: price[2], shops: price[3] } : null,
+  gun: { typeLabel, damageType, alpha, burst, sustained60, rpm, range, speed, rounds, capacitor: cap ? { shots: cap[0], refillPerSecond: cap[1] } : null },
+}));
+
 function unpack(p) {
-  const payload = (index) => { const [name, kind, size, alpha, burst, sustained, missileDamage] = p.payload[index]; return { uuid: p.ids[index], name, kind, size, alpha, burst, sustained, missileDamage }; };
+  // Slots as the live port records gave them for these two ships: every gun
+  // slot is editable, untagged and exactly the gun's size.
+  const payload = (index) => {
+    const [name, kind, size, alpha, burst, sustained, missileDamage] = p.payload[index];
+    const slot = { editable: true, minSize: size, maxSize: size, takesGuns: kind === 'WeaponGun.Gun', tags: [] };
+    return { slot, uuid: p.ids[index], name, kind, size, alpha, burst, sustained, missileDamage };
+  };
   const items = {};
   p.items.forEach(([name, maker, kind, size, grade, price, gun, missile], i) => {
-    items[p.ids[i]] = { uuid: p.ids[i], name, maker, kind, size, grade, description: '', version: p.version, price, gun, missile };
+    items[p.ids[i]] = { uuid: p.ids[i], name, maker, kind, size, grade, description: '', version: p.version, price, tags: [], baseVariant: true, gun, missile };
   });
   return {
     known: true, shipName: p.shipName, version: p.version, totals: p.totals, shield: p.shield, itemIDs: p.ids.slice(), items,
@@ -87,4 +124,4 @@ function unpack(p) {
   };
 }
 
-module.exports = { M80: unpack(packed.M80), Avenger: unpack(packed.Avenger) };
+module.exports = { M80: unpack(packed.M80), Avenger: unpack(packed.Avenger), GUNS };

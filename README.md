@@ -92,7 +92,14 @@ All damage figures are the wiki's own. `loadout.js` only cross-checks them:
 burst is damage per shot times shots a minute divided by 60, and the positions
 add up to the ship totals. `test/fixtures/loadouts.js` holds two real loadouts
 (M80 and Avenger Stalker), and the tests compare them with the figures shown
-by erkul.games on the same day. Swapping parts is not built yet.
+by erkul.games on the same day.
+
+"Fit it for a goal" recommends guns. The gun list is one request
+(`GET /api/items?filter[classification]=Ship.Weapon.Gun`). Fit is judged on the
+gun's own slot from the ship's port records, never on the mount: the slot must
+be editable and untagged, the gun untagged, and the size inside the slot's
+range. Each goal is one rule on one field (see `GOALS` in `loadout.js`).
+Mounts, turrets and missiles are left as fitted, and power draw is not checked.
 
 ## How time is calculated
 

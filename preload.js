@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('hc', {
   syncMissions: () => ipcRenderer.invoke('missions:sync'),
   syncCommodities: () => ipcRenderer.invoke('commodities:sync'),
   syncLoadout: (uuid) => ipcRenderer.invoke('loadout:sync', uuid),
+  syncWeapons: () => ipcRenderer.invoke('weapons:sync'),
   onSyncProgress: (callback) => ipcRenderer.on('ships:progress', (_event, count) => callback(count)),
   readClipboardContract: () => ipcRenderer.invoke('ocr:clipboard'),
   readImageFileContract: () => ipcRenderer.invoke('ocr:file'),

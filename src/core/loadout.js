@@ -27,10 +27,37 @@
     return stats.alpha == null && stats.burst == null && stats.sustained == null ? null : stats;
   }
 
+  // Every port of a ship by its id, including the ports inside mounts and turrets.
+  function portIndex(ports, index) {
+    const out = index || new Map();
+    for (const port of list(ports)) {
+      if (port && port.port_id) out.set(port.port_id, port);
+      if (port) portIndex(port.ports, out);
+    }
+    return out;
+  }
+
+  // The slot a fitted item sits in: what the ship's own port record says may
+  // go there. A gun slot is often smaller than the mount or turret holding it
+  // (the Paladin's size 5 turrets hold size 4 guns), so fit is judged here,
+  // never by the mount. null when the port record is missing.
+  function mapSlot(port) {
+    if (!port) return null;
+    const sizes = port.sizes || {};
+    return {
+      editable: port.editable === true,
+      minSize: num(sizes.min),
+      maxSize: num(sizes.max),
+      takesGuns: list(port.compatible_types).some((t) => t && t.type === 'WeaponGun'),
+      tags: list(port.required_tags).map(String), // a tagged slot only takes parts made for it
+    };
+  }
+
   // One fitted item inside a mounting position.
-  function mapPayload(p) {
+  function mapPayload(p, ports) {
     const stats = (p && p.combat_stats) || {};
     return {
+      slot: mapSlot(ports && p ? ports.get(p.port_id) : null),
       uuid: text(p && p.uuid),
       name: text(p && p.name),
       kind: text(p && p.type), // "WeaponGun.Gun", "Missile.Missile", ...
@@ -50,6 +77,7 @@
     if (!Array.isArray(v.mounting_positions)) return { known: false, shipName: text(v.name), version: text(v.version) };
     const w = v.weaponry || {};
     const shield = v.shield || null;
+    const ports = portIndex(v.ports);
     const mounts = v.mounting_positions.map((m) => {
       const stats = m.combat_stats || {};
       return {
@@ -64,7 +92,7 @@
         burst: num(stats.dps),
         sustained: num(stats.sustained_dps),
         missileDamage: num(stats.missile_damage),
-        items: list(m.payload).map(mapPayload),
+        items: list(m.payload).map((p) => mapPayload(p, ports)),
       };
     });
     const itemIDs = [...new Set(mounts.flatMap((m) => m.items.map((i) => i.uuid)).filter(Boolean))];
@@ -95,6 +123,7 @@
   }
 
   // The cheapest listed price and where: { price, shop, place, shops } or null.
+  // Prices are the wiki's copy of UEX shop listings.
   function cheapest(prices) {
     const offers = list(prices && prices.purchase).filter((p) => p && p.price_buy > 0);
     if (!offers.length) return null;
@@ -118,6 +147,8 @@
       description,
       version: text(it.version),
       price: cheapest(it.uex_prices),
+      tags: list(it.required_tags).map(String), // a tagged part only fits the ship it was made for
+      baseVariant: it.is_base_variant !== false,
       gun: null,
       missile: null,
     };
@@ -192,7 +223,113 @@
     return problems;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, mainDamageType };
+  // ---- Recommending guns -------------------------------------------------------
+  //
+  // The fit rule is deliberately cautious. A gun is offered for a slot only when:
+  //   the slot is editable and carries no tag, the gun carries no tag,
+  //   the slot takes guns, and the gun's size is inside the slot's size range.
+  // Anything else is reported as "cannot be changed". Mounts, turrets and
+  // missiles are left as fitted. Power draw is not checked: the data here does
+  // not say whether a ship can power a different set of guns.
+
+  // The guns worth recommending, from GET /api/items?filter[classification]=Ship.Weapon.Gun.
+  // Drops guns with no damage figures and guns made for one ship. Variants
+  // share a name (the Galdereen has an Idris-only twin), so each name is kept
+  // once, preferring one that shops sell.
+  function gunCatalogue(items) {
+    const byName = new Map();
+    for (const raw of list(items)) {
+      const g = mapItem(raw);
+      if (!g.gun || !(g.gun.burst > 0) || g.tags.length) continue;
+      g.description = '';
+      const have = byName.get(g.name);
+      if (!have || (!have.price && g.price) || (!!have.price === !!g.price && !have.baseVariant && g.baseVariant)) byName.set(g.name, g);
+    }
+    return [...byName.values()].sort((a, b) => a.size - b.size || a.name.localeCompare(b.name));
+  }
+
+  const slotOpen = (slot) => !!(slot && slot.editable && slot.takesGuns && !slot.tags.length && slot.minSize != null && slot.maxSize != null);
+  const fits = (slot, gun) => slotOpen(slot) && gun && gun.gun && !(gun.tags || []).length && gun.size >= slot.minSize && gun.size <= slot.maxSize;
+
+  // Distortion weapons knock out a ship's systems instead of destroying it, so
+  // their figures are not comparable with energy and ballistic damage.
+  const dealsDamage = (gun) => gun.gun.damageType === 'energy' || gun.gun.damageType === 'physical';
+
+  // Each goal is one rule on one field, so the choice can be read off the table.
+  // pick(candidates, fitted) returns the gun to fit, or null to keep what is there.
+  const top = (candidates, field) => candidates.filter(dealsDamage).sort((a, b) => (b.gun[field] || 0) - (a.gun[field] || 0))[0] || null;
+  const GOALS = [
+    { id: 'sustained', field: 'sustained60', mustBeat: true, label: 'Most damage over time', rule: 'The highest sustained damage per second that fits.', pick: (c) => top(c, 'sustained60') },
+    { id: 'burst', field: 'burst', mustBeat: true, label: 'Biggest burst', rule: 'The highest burst damage per second that fits.', pick: (c) => top(c, 'burst') },
+    { id: 'noammo', field: 'sustained60', label: 'Most damage, no ammunition', rule: 'The highest sustained damage among guns that carry no ammunition.', pick: (c) => top(c.filter((g) => g.gun.rounds == null), 'sustained60') },
+    { id: 'fast', field: 'speed', mustBeat: true, label: 'Fastest shots', rule: 'The highest shot speed that fits, which makes moving targets easier to hit.', pick: (c) => top(c, 'speed') },
+    { id: 'cheap', field: 'sustained60', label: 'Cheapest step up', rule: 'The cheapest gun with more sustained damage than the one fitted.',
+      pick: (c, fitted) => c.filter((g) => dealsDamage(g) && g.price && fitted && fitted.gun && g.gun.sustained60 > fitted.gun.sustained60).sort((a, b) => a.price.price - b.price.price)[0] || null },
+  ];
+
+  // A build for one goal.
+  //   loadout:   from mapLoadout(), with loadout.items filled by mapItem()
+  //   catalogue: from gunCatalogue()
+  //   options:   { soldOnly } true keeps to guns with a shop price
+  // Returns { goal, rows, now, next, cost, unpriced, shopping, locked, needsRefresh }.
+  function recommend(loadout, catalogue, goalID, options) {
+    const goal = GOALS.find((g) => g.id === goalID) || GOALS[0];
+    const soldOnly = !options || options.soldOnly !== false;
+    const out = { goal, rows: [], now: { alpha: 0, burst: 0, sustained: 0 }, next: { alpha: 0, burst: 0, sustained: 0 }, cost: 0, unpriced: [], shopping: [], locked: 0, needsRefresh: false };
+    if (!loadout || !loadout.known) return out;
+    const byID = new Map(list(catalogue).map((g) => [g.uuid, g]));
+    const byName = new Map(list(catalogue).map((g) => [g.name, g]));
+    const groups = new Map();
+    for (const mount of loadout.mounts) {
+      for (const item of mount.items) {
+        if (item.burst == null && item.alpha == null) continue; // missiles and tools are left alone
+        if (item.slot === undefined) out.needsRefresh = true; // saved before slots were recorded
+        const fitted = byID.get(item.uuid) || (loadout.items && loadout.items[item.uuid]) || byName.get(item.name) || null;
+        const slot = item.slot || null;
+        const key = [item.uuid || item.name, slot ? [slot.editable, slot.minSize, slot.maxSize, slot.takesGuns, slot.tags.join('+')].join(':') : 'none'].join('|');
+        if (!groups.has(key)) groups.set(key, { count: 0, item, fitted, slot });
+        groups.get(key).count += 1;
+      }
+    }
+    const add = (sum, gun, payload, count) => {
+      const g = gun && gun.gun;
+      sum.alpha += count * ((g ? g.alpha : payload.alpha) || 0);
+      sum.burst += count * ((g ? g.burst : payload.burst) || 0);
+      sum.sustained += count * ((g ? g.sustained60 : payload.sustained) || 0);
+    };
+    const visits = new Map();
+    for (const { count, item, fitted, slot } of groups.values()) {
+      const open = slotOpen(slot);
+      const candidates = open ? list(catalogue).filter((g) => fits(slot, g) && (!soldOnly || g.price)) : [];
+      let choice = open ? goal.pick(candidates, fitted) : null;
+      if (choice && (choice.uuid === item.uuid || choice.name === item.name)) choice = null; // already fitted
+      // A swap that only ties the fitted gun on the goal's own figure is not worth buying.
+      if (choice && goal.mustBeat && fitted && fitted.gun && dealsDamage(fitted) && !((choice.gun[goal.field] || 0) > (fitted.gun[goal.field] || 0))) choice = null;
+      // Already ammunition-free and no weaker: nothing to gain.
+      if (choice && goal.id === 'noammo' && fitted && fitted.gun && fitted.gun.rounds == null && !((choice.gun.sustained60 || 0) > (fitted.gun.sustained60 || 0))) choice = null;
+      if (!open) out.locked += count;
+      add(out.now, fitted, item, count);
+      add(out.next, choice || fitted, item, count);
+      // The best few for this slot under the same rule, so the pick can be compared with its rivals.
+      const rivals = candidates.filter(dealsDamage).sort((a, b) => (b.gun[goal.field] || 0) - (a.gun[goal.field] || 0)).slice(0, 4);
+      out.rows.push({ count, fittedName: item.name, fitted, slot, open, choice, rivals,
+        why: !slot ? 'The saved loadout has no slot details. Refresh it.' : !open ? (slot.tags.length ? 'This slot only takes parts made for it.' : !slot.editable ? 'This slot cannot be changed.' : 'This slot does not take guns.')
+          : !candidates.length ? 'No gun in the list fits this slot.' : choice ? '' : 'What is fitted is already the best fit for this goal.' });
+      if (choice) {
+        if (!choice.price) { out.unpriced.push(choice.name); continue; }
+        out.cost += count * choice.price.price;
+        const place = choice.price.place || choice.price.shop || 'Unknown place';
+        if (!visits.has(place)) visits.set(place, { place, items: [], subtotal: 0 });
+        const visit = visits.get(place);
+        visit.items.push({ name: choice.name, count, priceEach: choice.price.price, shop: choice.price.shop });
+        visit.subtotal += count * choice.price.price;
+      }
+    }
+    out.shopping = [...visits.values()].sort((a, b) => b.subtotal - a.subtotal);
+    return out;
+  }
+
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, mainDamageType, gunCatalogue, slotOpen, fits, GOALS, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;
