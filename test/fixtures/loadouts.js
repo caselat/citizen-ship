@@ -287,7 +287,10 @@ const toolMount = (id, laserName) => ({ id, hardpoint: '', minSize: 1, maxSize: 
   items: [{ slot: null, uuid: 'arm', name: 'Mining Arm', kind: 'ToolArm.UNDEFINED', size: 1, alpha: null, burst: null, sustained: null, missileDamage: null }, { slot: null, uuid: 'laser', name: laserName, kind: 'WeaponMining.Gun', size: 1, alpha: null, burst: null, sustained: null, missileDamage: null }] });
 const PROSPECTOR = miningShip('Prospector', [laserPort('loadout.50.loadout.0.loadout.0', '8bfc261a', 1)], [toolMount('loadout.50', 'Arbor MH1 Mining Laser')]);
 const GOLEM = miningShip('Golem', [laserPort('loadout.48.loadout.0.loadout.0', '5a704f96', 1)], [toolMount('loadout.48', 'Pitman Mining Laser')]);
-const MOLE = miningShip('MOLE', [laserPort('loadout.22.loadout.0', '4435898e', 2), laserPort('loadout.75.loadout.0', '4435898e', 2), laserPort('loadout.77.loadout.0', '4435898e', 2)], []);
+// The MOLE's live record lists each mining turret as a mount whose payload is the laser itself.
+const laserTurret = (id) => ({ id, hardpoint: '', minSize: 2, maxSize: 2, mountType: 'Turret', occupied: true, operators: ['InTurret'], alpha: null, burst: null, sustained: null, missileDamage: null, slot: { editable: false, minSize: 2, maxSize: 2, takesGuns: false, takes: ['Turret'], tags: [] },
+  items: [{ slot: laserPort(id + '.loadout.0', '4435898e', 2).slot, uuid: '4435898e', name: 'Arbor MH2 Mining Laser', kind: 'WeaponMining.Gun', size: 2, alpha: null, burst: null, sustained: null, missileDamage: null }] });
+const MOLE = miningShip('MOLE', ['loadout.22', 'loadout.75', 'loadout.77'].map((id) => laserPort(id + '.loadout.0', '4435898e', 2)), ['loadout.22', 'loadout.75', 'loadout.77'].map(laserTurret));
 
 function unpack(p) {
   // Slots as the live port records gave them for these two ships: every gun
