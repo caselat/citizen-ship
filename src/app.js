@@ -42,6 +42,7 @@
     weapons: [],
     weaponsVersion: '',
     missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
+    components: [], // every shield, power plant, cooler and quantum drive (see core/loadout.js componentCatalogue)
     // Builds you are trying on the Loadout tab: { shipID: { goal, picks: { slot key: gun id, '' = stock } } }
     builds: {},
     buyFrom: 'cheapest', // 'cheapest' | 'nearest': which shops the shopping list uses
@@ -822,13 +823,13 @@
 
   const DAMAGE_COLOURS = { energy: '#01adff', physical: '#f7b41b', distortion: '#9a6be0', thermal: '#ff7c00', biochemical: '#00b57e', stun: '#ff7aac' };
   const damageColour = (type) => DAMAGE_COLOURS[type] || '#d2d2d2';
-  const known = (value, unit) => (value == null ? 'not known' : fmt(value) + (unit || ''));
+  const known = (value, unit) => (value == null ? '-' : fmt(value) + (unit || ''));
   const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
   const capital = (word) => String(word).replace(/^./, (c) => c.toUpperCase());
   // What the wiki's labels mean in plain words. These explain the label; the label itself is data.
   const MOUNT_WORDS = { Gimbal: 'Gimbal mount, which swivels to help you aim', Rack: 'Missile rack', Turret: 'Turret, which rotates to follow a target' };
   const MOUNT_UNIT = { Rack: 'rack', Turret: 'turret' };
-  const OPERATOR_WORDS = { Pilot: 'fired by the pilot', InTurret: 'fired by a gunner sitting in it' };
+  const OPERATOR_WORDS = { Pilot: 'fired by the pilot', InTurret: 'fired by a gunner sitting in it', Crew: 'fired by a crew member' };
   const SIGNAL_WORDS = { Electromagnetic: 'electromagnetic signature', Infrared: 'heat (infrared signature)', CrossSection: 'cross-section signature' };
 
   function loadoutShips() {
@@ -869,7 +870,7 @@
     const ctx = { ready: false, needsRefresh: false, rowsByKey: new Map() };
     if (!state.weapons.length || !lo || !lo.known) return ctx;
     const hereID = hereLocationID();
-    const parts = { guns: state.weapons, missiles: state.missiles };
+    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components };
     const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, state.jumps) : null;
     const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo };
     const picks = buildFor(ui.loadoutShipID).picks;
@@ -879,80 +880,120 @@
     return Object.assign(ctx, { ready: true, r, hereID, distanceTo, changed: r.rows.filter((row) => row.choice).length });
   }
 
-  // One line per slot: what is in it and what it does. Click it for the rest.
+  // How each kind of part is shown: the figure on its line, its facts when opened, and its row in "all that fit".
+  const fact = (label, value) => '<div><div class="col-label">' + label + '</div><div>' + value + '</div></div>';
+  const td = (value, cls) => '<td' + (cls === undefined ? ' class="num"' : cls ? ' class="' + cls + '"' : '') + '>' + value + '</td>';
+  const mms = (speed) => (speed == null ? '-' : fmt(speed / 1e6) + ' Mm/s');
+  const KIND_SPEC = {
+    gun: { plural: 'guns', figure: (p, n) => '<b>' + fmt(p.gun.sustained60 * n) + '</b> sustained', does: (p) => fmt(p.gun.sustained60) + ' sustained each',
+      facts: (p) => fact('Sustained, each', known(p.gun.sustained60)) + fact('Burst, each', known(p.gun.burst)) + fact('Per shot', known(p.gun.alpha)) + fact('Range', known(p.gun.range, ' m')) + fact('Shot speed', known(p.gun.speed, ' m/s')) + fact('Ammunition', ammoText(p.gun)),
+      about: (p) => [p.maker, p.gun.typeLabel, p.gun.damageType ? capital(p.gun.damageType) + ' damage' : ''],
+      head: '<th>Gun</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Range, m</th><th>Ammunition</th>', widths: [32, 11, 10, 10, 10, 13, 8, 6],
+      cells: (p) => td(known(p.gun.sustained60)) + td(known(p.gun.burst)) + td(known(p.gun.alpha)) + td(known(p.gun.range)) + td(ammoText(p.gun), '') },
+    missile: { plural: 'missiles', figure: (p, n) => '<b>' + short(p.missile.damage * n) + '</b> damage', does: (p) => fmt(p.missile.damage) + ' damage each',
+      facts: (p) => fact('Damage, each', known(p.missile.damage)) + fact('Homes on', esc(SIGNAL_SHORT[p.missile.signal] || p.missile.signal || '-')) + fact('Lock time', known(p.missile.lockTime, ' s')) + fact('Lock range', known(p.missile.lockRangeMax, ' m')) + fact('Speed', known(p.missile.speed, ' m/s')),
+      about: (p) => [p.maker],
+      head: '<th>Missile</th><th class="num">Damage</th><th>Homes on</th><th class="num">Lock time</th><th class="num">Speed</th>', widths: [36, 12, 18, 11, 11, 6, 6],
+      cells: (p) => td(known(p.missile.damage)) + td(esc(SIGNAL_SHORT[p.missile.signal] || p.missile.signal || '-'), '') + td(known(p.missile.lockTime, ' s')) + td(known(p.missile.speed, ' m/s')) },
+    shield: { plural: 'shields', title: 'Shield', figure: (p, n) => '<b>' + short(p.comp.hp) + '</b> shield' + (n > 1 ? ' each' : ''), does: (p) => short(p.comp.hp) + ' shield, regains ' + fmt(p.comp.regen) + ' a second',
+      facts: (p) => fact('Shield health', known(p.comp.hp)) + fact('Regains', known(p.comp.regen, ' a second')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Shield</th><th class="num">Health</th><th class="num">Regains</th><th>Class</th><th>Grade</th>', widths: [34, 13, 13, 16, 8, 9, 7],
+      cells: (p) => td(known(p.comp.hp)) + td(known(p.comp.regen)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    power: { plural: 'power plants', title: 'Power plant', figure: (p, n) => '<b>' + known(p.comp.power) + '</b> power' + (n > 1 ? ' each' : ''), does: (p) => known(p.comp.power) + ' power',
+      facts: (p) => fact('Power', known(p.comp.power)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Power plant</th><th class="num">Power</th><th>Class</th><th>Grade</th>', widths: [40, 14, 20, 10, 9, 7],
+      cells: (p) => td(known(p.comp.power)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    cooler: { plural: 'coolers', title: 'Cooler', figure: (p, n) => '<b>' + known(p.comp.cooling) + '</b> cooling' + (n > 1 ? ' each' : ''), does: (p) => known(p.comp.cooling) + ' cooling',
+      facts: (p) => fact('Cooling', known(p.comp.cooling)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Cooler</th><th class="num">Cooling</th><th>Class</th><th>Grade</th>', widths: [40, 14, 20, 10, 9, 7],
+      cells: (p) => td(known(p.comp.cooling)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    quantum: { plural: 'quantum drives', title: 'Quantum drive', figure: (p) => '<b>' + fmt(p.comp.speed / 1e6) + '</b> Mm/s', does: (p) => mms(p.comp.speed),
+      facts: (p) => fact('Speed', mms(p.comp.speed)) + fact('10 Gm takes', known(p.comp.time10Gm, ' s')) + fact('Spool up', known(p.comp.spool, ' s')) + fact('Cooldown', known(p.comp.cooldown, ' s')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Quantum drive</th><th class="num">Mm/s</th><th class="num">10 Gm, s</th><th class="num">Spool, s</th><th>Class</th>', widths: [32, 11, 12, 11, 18, 9, 7],
+      cells: (p) => td(fmt(p.comp.speed / 1e6)) + td(known(p.comp.time10Gm)) + td(known(p.comp.spool)) + td(esc(p.partClass || '-'), '') },
+  };
+  const hasFigures = (kind, p) => !!p && (kind === 'gun' ? !!p.gun : kind === 'missile' ? !!p.missile : !!p.comp && p.comp.kind === kind);
+
+  // One line: size, what is in the slot, what it does. Click it for the rest.
+  function slotShell(o) {
+    const isOpen = !o.still && ui.open.has(o.openKey);
+    const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span>' +
+      '<span class="what' + (o.quiet ? ' muted' : '') + '">' + o.what + (o.changed ? '<span class="mark mine">Not stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
+      '<span class="does">' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
+    return '<div class="slot' + (isOpen ? ' open' : '') + '">' + line + (isOpen ? '<div class="more">' + o.detail() + '</div>' : '') + '</div>';
+  }
+
+  // A weapon position.
   function slotLine(group, lo, ctx) {
     const m = group.mount;
     const first = m.items[0];
-    if (!first) return '<div class="slot"><div class="line still"><span class="size">S' + (m.maxSize == null ? '?' : m.maxSize) + '</span><span class="what muted">Empty</span></div></div>';
-    const key = m.id + '|' + (first.uuid || first.name);
-    const row = ctx.ready ? ctx.rowsByKey.get(key) : null;
-    const stockPart = (row && row.fitted) || (lo.items && lo.items[first.uuid]) || null;
-    const part = (row && row.choice) || stockPart;
-    const count = row ? row.count : group.count * m.items.length;
+    if (!first) return slotShell({ still: true, quiet: true, size: 'S' + (m.maxSize == null ? '?' : m.maxSize), what: 'Empty' });
     const isMissile = first.missileDamage != null || /^Missile/.test(first.kind);
     const isGun = !isMissile && (first.burst != null || first.alpha != null);
+    const count = group.count * m.items.length;
     const held = first.slot && first.slot.maxSize != null ? first.slot : { minSize: first.size != null ? first.size : m.minSize, maxSize: first.size != null ? first.size : m.maxSize };
-    const name = part ? part.name : first.name;
-    const others = [...new Set(m.items.map((i) => i.name))].filter((n) => n !== first.name); // a position that mixes parts, if the data ever has one
-    let figure = '';
-    if (isGun) {
-      const each = part && part.gun ? part.gun.sustained60 : first.sustained;
-      figure = each == null ? '' : '<b>' + fmt(each * count) + '</b> sustained';
-    } else if (isMissile) {
-      const each = part && part.missile ? part.missile.damage : first.missileDamage;
-      figure = each == null ? '' : '<b>' + short(each * count) + '</b> damage';
-    }
-    const openKey = 'part:' + m.id;
-    const isOpen = ui.open.has(openKey);
-    const line = '<div class="line" data-action="toggle" data-id="' + esc(openKey) + '" role="button" tabindex="0"><span class="size">' + sizeText(held) + '</span>' +
-      '<span class="what">' + count + ' × ' + esc(name) + (others.length ? ' + ' + esc(others.join(' + ')) : '') + (row && row.choice ? '<span class="mark mine">Not stock</span>' : '') + '</span>' +
-      '<span class="does">' + figure + '</span><span class="sign">' + (isOpen ? '&minus;' : '+') + '</span></div>';
-    return '<div class="slot' + (isOpen ? ' open' : '') + '">' + line + (isOpen ? '<div class="more">' + slotDetail({ m, group, first, row, part, stockPart, count, isGun, isMissile }, ctx) + '</div>' : '') + '</div>';
-  }
-
-  // The opened slot: the part's figures, the recommended part, where to buy, and every part that fits.
-  function slotDetail(d, ctx) {
-    const { m, group, first, row, part, stockPart, count, isGun, isMissile } = d;
-    const fact = (label, value) => '<div><div class="col-label">' + label + '</div><div>' + value + '</div></div>';
+    if (!isGun && !isMissile) return slotShell({ still: true, size: sizeText(held), what: count + ' × ' + esc(first.name), note: 'Not covered yet' });
+    const kind = isGun ? 'gun' : 'missile';
+    const spec = KIND_SPEC[kind];
+    const row = ctx.ready ? ctx.rowsByKey.get(m.id + '|' + (first.uuid || first.name)) : null;
+    const stockPart = (row && row.fitted) || (lo.items && lo.items[first.uuid]) || null;
+    const part = (row && row.choice) || stockPart;
+    const n = row ? row.count : count;
+    const others = [...new Set(m.items.map((i) => i.name))].filter((name) => name !== first.name); // a position that mixes parts, if the data ever has one
+    // With no item record, the figures the ship record gives for the position still show.
+    const fallback = isGun ? (first.sustained == null ? '' : '<b>' + fmt(first.sustained * n) + '</b> sustained') : first.missileDamage == null ? '' : '<b>' + short(first.missileDamage * n) + '</b> damage';
     const unit = MOUNT_UNIT[m.mountType] || 'position';
     const mountLine = [MOUNT_WORDS[m.mountType] || esc(m.mountType || 'Mount'), m.items.length > 1 ? m.items.length + ' per ' + unit : '', group.count > 1 ? group.count + ' ' + unit + 's' : '',
       m.operators.length ? m.operators.map((o) => OPERATOR_WORDS[o] || esc(o)).join(' or ') : ''].filter(Boolean).join(', ');
-    if (!isGun && !isMissile) {
-      const what = /mining/i.test(first.kind) ? 'A mining tool.' : /salvage/i.test(first.kind) ? 'A salvage tool.' : /tractor/i.test(first.kind) ? 'A tractor beam.' : 'A tool.';
-      return '<p class="muted small">' + what + ' Tools are not covered yet. ' + mountLine + '.</p>';
-    }
-    const g = (part && part.gun) || null;
-    const ms = (part && part.missile) || null;
-    const facts = g
-      ? fact('Sustained, each', known(g.sustained60)) + fact('Burst, each', known(g.burst)) + fact('Per shot', known(g.alpha)) + fact('Range', known(g.range, ' m')) + fact('Shot speed', known(g.speed, ' m/s')) + fact('Ammunition', ammoText(g))
-      : ms ? fact('Damage, each', known(ms.damage)) + fact('Homes on', esc(SIGNAL_SHORT[ms.signal] || ms.signal || 'not known')) + fact('Lock time', known(ms.lockTime, ' s')) + fact('Lock range', known(ms.lockRangeMax, ' m')) + fact('Speed', known(ms.speed, ' m/s'))
-        : isGun ? fact('Sustained, each', known(first.sustained)) + fact('Burst, each', known(first.burst)) + fact('Per shot', known(first.alpha)) : fact('Damage, each', known(first.missileDamage));
-    const about = '<div class="facts-row">' + facts + '</div><p class="muted small about">' + esc([part && part.maker, g && g.typeLabel, g && g.damageType ? capital(g.damageType) + ' damage' : ''].filter(Boolean).join(', ')) + (part && (part.maker || g) ? '. ' : '') + mountLine + '.</p>';
-    if (!ctx.ready) return about + '<p class="muted small">' + (ctx.needsRefresh ? 'Press Refresh at the top to see what else fits.' : 'Press Refresh at the top to get the parts list and see what else fits.') + '</p>';
-    if (!row) return about;
-    if (!row.open) return about + '<p class="muted small">' + esc(row.why) + '</p>';
-    if (isMissile && !state.missiles.length) return about + '<p class="muted small">The missile list has not been fetched yet. Press Refresh at the top.</p>';
+    return slotShell({ openKey: 'part:' + m.id, size: sizeText(held), what: n + ' × ' + esc(part ? part.name : first.name) + (others.length ? ' + ' + esc(others.join(' + ')) : ''), changed: !!(row && row.choice),
+      note: row && !row.open ? 'Locked' : '', figure: hasFigures(kind, part) ? spec.figure(part, n) : fallback,
+      detail: () => slotDetail({ kind, row, part, stockPart, count: n, where: mountLine, missing: isMissile && !state.missiles.length }, ctx) });
+  }
+
+  // A shield, power plant, cooler or quantum drive.
+  function componentLine(row) {
+    const spec = KIND_SPEC[row.kind];
+    const part = row.choice || row.fitted;
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), what: (row.count > 1 ? row.count + ' × ' : '') + esc(part ? part.name : row.fittedName), changed: !!row.choice,
+      note: !row.open ? 'Locked' : '', figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: spec.title }, buildCtx) });
+  }
+  let buildCtx = null; // the build being drawn, for componentLine's detail
+
+  // The opened slot: the part's figures, the recommended part, where to buy, and every part that fits.
+  function slotDetail(d, ctx) {
+    const { kind, row, part, stockPart, count } = d;
+    const spec = KIND_SPEC[kind];
+    const about = (hasFigures(kind, part) ? '<div class="facts-row">' + spec.facts(part) + '</div>' : '') +
+      '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>';
+    if (!ctx.ready || !row) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
+    if (!row.open) return about;
+    if (d.missing) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
 
     const fit = (uuid) => ' data-action="build-pick" data-id="' + esc(row.key + '@@' + uuid) + '"';
-    const isInstalled = (p) => (row.choice ? p.uuid === row.choice.uuid : p.name === row.fittedName || p.uuid === (row.fitted && row.fitted.uuid));
-    // Recommended: most damage. For guns, also the best of the other kind (energy or ballistic).
+    const isStock = (p) => p.name === row.fittedName || p.uuid === (row.fitted && row.fitted.uuid);
+    const isInstalled = (p) => (row.choice ? p.uuid === row.choice.uuid : isStock(p));
+    const listed = (row.candidates.some(isStock) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates)).filter((p) => hasFigures(kind, p));
+    if (listed.length < 2) return about + '<p class="muted small">Nothing else fits.</p>';
+
+    // Recommended. For guns, also the best of the other kind (energy or ballistic).
     const recos = [];
     const add = (goalID, label) => {
       const pick = loadout.goalChoice(row, goalID);
-      // No pick for "most damage" means the stock part is already the best that fits.
-      const target = pick || (goalID === 'sustained' && row.candidates.length ? stockPart : null);
-      if (!target || recos.some((x) => x.part.uuid === target.uuid)) return;
+      // No pick for the main recommendation means the stock part is already the best that fits.
+      const target = pick || (goalID === 'sustained' ? stockPart : null);
+      if (!target || !hasFigures(kind, target) || recos.some((x) => x.part.uuid === target.uuid)) return;
       recos.push({ part: target, label, stock: !pick });
     };
     add('sustained', 'Recommended');
-    if (isGun) { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
-    const recoHTML = recos.map((x) => {
-      const does = x.part.gun ? fmt(x.part.gun.sustained60) + ' sustained each' : x.part.missile ? fmt(x.part.missile.damage) + ' damage each' : '';
-      const on = isInstalled(x.part);
-      return '<div class="reco"><span class="col-label">' + x.label + '</span>' +
-        (on ? '<span class="fitted">' + esc(x.part.name) + ' is fitted</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
-        '<span class="muted small">' + does + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + '</span></div>';
-    }).join('');
+    if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
+    const recoHTML = recos.map((x) => '<div class="reco"><span class="col-label">' + x.label + '</span>' +
+      (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + ' is fitted</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
+      '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + '</span></div>').join('');
 
     // Where to buy, only for a part that is not the stock one.
     let buy = '';
@@ -961,37 +1002,24 @@
       const cheap = loadout.shop(want, { buy: 'cheapest', distanceTo: ctx.distanceTo }).visits[0];
       const near = ctx.distanceTo ? loadout.shop(want, { buy: 'nearest', distanceTo: ctx.distanceTo }) : null;
       const close = near && near.rule === 'nearest' ? near.visits[0] : null;
-      const shopLine = (label, v) => '<div class="shop"><span class="col-label">' + label + '</span><span><b>' + esc(v.place) + '</b>' + (v.system ? ', ' + esc(v.system) : '') + '</span><span>' + whereText(v, ctx.hereID) + '</span><span class="num">' + short(v.items[0].priceEach) + ' each</span><span class="num"><b>' + short(v.subtotal) + '</b> for ' + count + '</span></div>';
+      const shopLine = (label, v) => '<div class="shop"><span class="col-label">' + label + '</span><span><b>' + esc(v.place) + '</b>' + (v.system ? ', ' + esc(v.system) : '') + '</span><span>' + whereText(v, ctx.hereID) + '</span><span class="num">' + short(v.items[0].priceEach) + (count > 1 ? ' each' : '') + '</span><span class="num">' + (count > 1 ? '<b>' + short(v.subtotal) + '</b> for ' + count : '') + '</span></div>';
       const stale = !Array.isArray(row.choice.offers);
-      buy = '<div class="buy">' + (!cheap ? '<p class="muted small">No shop lists this part.</p>'
+      buy = '<div class="buy">' + (!cheap ? '<p class="muted small">Not sold in shops.</p>'
         // The closest shop at the cheapest price is the only line needed.
         : close && close.items[0].priceEach === cheap.items[0].priceEach ? shopLine('Cheapest and closest', close)
           : shopLine('Cheapest', cheap) + (close ? shopLine('Closest', close)
-            : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh at the top to find it.' : !state.locations.length ? 'Sync in Settings to get the starmap.' : 'Choose where you are at the top.') + '</span></div>')) +
+            : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh.' : !state.locations.length ? 'Sync in Settings first.' : 'Choose where you are.') + '</span></div>')) +
         '<button class="btn small-btn back"' + fit('') + '>Put the stock ' + esc(row.fittedName) + ' back</button></div>';
     }
 
     // Everything that fits, one level further down.
     const allKey = 'all:' + row.key;
     const allOpen = ui.open.has(allKey);
-    const hasFigures = (p) => !!(isGun ? p.gun : p.missile);
-    const listed = (row.candidates.some((p) => p.name === row.fittedName) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates)).filter(hasFigures);
-    let all = '';
-    if (listed.length > 1) {
-      all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' All ' + listed.length + ' ' + (isGun ? 'guns' : 'missiles') + ' that fit</button>';
-      if (allOpen) {
-        const body = listed.map((p) => {
-          const stock = p.name === row.fittedName || p.uuid === (row.fitted && row.fitted.uuid);
-          const figures = isGun
-            ? '<td class="num">' + known(p.gun.sustained60) + '</td><td class="num">' + known(p.gun.burst) + '</td><td class="num">' + known(p.gun.alpha) + '</td><td class="num">' + known(p.gun.range) + '</td><td>' + ammoText(p.gun) + '</td>'
-            : '<td class="num">' + known(p.missile.damage) + '</td><td>' + esc(SIGNAL_SHORT[p.missile.signal] || p.missile.signal || 'not known') + '</td><td class="num">' + known(p.missile.lockTime, ' s') + '</td><td class="num">' + known(p.missile.speed, ' m/s') + '</td>';
-          return '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + esc(p.name) + (stock ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + figures +
-            '<td class="num">' + (p.price ? short(p.price.price) : 'n/a') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(stock ? '' : p.uuid) + '>Fit</button>') + '</td></tr>';
-        }).join('');
-        all += '<div class="scroll-x"><table class="parts">' + cols(isGun ? [32, 11, 10, 10, 10, 13, 8, 6] : [36, 12, 18, 11, 11, 6, 6]) + '<thead><tr>' +
-          (isGun ? '<th>Gun</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Range, m</th><th>Ammunition</th>' : '<th>Missile</th><th class="num">Damage</th><th>Homes on</th><th class="num">Lock time</th><th class="num">Speed</th>') +
-          '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
-      }
+    let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' All ' + listed.length + ' ' + spec.plural + ' that fit</button>';
+    if (allOpen) {
+      const body = listed.map((p) => '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + esc(p.name) + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
+        '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>').join('');
+      all += '<div class="scroll-x"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
     }
     return about + (recoHTML ? '<div class="recos">' + recoHTML + '</div>' : '') + buy + all;
   }
@@ -1023,34 +1051,53 @@
       return controls + '<div class="tile outline"><div class="empty"><strong>Choose a ship</strong>See what is in every weapon slot, what else fits and where to buy it.' +
         (state.ships.length ? '' : ' Sync in Settings first to get the list of ships.') + '</div></div>';
     }
-    if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>No loadout saved for the ' + esc(name) + '</strong>Choose Get loadout while online. After that it works offline.</div></div>';
-    if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>The wiki has no weapon list for the ' + esc(name) + '</strong>Its record does not include mounting positions, so the loadout is unknown.</div></div>';
+    if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>Nothing saved for the ' + esc(name) + ' yet.</strong>Press Get loadout.</div></div>';
+    if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>No weapon data for this ship.</strong></div></div>';
 
     const ctx = buildContext(lo);
+    buildCtx = ctx;
     const t = lo.totals || {};
     const stockGuns = ['alpha', 'burst', 'sustained'].reduce((sum, f) => Object.assign(sum, { [f]: ((t.pilot && t.pilot[f]) || 0) + ((t.turret && t.turret[f]) || 0) }), {});
     const now = ctx.ready ? ctx.r.now : { sustained: stockGuns.sustained, burst: stockGuns.burst, missiles: t.missileDamage || 0 };
     const next = ctx.ready ? ctx.r.next : now;
-    const mismatch = loadout.check(lo);
+    // The app's own cross-check goes to the developer console, not the screen.
+    loadout.check(lo).forEach((line) => console.warn('Loadout check, ' + name + ': ' + line));
+    const hasWeapons = lo.mounts.length > 0;
+    // Shields: the ship's own figure. A swap is shown as a new total only when the stock shields add up to that figure.
+    const sh = ctx.ready ? ctx.r.shields : null;
+    const shipShield = lo.shield && lo.shield.hp != null ? lo.shield.hp : null;
+    const addsUp = sh && shipShield != null && Math.abs(sh.stock - shipShield) <= shipShield * 0.01;
+    const shieldSwapped = ctx.ready && ctx.r.rows.some((row) => row.kind === 'shield' && row.choice);
+    const shieldTile = shipShield == null ? stat('ink', 'Shields', '-', '')
+      : addsUp ? stat('ink', 'Shields', short(sh.build), versus(sh.stock, sh.build))
+        : stat('ink', 'Shields', short(shipShield), shieldSwapped ? 'Stock figure' : 'Stock');
+    const componentRows = ctx.ready ? ctx.r.rows.filter((row) => KIND_SPEC[row.kind] && row.kind !== 'gun' && row.kind !== 'missile') : [];
+    const componentsHTML = lo.components === undefined || (ctx.ready && !state.components.length) || !ctx.ready
+      ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see components.</p>'
+      : componentRows.length ? '<div class="slots">' + componentRows.map(componentLine).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No component data for this ship.</p>';
     return (
       controls +
       '<div class="bento">' +
-      stat('ink', 'Guns, sustained per second', fmt(next.sustained), versus(now.sustained, next.sustained)) +
-      stat('ink', 'Guns, burst per second', fmt(next.burst), versus(now.burst, next.burst)) +
-      stat('ink', 'Missiles, all fired', short(next.missiles), versus(now.missiles, next.missiles)) +
-      (ctx.ready && ctx.changed ? stat('yellow', 'Cost', short(ctx.r.cost) + '<small>aUEC</small>', plural(ctx.changed, 'slot') + ' not stock') : stat('ink', 'Shields', lo.shield && lo.shield.hp != null ? short(lo.shield.hp) : 'n/a', lo.shield && lo.shield.regen != null ? 'Regains ' + fmt(lo.shield.regen) + ' a second' : '')) +
-      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + '</h2><span class="muted small push">Everything is stock unless marked. Click a slot for more.</span></div>' +
-      mismatch.map((line) => '<div class="warn">The data does not add up: ' + esc(line) + '.</div>').join('') +
-      '<div class="slots">' + loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') + '</div></div>' +
+      stat('ink', 'Guns, sustained per second', hasWeapons ? fmt(next.sustained) : '-', hasWeapons ? versus(now.sustained, next.sustained) : '') +
+      stat('ink', 'Guns, burst per second', hasWeapons ? fmt(next.burst) : '-', hasWeapons ? versus(now.burst, next.burst) : '') +
+      stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') +
+      shieldTile +
+      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + '</h2><span class="muted small push">Stock unless marked. Click a line for more.</span></div>' +
+      '<h3 class="group">Weapons</h3>' +
+      (hasWeapons ? '<div class="slots">' + loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">This ship has no weapons.</p>') +
+      '<h3 class="group">Components</h3>' + componentsHTML + '</div>' +
       shoppingHTML(ctx) +
       '<div class="tile outline span-4"><details class="fold"><summary>Notes and what the words mean</summary><ul class="reasons" style="max-width:86ch">' +
-      '<li><b>Not checked:</b> whether the ship can power the guns you fit. Racks, mounts, turrets, torpedoes and other components stay as sold.</li>' +
+      '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
+      '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
-      '<li><b>Recommended:</b> the gun with the highest sustained damage, or the missile with the highest damage. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
+      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
       '<li><b>S4, S5:</b> the size of a slot.</li>' +
       '<li><b>Sustained:</b> damage per second averaged over a minute of firing. <b>Burst:</b> damage per second while firing flat out.</li>' +
       '<li><b>Energy and ballistic:</b> energy guns fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
       '<li><b>Homes on:</b> what a missile tracks to find its target.</li>' +
+      '<li><b>Class and grade:</b> the game\'s own labels for a part. Grade A is the highest.</li>' +
+      '<li><b>Shields tile:</b> the ship\'s own figure. It follows your shield swaps only on ships where the stock shields add up to that figure.</li>' +
       '<li><b>Data:</b> figures, prices and shops are from api.star-citizen.wiki' + (lo.version ? ', game data ' + esc(lo.version) : '') + '. Prices are UEX listings copied by the wiki.</li></ul></details></div>' +
       '</div>'
     );
@@ -1489,7 +1536,9 @@
     if (!result || !result.ok || !result.guns.length) return false;
     state.weapons = result.guns;
     if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
-    ui.missilesError = Array.isArray(result.missiles) ? (result.missiles.length ? '' : 'the wiki returned no missiles') : result.missilesError || 'no reply';
+    if (Array.isArray(result.components) && result.components.length) state.components = result.components;
+    // What could not be fetched, in plain words, for the status line.
+    ui.missilesError = [Array.isArray(result.missiles) && result.missiles.length ? '' : 'missiles', Array.isArray(result.components) && result.components.length ? '' : 'components'].filter(Boolean).join(' and ');
     state.weaponsVersion = result.version || '';
     save();
     return true;
@@ -1598,7 +1647,7 @@
       ui.loadoutBusy = true; setStatus('Getting guns and missiles from the wiki'); render();
       const ok = await fetchWeapons();
       ui.loadoutBusy = false;
-      setStatus(!ok ? 'Could not get the parts list. Check your connection.' : ui.missilesError ? state.weapons.length + ' guns saved. Missiles could not be fetched: ' + ui.missilesError : state.weapons.length + ' guns and ' + state.missiles.length + ' missiles saved for offline use');
+      setStatus(!ok ? "Couldn't reach the wiki. Check your connection." : ui.missilesError ? 'Parts saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Parts saved for offline use');
       render();
     },
     'loadout-sync': async () => {
@@ -1611,9 +1660,9 @@
       if (result && result.ok) {
         state.loadouts[id] = result.loadout;
         save();
-        setStatus(!result.loadout.known ? 'The wiki has no weapon list for this ship' : ui.missilesError ? 'Loadout saved. Missiles could not be fetched: ' + ui.missilesError : 'Loadout and parts list saved for offline use');
+        setStatus(!result.loadout.known ? 'No weapon data for this ship' : ui.missilesError ? 'Loadout saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Loadout saved for offline use');
       } else {
-        setStatus('Could not get the loadout: ' + ((result && result.error) || 'no answer') + '. Check your connection.');
+        setStatus("Couldn't reach the wiki. Check your connection.");
       }
       render();
     },
@@ -1790,7 +1839,7 @@
     if (info.loadouts) {
       state.loadouts = info.loadouts;
       if (Array.isArray(info.weapons)) state.weapons = info.weapons;
-      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; }
+      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; state.components = info.weapons.components || []; }
       for (const id of Object.keys(info.loadouts)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
         const lines = () => [...document.querySelectorAll('.slot .line[data-action]')];
         if (lines().length) {
@@ -1803,6 +1852,9 @@
           const all = document.querySelector('.fold-btn'); if (all) { all.click(); await shot('L-' + id + '-all-that-fit'); document.querySelector('.fold-btn').click(); }
           lines()[0].click();
           if (lines()[1]) { lines()[1].click(); const r2 = document.querySelector('.reco button'); if (r2) r2.click(); await shot('L-' + id + '-missile'); lines()[1].click(); }
+          const comp = lines().filter((l) => /\|/.test(l.dataset.id));
+          if (comp.length) { window.scrollTo(0, 330); await shot('L-' + id + '-components'); const shieldLine = comp[0].dataset.id; ui.open.add(shieldLine); render(); const fitShield = document.querySelector('.slot.open .reco button'); if (fitShield) fitShield.click();
+            const q = lines().filter((l) => /\|/.test(l.dataset.id)).pop(); ui.open.add(q.dataset.id); ui.open.add('all:' + q.dataset.id.slice(5)); render(); window.scrollTo(0, 330); await shot('L-' + id + '-components-open'); window.scrollTo(0, 0); await shot('L-' + id + '-top-after-shield'); ui.open.clear(); render(); }
           state.buyFrom = 'nearest'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('L-' + id + '-to-buy-closest');
           const was = state.ground; state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; render(); window.scrollTo(0, 0); await shot('L-' + id + '-dark'); state.ground = was; document.documentElement.dataset.ground = was;
           state.buyFrom = 'cheapest'; ui.open.clear(); state.builds = {}; state.currentLocationID = hereBefore; ui.here = { system: '', bodyID: null };

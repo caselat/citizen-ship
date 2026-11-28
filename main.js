@@ -313,7 +313,17 @@ ipcMain.handle('weapons:sync', async () => {
     } catch (error) {
       missilesError = String((error && error.message) || error);
     }
-    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, version: (all[0] && all[0].version) || '' };
+    // Components are four more requests, one per kind, using the classification each kind's own records carry.
+    let components = null;
+    let componentsError = '';
+    try {
+      const raw = [];
+      for (const classification of ['Ship.Shield', 'Ship.PowerPlant.Power', 'Ship.Cooler', 'Ship.QuantumDrive']) raw.push(...(await itemsOfClass(classification)));
+      components = loadoutCore.componentCatalogue(raw);
+    } catch (error) {
+      componentsError = String((error && error.message) || error);
+    }
+    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, components, componentsError, version: (all[0] && all[0].version) || '' };
   } catch (error) {
     return { ok: false, guns: [], missiles: null, error: String((error && error.message) || error) };
   }

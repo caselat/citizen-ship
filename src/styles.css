@@ -355,3 +355,6 @@ table.shops tr.sum td { border-top: 2px solid var(--ink); font-weight: 600; }
 .mount .name.opens:hover { text-decoration: underline; text-underline-offset: 4px; }
 .slot .btn.fit { background: #f8f8f8; color: #0a0a0a; border-color: #f8f8f8; font-weight: 600; }
 .slot .btn.fit:hover { opacity: .85; }
+h3.group { margin: 18px 0 0; font-size: 12px; font-weight: 500; color: #9a9a9a; }
+h3.group + .slots { margin-top: 6px; }
+h3.group + .slots .slot:first-child { border-top: 0; }
