@@ -307,30 +307,41 @@ td > .mark:first-child { margin-left: 0; }
 .mark.mine { background: var(--yellow); }
 .mark.quiet { background: none; color: #9a9a9a; padding-left: 0; font-weight: 400; }
 
-/* What changes, read-only. */
-table.build { margin-top: 10px; }
-table.build th { color: #9a9a9a; }
-table.build td { padding: 12px 14px 12px 0; font-size: 15px; border-top-color: rgba(248, 248, 248, .22); color: #b0b0b0; }
-table.build tr.swapped td { color: #f8f8f8; }
-table.build .size { display: inline-grid; place-items: center; width: 34px; height: 34px; background: #f8f8f8; color: #0a0a0a; font-weight: 700; font-size: 13px; }
-table.build .was { margin-left: 8px; font-size: 12px; color: #8a8a8a; }
-
-/* The parts that fit a slot, opened under its row in the Weapons list. */
-.mount .trying { display: inline-block; margin-top: 8px; padding: 2px 8px; background: var(--yellow); color: #0a0a0a !important; font-weight: 600; font-size: 13px !important; }
-.mount .change { display: flex; margin-top: 10px; color: #f8f8f8; }
-.mount.open .change { background: #f8f8f8; color: #0a0a0a; border-color: #f8f8f8; }
-.mount .panel { grid-column: 1 / -1; margin-top: 12px; padding: 14px 16px 16px; background: #1a1a1a; border-left: 3px solid #f8f8f8; min-width: 0; }
-.mount .panel > .row + .row, .mount .panel > .scroll-x + .row, .mount .panel > p + .row { margin-top: 18px; }
+/* One line per slot. Click to open. */
+.slots { margin-top: 8px; }
+.slot { border-top: 1px solid var(--rule); }
+.slot .line { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto 18px; gap: 16px; align-items: center; padding: 13px 0; cursor: pointer; }
+.slot .line.still { cursor: default; }
+.slot .line:hover .what { text-decoration: underline; text-underline-offset: 4px; }
+.slot .line.still:hover .what { text-decoration: none; }
+.slot .size { display: grid; place-items: center; width: 40px; height: 40px; background: #f8f8f8; color: #0a0a0a; font-weight: 700; font-size: 14px; }
+.slot .what { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .does { font-size: 15px; color: #b0b0b0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.slot .does b { color: #f8f8f8; font-size: 19px; font-weight: 600; margin-right: 4px; }
+.slot .sign { color: #9a9a9a; text-align: center; }
+.slot .more { padding: 2px 0 20px 62px; min-width: 0; }
+.facts-row { display: flex; flex-wrap: wrap; gap: 8px 34px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.slot .col-label { font-size: 12px; color: #9a9a9a; margin-bottom: 2px; }
+.slot .about { margin: 10px 0 0; }
+.recos { margin-top: 18px; display: grid; gap: 8px; }
+.reco, .shop { display: grid; grid-template-columns: 150px auto 1fr; gap: 14px; align-items: center; }
+.reco .col-label, .shop .col-label { margin: 0; }
+.reco .fitted { font-weight: 600; }
+.buy { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.shop { grid-template-columns: 150px minmax(0, 1.4fr) 1fr 110px 130px; font-variant-numeric: tabular-nums; }
+.buy .back { justify-self: start; margin-top: 6px; color: #f8f8f8; }
+.slot .fold-btn { margin-top: 14px; }
 table.parts { margin-top: 6px; }
 table.parts th { color: #9a9a9a; padding: 6px 12px 6px 0; }
 table.parts td { padding: 7px 12px 7px 0; font-size: 14px; border-top-color: rgba(248, 248, 248, .16); vertical-align: middle; }
-table.parts .pname { overflow: hidden; text-overflow: ellipsis; }
-table.parts .sub { font-size: 12px; color: #9a9a9a; overflow: hidden; text-overflow: ellipsis; }
 table.parts tr.on td { background: rgba(248, 248, 248, .1); }
 table.parts tr.on td:first-child { box-shadow: inset 3px 0 0 var(--yellow); padding-left: 10px; }
-table.parts .inslot { font-size: 12px; color: #f8f8f8; font-weight: 600; }
 table.parts .btn.try { padding: 3px 10px; font-size: 12px; color: #f8f8f8; }
 .btn.small-btn { padding: 6px 12px; font-size: 13px; }
+.fold-btn { color: #9a9a9a; font-size: 13px; padding: 6px 0; opacity: 1; gap: 8px; }
+.fold-btn:hover { background: none; color: #f8f8f8; }
+.seg { display: inline-flex; gap: 0; }
+.seg .btn + .btn { border-left: 0; }
 
 /* Where to buy. */
 table.shops { margin-top: 8px; }
@@ -342,3 +353,5 @@ table.shops tr.sum td { border-top: 2px solid var(--ink); font-weight: 600; }
 .tile.fog .note { margin: 10px 0 0; max-width: 90ch; }
 .mount .opens { cursor: pointer; }
 .mount .name.opens:hover { text-decoration: underline; text-underline-offset: 4px; }
+.slot .btn.fit { background: #f8f8f8; color: #0a0a0a; border-color: #f8f8f8; font-weight: 600; }
+.slot .btn.fit:hover { opacity: .85; }
