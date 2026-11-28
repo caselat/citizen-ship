@@ -822,7 +822,7 @@
   const MOUNT_WORDS = { Gimbal: 'Gimbal mount, which swivels to help you aim', Rack: 'Missile rack', Turret: 'Turret, which rotates to follow a target' };
   const MOUNT_UNIT = { Rack: 'rack', Turret: 'turret' };
   const OPERATOR_WORDS = { Pilot: 'fired by the pilot', InTurret: 'fired by a gunner sitting in it' };
-  const SIGNAL_WORDS = { Electromagnetic: 'electromagnetic emissions', Infrared: 'heat', CrossSection: 'the size of the target' };
+  const SIGNAL_WORDS = { Electromagnetic: 'electromagnetic signature', Infrared: 'heat (infrared signature)', CrossSection: 'cross-section signature' };
 
   function loadoutShips() {
     const owned = new Set(state.ownedShipIDs);
@@ -856,9 +856,21 @@
       (item.price.place && item.price.shop && !item.price.shop.includes(item.price.place) ? ', ' + esc(item.price.place) : '') + '</span><span class="muted">' + plural(item.price.shops, 'shop') + ' listed</span></div>'
       : '<div class="facts muted">' + (item ? 'No shop price listed.' : 'Details for this item were not available.') + '</div>';
     const maker = item ? '<div>' + esc([item.maker, item.gun && item.gun.typeLabel, item.grade ? 'grade ' + item.grade : ''].filter(Boolean).join(', ')) + '</div>' : '';
-    const where = '<div class="where"><div class="name">' + group.count * m.items.length + ' × ' + esc(first.name) + '</div>' + maker + '<div>' + mountLine + '</div></div>';
+    // What is fitted, by name. A position normally holds one kind of item; if the data ever mixes them, each is named.
+    const counts = new Map();
+    m.items.forEach((i) => counts.set(i.name, (counts.get(i.name) || 0) + group.count));
+    const fitted = [...counts].map(([itemName, n]) => n + ' × ' + esc(itemName)).join(' + ');
+    const where = '<div class="where"><div class="name">' + fitted + '</div>' + maker + '<div>' + mountLine + '</div>' +
+      (counts.size > 1 ? '<div>Details are for the ' + esc(first.name) + '.</div>' : '') + '</div>';
+    // A mining laser, tractor beam or other tool sits in a weapon position but is not a weapon.
+    const isMissile = first.missileDamage != null || !!(item && item.missile);
+    const isGun = m.burst != null || m.alpha != null || !!(item && item.gun);
+    if (!isMissile && !isGun) {
+      const what = /mining/i.test(first.kind) ? 'A mining tool.' : /salvage/i.test(first.kind) ? 'A salvage tool.' : /tractor/i.test(first.kind) ? 'A tractor beam.' : 'A tool, listed by the wiki as ' + esc(first.kind || 'unknown type') + '.';
+      return open + where + '<div class="detail"><div class="muted">' + what + ' It has no damage figures in the data. Tools are not covered yet.</div>' + price + '</div></div>';
+    }
     let body;
-    if (first.missileDamage != null || (item && item.missile)) {
+    if (isMissile) {
       const ms = (item && item.missile) || {};
       const each = first.missileDamage != null ? first.missileDamage : ms.damage;
       body = '<div class="figures"><div><div class="col-label">Damage each</div><div class="numeral">' + known(each) + '</div></div>' +
@@ -871,9 +883,10 @@
         (ms.speed != null ? '<span>' + fmt(ms.speed) + ' m/s</span>' : '') + '</div>';
     } else {
       const g = (item && item.gun) || {};
-      const perGun = m.items.length > 1 ? ' for all ' + m.items.length + ' guns here' : '';
+      const together = m.items.length > 1; // the wiki's figures for a position cover every gun in it
+      const perGun = together ? ', all ' + m.items.length + ' guns together' : '';
       const share = m.burst > 0 && m.sustained != null ? Math.max(0, Math.min(100, (m.sustained / m.burst) * 100)) : null;
-      body = '<div class="figures"><div><div class="col-label">Per shot</div><div class="numeral">' + known(m.alpha) + '</div></div>' +
+      body = '<div class="figures"><div><div class="col-label">' + (together ? 'Per volley, ' + m.items.length + ' guns' : 'Per shot') + '</div><div class="numeral">' + known(m.alpha) + '</div></div>' +
         '<div><div class="col-label">Burst per second</div><div class="numeral">' + known(m.burst) + '</div></div>' +
         '<div><div class="col-label">Sustained per second</div><div class="numeral">' + known(m.sustained) + '</div></div></div>' +
         (share == null ? '' : '<div class="keeps" style="--c:' + damageColour(g.damageType) + '" title="Sustained as a share of burst"><div style="width:' + share + '%"></div></div>' +
@@ -923,7 +936,7 @@
       mismatch.map((line) => '<div class="warn">The data does not add up: ' + esc(line) + '.</div>').join('') +
       '<div class="mounts">' + groups.map((g) => mountRow(g, lo)).join('') + '</div></div>' +
       '<div class="tile span-4"><details class="fold"><summary>What these words mean</summary><ul class="reasons" style="max-width:80ch">' +
-      '<li><b>S4, S5:</b> the size of a weapon position. A position takes weapons of its own size.</li>' +
+      '<li><b>S4, S5:</b> the size of a weapon position. The data gives each position a smallest and largest size.</li>' +
       '<li><b>Per shot and volley:</b> damage from one shot. Volley is one shot from every gun together.</li>' +
       '<li><b>Burst per second:</b> damage per second while firing flat out. It is damage per shot times shots a minute, divided by 60.</li>' +
       '<li><b>Sustained per second:</b> the wiki\'s average over 60 seconds of firing. It is lower than burst because a gun cannot fire flat out for a full minute.</li>' +
