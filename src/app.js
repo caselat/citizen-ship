@@ -969,7 +969,7 @@
     const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span><span class="type">' + (o.type || '') + (o.who ? '<small>' + o.who + '</small>' : '') + '</span>' +
       '<span class="what' + (o.quiet ? ' muted' : '') + '">' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
       '<span class="does">' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
-    return '<div class="slot' + (isOpen ? ' open' : '') + (o.indent ? ' sub' : '') + '">' + line + (isOpen ? '<div class="more">' + o.detail() + '</div>' : '') + '</div>';
+    return '<div class="slot' + (isOpen ? ' open' : '') + (o.indent ? ' sub' : '') + '">' + line + (isOpen ? '<div class="more' + (ui.motion === o.openKey ? ' enter' : '') + '">' + o.detail() + '</div>' : '') + '</div>';
   }
 
   // Who fires a weapon, in one word, from the operators the ship record lists.
@@ -1365,7 +1365,9 @@
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
     const views = { plan: viewDeliveries, loadout: viewLoadout, settings: viewSettings };
-    $('#view').innerHTML = views[ui.tab](scored);
+    // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
+    $('#view').innerHTML = (ui.motion === 'tab' ? '<div class="enter-view">' : '<div>') + views[ui.tab](scored) + '</div>';
+    ui.motion = '';
     $('#status').textContent = ui.status;
   }
 
@@ -1773,11 +1775,11 @@
   }
 
   const actions = {
-    tab: (id) => { ui.tab = id; render(); },
+    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); },
     paste: () => readContract('clipboard'),
     'open-image': () => readContract('file'),
     'new-contract': () => openDraft({ status: state.defaultStatus, riskLevel: 0, warnings: [], rawText: '' }, {}),
-    toggle: (id) => { ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); render(); },
+    toggle: (id) => { if (ui.open.has(id)) ui.open.delete(id); else { ui.open.add(id); ui.motion = id; } render(); },
     edit: (id) => { const c = state.contracts.find((x) => x.id === id); if (c) openDraft(draftFromContract(c), { editingID: id }); },
     remove: (id) => { state.contracts = state.contracts.filter((c) => c.id !== id); pruneStations(); save(); setStatus('Job removed'); render(); },
     // Folds a look-alike job into its twin: the one with more cargo read is kept,
