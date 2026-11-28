@@ -1,0 +1,23 @@
+{
+  "name": "citizen-ship",
+  "version": "0.1.0",
+  "description": "Citizen Ship: a Star Citizen companion. Hauling planner first. Runs on Mac and Windows, works offline.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run-tests.js",
+    "build-ocr": "node scripts/build-ocr.js",
+    "postinstall": "node scripts/postinstall.js",
+    "check-offline": "node scripts/check-offline.js",
+    "fetch-reference": "node scripts/fetch-reference.js"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "electron": "^45.4.1"
+  },
+  "productName": "Citizen Ship"
+}
