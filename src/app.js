@@ -279,7 +279,7 @@
 
   // Why a contract has no travel time, in plain words. '' when it has one.
   function missingDistanceReason(contract) {
-    if (!state.locations.length) return 'No position data yet. Click Sync Data in Settings, under Fleet while online.';
+    if (!state.locations.length) return 'No position data yet. Press Sync now in Settings while online.';
     const unmatched = scoring.routeStopIDs(contract)
       .map((id) => state.stations.find((s) => s.id === id))
       .filter((s) => !s || !s.locationID)
@@ -1005,16 +1005,23 @@
       if (!target || !hasFigures(kind, target) || recos.some((x) => x.part.uuid === target.uuid)) return;
       recos.push({ part: target, label, stock: !pick });
     };
+    // A recommended component can do more and still be more fragile than the stock one. Say so.
+    const weaker = (x) => {
+      const a = (x.part.body || {}).health;
+      const b = ((stockPart || {}).body || {}).health;
+      return !x.stock && KIND_SPEC[kind].title && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
+    };
     add('sustained', 'Recommended');
     if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
     const recoHTML = recos.map((x) => '<div class="reco"><span class="col-label">' + x.label + '</span>' +
       (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
-      '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + '</span></div>').join('') +
+      '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + weaker(x) + '</span></div>').join('') +
       // The same on the main figure, dearer, with something extra: said in full so the choice is yours.
       (() => {
         const alt = recos.length && KIND_SPEC[kind].title ? loadout.alternativeFor(row, recos[0].part) : null;
         if (!alt) return '';
-        return '<div class="reco"><span class="col-label">Same, but sturdier</span>' +
+        const sturdier = alt.why.some((line) => /^(Tougher|Takes more)/.test(line));
+        return '<div class="reco"><span class="col-label">' + (sturdier ? 'Same, but sturdier' : 'Same, but harder to detect') + '</span>' +
           (isInstalled(alt.part) ? '<span class="fitted">' + esc(alt.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn back"' + fit(isStock(alt.part) ? '' : alt.part.uuid) + '>Fit ' + esc(alt.part.name) + '</button>') +
           '<span class="muted small">' + (alt.part.grade ? 'Grade ' + esc(alt.part.grade) + '. ' : '') + alt.why.map(esc).join('. ') + '.' + (alt.extra > 0 ? ' ' + short(alt.extra) + ' more.' : '') + '</span></div>';
       })();
@@ -1121,7 +1128,7 @@
       '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
       '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
-      '<li><b>Same, but sturdier:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
+      '<li><b>Same, but sturdier or harder to detect:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
       '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
       '<li><b>S4, S5:</b> the size of a slot.</li>' +
       '<li><b>Sustained:</b> damage per second averaged over a minute of firing. <b>Burst:</b> damage per second while firing flat out.</li>' +
@@ -1204,10 +1211,9 @@
       '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
       (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Jobs and Plan tabs into the checks/reports folder in the project. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
         '<div class="row"><button class="btn" data-action="debug-report"' + (ui.debugBusy ? ' disabled' : '') + '>' + (ui.debugBusy ? 'Saving' : 'Save debug report') + '</button></div></div>' : '') +
-      '<div class="tile outline span-4">' +
-      '<p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>' +
       '</div>' +
-      '<h2 class="part-title">Fleet</h2>' + viewFleet()
+      '<h2 class="part-title">Fleet</h2>' + viewFleet() +
+      '<div class="tile outline" style="margin-top:3px"><p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>'
     );
   }
 
@@ -1970,6 +1976,7 @@
     ui.tab = 'jobs'; render(); await shot('3-jobs');
     if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); await shot('4-jobs-why'); ui.open.clear(); }
     ui.tab = 'settings'; render(); await shot('7-settings');
+    { const title = document.querySelector('h2.part-title'); if (title) { title.scrollIntoView(); window.scrollBy(0, -70); await shot('7g-fleet-in-settings'); const box = document.getElementById('fleet-search'); if (box) { box.value = 'huge'; box.dispatchEvent(new Event('input', { bubbles: true })); await shot('7h-fleet-search'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); } window.scrollTo(0, 0); } }
     window.scrollTo(0, 260); await shot('7a-settings-colours');
     state.colours = { plan: '#1d1a5c', money: '#b7ff3c', lists: '#2f4f4f' }; render(); window.scrollTo(0, 260); await shot('7b-settings-my-colours'); ui.tab = 'plan'; render(); window.scrollTo(0, 0); await shot('7c-plan-my-colours');
     ui.tab = 'jobs'; render(); await shot('7d-jobs-my-colours');

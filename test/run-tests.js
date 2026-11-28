@@ -1284,6 +1284,15 @@ test('price decides between equal components, and a dearer equal is offered with
   const mapped = loadout.mapItem({ uuid: 'x', name: 'Genoa', type: 'PowerPlant', size: 2, power_plant: { power_segment_generation: 20 }, durability: { health: 840 }, distortion: { maximum: 7000 }, emission: { em_max: 9900, ir: 0 } });
   assert.deepStrictEqual(mapped.body, { health: 840, distortion: 7000, em: 9900, ir: 0 });
 });
+test('every button in the app has something behind it', () => {
+  // A handler dropped by a later edit left "Reset colours" doing nothing. Every data-action written in app.js
+  // must have an entry in its actions table.
+  const source = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'app.js'), 'utf8');
+  const used = new Set([...source.matchAll(/data-action=\\?"([a-z0-9-]+)\\?"/g)].map((m) => m[1]));
+  const missing = [...used].filter((name) => !new RegExp("(^|[\\s{,])'?" + name + "'?: \\S").test(source));
+  assert.ok(used.size > 20);
+  assert.deepStrictEqual(missing, []);
+});
 test('a locked, tagged or unknown slot is never offered a swap', () => {
   const lo = JSON.parse(JSON.stringify(loadouts.M80));
   lo.mounts[0].items[0].slot.editable = false;
