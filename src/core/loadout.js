@@ -484,7 +484,8 @@
   //   wanted:  [{ gun: the part, count }]
   //   options: { buy: 'cheapest' | 'nearest', distanceTo(placeID) -> { distance, jumps } | null }
   // Cheapest: each gun at its cheapest price. Where you are plays no part. When several shops share
-  //           the lowest price, the place that covers most of the list is used, then the first by name.
+  //           the lowest price, the place that covers most of the list is used, then the system where most
+  //           of the list can be bought, then the first by name.
   // Nearest:  the nearest single place that sells every gun; when no one place does, the nearest shop for each gun.
   //           "Nearest" is fewest jumps first, then distance, because distance across a jump is not comparable.
   // Returns { visits: [{ placeID, place, system, distance, jumps, items, subtotal }], cost, cheapestCost, unpriced, rule, unranked,
@@ -538,11 +539,15 @@
       const lowest = buying.map((b) => { const min = Math.min(...b.offers.map((o) => o.price)); return b.offers.filter((o) => o.price === min); });
       const placeKey = (o) => o.placeID || o.place || o.shop;
       const label = (o) => (o.place || o.shop || '') + '|' + (o.system || '') + '|' + placeKey(o);
+      // Between places that cover the same number of parts, prefer the system where most of the list can be bought,
+      // so equal prices do not send you through a jump point.
+      const inSystem = new Map();
+      lowest.forEach((offers) => new Set(offers.map((o) => o.system || '')).forEach((sys) => inSystem.set(sys, (inSystem.get(sys) || 0) + 1)));
       chosen = buying.map(() => null);
       while (chosen.some((c) => !c)) {
         const cover = new Map();
-        lowest.forEach((offers, i) => { if (!chosen[i]) for (const o of offers) { const k = placeKey(o); if (!cover.has(k)) cover.set(k, { n: 0, label: label(o) }); cover.get(k).n += 1; } });
-        const best = [...cover.entries()].sort((a, b) => b[1].n - a[1].n || a[1].label.localeCompare(b[1].label))[0][0];
+        lowest.forEach((offers, i) => { if (!chosen[i]) for (const o of offers) { const k = placeKey(o); if (!cover.has(k)) cover.set(k, { n: 0, label: label(o), sys: inSystem.get(o.system || '') || 0 }); cover.get(k).n += 1; } });
+        const best = [...cover.entries()].sort((a, b) => b[1].n - a[1].n || b[1].sys - a[1].sys || a[1].label.localeCompare(b[1].label))[0][0];
         lowest.forEach((offers, i) => { if (!chosen[i]) { const o = offers.find((x) => placeKey(x) === best); if (o) chosen[i] = o; } });
       }
     }
@@ -565,7 +570,8 @@
   // A build: the ship with the picked parts fitted.
   //   picks:   { slot key: part uuid }. A slot with no pick keeps what is fitted.
   //            A pick that does not fit its slot is ignored.
-  //   options: { soldOnly, buy, distanceTo } (see slotsOf and shop)
+  //   options: { soldOnly, buy, distanceTo } (see slotsOf and shop), and
+  //            owned: { slot key: part uuid } for picks you have already bought and fitted
   // Returns { rows, now, next, cost, cheapestCost, unpriced, shopping, priceOf, buyRule, unranked, locked, needsRefresh, staleOffers }.
   // now and next are { alpha, burst, sustained, missiles }: gun figures summed, and the damage of every missile aboard.
   function evaluate(loadout, parts, picks, options) {
@@ -601,7 +607,10 @@
         add(out.next, choice || s.fitted, s.item, s.count);
       }
       out.rows.push({ key: s.key, mountID: s.mountID, kind: s.kind, count: s.count, fittedName: s.item.name, fitted: s.fitted, item: s.item, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why });
-      if (choice) wanted.push({ gun: choice, count: s.count });
+      // A part you have confirmed as fitted is yours already: it counts in the figures but is not on the shopping list.
+      const owned = !!choice && !!options && !!options.owned && options.owned[s.key] === choice.uuid;
+      out.rows[out.rows.length - 1].owned = owned;
+      if (choice && !owned) wanted.push({ gun: choice, count: s.count });
     }
     const bought = shop(wanted, options);
     Object.assign(out, { cost: bought.cost, cheapestCost: bought.cheapestCost, unpriced: bought.unpriced, shopping: bought.visits, priceOf: bought.priceOf, buyRule: bought.rule, unranked: bought.unranked });

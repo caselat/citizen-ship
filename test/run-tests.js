@@ -1208,6 +1208,26 @@ test('Hull C: crew turrets counted in the pilot total are not a mismatch, and tr
   broken.totals.pilot.burst = 9999;
   assert.ok(loadout.check(broken).length >= 1);
 });
+test('a part confirmed as fitted still counts in the figures but leaves the shopping list', () => {
+  const parts = { guns: loadouts.GUNS, missiles: loadouts.MISSILES, components: loadouts.COMPONENTS };
+  const slots = loadout.slotsOf(loadouts.M80, parts).slots;
+  const ad4b = loadouts.GUNS.find((g) => g.name === 'AD4B Ballistic Gatling');
+  const sunfire = loadouts.COMPONENTS.find((c) => c.name === 'SunFire');
+  const gunKey = slots[0].key;
+  const driveKey = slots.find((s) => s.kind === 'quantum').key;
+  const picks = { [gunKey]: ad4b.uuid, [driveKey]: sunfire.uuid };
+  const planned = loadout.evaluate(loadouts.M80, parts, picks);
+  assert.strictEqual(planned.cost, 2 * 54105 + 231000);
+  assert.deepStrictEqual(planned.rows.filter((row) => row.choice).map((row) => row.owned), [false, false]);
+  // The guns are now fitted: same damage figures, only the drive left to buy.
+  const fitted = loadout.evaluate(loadouts.M80, parts, picks, { owned: { [gunKey]: ad4b.uuid } });
+  assert.strictEqual(fitted.next.sustained, planned.next.sustained);
+  assert.strictEqual(fitted.cost, 231000);
+  assert.deepStrictEqual(fitted.shopping.flatMap((v) => v.items.map((i) => i.name)), ['SunFire']);
+  assert.deepStrictEqual(fitted.rows.filter((row) => row.choice).map((row) => [row.choice.name, row.owned]), [['AD4B Ballistic Gatling', true], ['SunFire', false]]);
+  // Confirming a different part than the one picked means nothing.
+  assert.strictEqual(loadout.evaluate(loadouts.M80, parts, picks, { owned: { [gunKey]: sunfire.uuid } }).cost, planned.cost);
+});
 test('a locked, tagged or unknown slot is never offered a swap', () => {
   const lo = JSON.parse(JSON.stringify(loadouts.M80));
   lo.mounts[0].items[0].slot.editable = false;

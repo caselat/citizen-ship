@@ -855,7 +855,8 @@
   const versus = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from stock' : 'Stock');
 
   // A build saved by the earlier goal-based version (it has a goal) starts again at stock.
-  const buildFor = (shipID) => { const saved = state.builds[shipID]; return { picks: (saved && saved.goal === undefined && saved.picks) || {} }; };
+  // picks: the part you chose for a slot. equipped: the picks you have confirmed are bought and fitted.
+  const buildFor = (shipID) => { const saved = state.builds[shipID]; const ok = saved && saved.goal === undefined; return { picks: (ok && saved.picks) || {}, equipped: (ok && saved.equipped) || {} }; };
   // The location id of where you are, when it has a starmap position.
   function hereLocationID() {
     if (!hereKnown()) return null;
@@ -873,12 +874,13 @@
     const hereID = hereLocationID();
     const parts = { guns: state.weapons, missiles: state.missiles, components: state.components };
     const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, state.jumps) : null;
-    const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo };
-    const picks = buildFor(ui.loadoutShipID).picks;
+    const build = buildFor(ui.loadoutShipID);
+    const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo, owned: build.equipped };
+    const picks = build.picks;
     const r = loadout.evaluate(lo, parts, picks, options_);
     if (r.needsRefresh) { ctx.needsRefresh = true; return ctx; }
     r.rows.forEach((row) => ctx.rowsByKey.set(row.key, row));
-    return Object.assign(ctx, { ready: true, r, hereID, distanceTo, changed: r.rows.filter((row) => row.choice).length });
+    return Object.assign(ctx, { ready: true, r, hereID, distanceTo, changed: r.rows.filter((row) => row.choice).length, toBuy: r.rows.filter((row) => row.choice && !row.owned).length });
   }
 
   // How each kind of part is shown: the figure on its line, its facts when opened, and its row in "all that fit".
@@ -922,8 +924,8 @@
   // One line: size, what is in the slot, what it does. Click it for the rest.
   function slotShell(o) {
     const isOpen = !o.still && ui.open.has(o.openKey);
-    const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span>' +
-      '<span class="what' + (o.quiet ? ' muted' : '') + '">' + o.what + (o.changed ? '<span class="mark mine">Not stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
+    const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span><span class="type">' + (o.type || '') + '</span>' +
+      '<span class="what' + (o.quiet ? ' muted' : '') + '">' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
       '<span class="does">' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
     return '<div class="slot' + (isOpen ? ' open' : '') + '">' + line + (isOpen ? '<div class="more">' + o.detail() + '</div>' : '') + '</div>';
   }
@@ -932,12 +934,12 @@
   function slotLine(group, lo, ctx) {
     const m = group.mount;
     const first = m.items[0];
-    if (!first) return slotShell({ still: true, quiet: true, size: 'S' + (m.maxSize == null ? '?' : m.maxSize), what: 'Empty' });
+    if (!first) return slotShell({ still: true, quiet: true, size: 'S' + (m.maxSize == null ? '?' : m.maxSize), type: MOUNT_UNIT[m.mountType] === 'rack' ? 'Rack' : 'Weapon', what: 'Empty' });
     const isMissile = first.missileDamage != null || /^Missile/.test(first.kind);
     const isGun = !isMissile && (first.burst != null || first.alpha != null);
     const count = group.count * m.items.length;
     const held = first.slot && first.slot.maxSize != null ? first.slot : { minSize: first.size != null ? first.size : m.minSize, maxSize: first.size != null ? first.size : m.maxSize };
-    if (!isGun && !isMissile) return slotShell({ still: true, size: sizeText(held), what: count + ' × ' + esc(first.name), note: 'Not covered yet' });
+    if (!isGun && !isMissile) return slotShell({ still: true, size: sizeText(held), type: /mining/i.test(first.kind) ? 'Mining tool' : /salvage/i.test(first.kind) ? 'Salvage tool' : /tractor/i.test(first.kind) ? 'Tractor beam' : 'Tool', what: count + ' × ' + esc(first.name), note: 'Not covered yet' });
     const kind = isGun ? 'gun' : 'missile';
     const spec = KIND_SPEC[kind];
     const row = ctx.ready ? ctx.rowsByKey.get(m.id + '|' + (first.uuid || first.name)) : null;
@@ -950,7 +952,7 @@
     const unit = MOUNT_UNIT[m.mountType] || 'position';
     const mountLine = [MOUNT_WORDS[m.mountType] || esc(m.mountType || 'Mount'), m.items.length > 1 ? m.items.length + ' per ' + unit : '', group.count > 1 ? group.count + ' ' + unit + 's' : '',
       m.operators.length ? m.operators.map((o) => OPERATOR_WORDS[o] || esc(o)).join(' or ') : ''].filter(Boolean).join(', ');
-    return slotShell({ openKey: 'part:' + m.id, size: sizeText(held), what: n + ' × ' + esc(part ? part.name : first.name) + (others.length ? ' + ' + esc(others.join(' + ')) : ''), changed: !!(row && row.choice),
+    return slotShell({ openKey: 'part:' + m.id, size: sizeText(held), type: isGun ? 'Gun' : 'Missile', what: n + ' × ' + esc(part ? part.name : first.name) + (others.length ? ' + ' + esc(others.join(' + ')) : ''), state: row && row.choice ? (row.owned ? 'equipped' : 'planned') : '',
       note: row && !row.open ? 'Locked' : '', figure: hasFigures(kind, part) ? spec.figure(part, n) : fallback,
       detail: () => slotDetail({ kind, row, part, stockPart, count: n, where: mountLine, missing: isMissile && !state.missiles.length }, ctx) });
   }
@@ -959,7 +961,7 @@
   function componentLine(row) {
     const spec = KIND_SPEC[row.kind];
     const part = row.choice || row.fitted;
-    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), what: (row.count > 1 ? row.count + ' × ' : '') + esc(part ? part.name : row.fittedName), changed: !!row.choice,
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, what: (row.count > 1 ? row.count + ' × ' : '') + esc(part ? part.name : row.fittedName), state: row.choice ? (row.owned ? 'equipped' : 'planned') : '',
       note: !row.open ? 'Locked' : '', figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
       detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: spec.title }, buildCtx) });
   }
@@ -993,12 +995,15 @@
     add('sustained', 'Recommended');
     if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
     const recoHTML = recos.map((x) => '<div class="reco"><span class="col-label">' + x.label + '</span>' +
-      (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + ' is fitted</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
+      (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
       '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + '</span></div>').join('');
 
-    // Where to buy, only for a part that is not the stock one.
+    // A part that is not the stock one is planned until you confirm it is fitted. Planned parts show where to buy.
     let buy = '';
-    if (row.choice) {
+    if (row.choice && row.owned) {
+      buy = '<div class="buy"><div class="row" style="gap:10px"><span class="mark done" style="margin:0">Equipped</span><span class="muted small">Bought and fitted. Not on the shopping list.</span></div>' +
+        '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn back" data-action="build-unequip" data-id="' + esc(row.key) + '">Not fitted yet</button><button class="btn small-btn back"' + fit('') + '>Put the stock ' + esc(row.fittedName) + ' back</button></div></div>';
+    } else if (row.choice) {
       const want = [{ gun: row.choice, count }];
       const cheap = loadout.shop(want, { buy: 'cheapest', distanceTo: ctx.distanceTo }).visits[0];
       const near = ctx.distanceTo ? loadout.shop(want, { buy: 'nearest', distanceTo: ctx.distanceTo }) : null;
@@ -1010,7 +1015,7 @@
         : close && close.items[0].priceEach === cheap.items[0].priceEach ? shopLine('Cheapest and closest', close)
           : shopLine('Cheapest', cheap) + (close ? shopLine('Closest', close)
             : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh.' : !state.locations.length ? 'Sync in Settings first.' : 'Choose where you are.') + '</span></div>')) +
-        '<button class="btn small-btn back"' + fit('') + '>Put the stock ' + esc(row.fittedName) + ' back</button></div>';
+        '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn fit" data-action="build-equip" data-id="' + esc(row.key) + '">I have fitted it</button><button class="btn small-btn back"' + fit('') + '>Put the stock ' + esc(row.fittedName) + ' back</button></div></div>';
     }
 
     // Everything that fits, one level further down.
@@ -1027,7 +1032,7 @@
 
   // What to buy for the whole build, shown only when something is not stock.
   function shoppingHTML(ctx) {
-    if (!ctx.ready || !ctx.changed) return '';
+    if (!ctx.ready || !ctx.toBuy) return '';
     const r = ctx.r;
     const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
     const stops = r.shopping.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td><td><div class="clip">' + i.count + ' × ' + esc(i.name) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
@@ -1037,7 +1042,7 @@
     return '<div class="tile fog on-colour span-4"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
       (stops ? '<div class="scroll-x"><table class="shops">' + cols([30, 14, 34, 10, 12]) + '<tbody>' + stops + '<tr class="sum"><td colspan="4">Total</td><td class="num"><b>' + short(r.cost) + '</b></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
       (r.unpriced.length ? '<p class="small note">No shop price for: ' + esc(r.unpriced.join(', ')) + '.</p>' : '') + (note ? '<p class="small note">' + note + '</p>' : '') +
-      '<div class="row" style="margin-top:12px"><button class="btn small-btn" data-action="build-reset">Put everything back to stock</button></div></div>';
+      '<div class="row" style="margin-top:12px;gap:8px"><button class="btn small-btn solid" data-action="build-equip-all">I have fitted all of these</button><button class="btn small-btn" data-action="build-reset">Put everything back to stock</button></div></div>';
   }
 
   function viewLoadout() {
@@ -1089,6 +1094,7 @@
       '<h3 class="group">Components</h3>' + componentsHTML + '</div>' +
       shoppingHTML(ctx) +
       '<div class="tile outline span-4"><details class="fold"><summary>Notes and what the words mean</summary><ul class="reasons" style="max-width:86ch">' +
+      '<li><b>Planned and Equipped:</b> a part you choose is Planned and goes on the shopping list. Press "I have fitted it" once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
       '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
       '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
@@ -1112,7 +1118,7 @@
     { id: 'rep', label: 'Reputation', token: '--pink', tiles: '.tile.pink', normal: '#ff7aac' },
     { id: 'travel', label: 'Travel', token: '--olive', tiles: '.tile.olive', normal: '#01adff' },
     { id: 'next', label: 'The next thing to do', token: '--orange', tiles: '.tile.red', normal: '#ff7c00' },
-    { id: 'done', label: 'Done and ticks', token: '--green', tiles: '.tile.green, .chip.green', normal: '#00b57e' },
+    { id: 'done', label: 'Done and ticks', token: '--green', tiles: '.tile.green, .chip.green, .mark.done', normal: '#00b57e' },
     { id: 'lists', label: 'Your lists and what to buy', token: '--fog', tiles: '.tile.fog', normal: '#c89d70' },
     { id: 'warn', label: 'Warning chips', token: '--red', tiles: '.chip.red', normal: '#ee1c25' },
     { id: 'offer', label: 'Offer chip', token: '--purple', tiles: '.chip.lilac', normal: '#5f3a97' },
@@ -1680,12 +1686,15 @@
     'demo-remove': () => { state.contracts = state.contracts.filter((x) => !x.demo); save(); setStatus('Demo job removed'); render(); },
     'build-pick': (arg) => {
       const [key, uuid] = String(arg).split('@@');
-      const picks = buildFor(ui.loadoutShipID).picks;
-      if (uuid) picks[key] = uuid; else delete picks[key]; // no part means back to stock
-      state.builds[ui.loadoutShipID] = { picks };
+      const build = buildFor(ui.loadoutShipID);
+      if (uuid) build.picks[key] = uuid; else delete build.picks[key]; // no part means back to stock
+      delete build.equipped[key]; // a new choice is planned until you confirm it
+      state.builds[ui.loadoutShipID] = build;
       save(); render();
     },
-    'colour-reset': (id) => { if (id) delete state.colours[id]; else state.colours = {}; save(); render(); },
+    'build-equip': (key) => { const build = buildFor(ui.loadoutShipID); if (build.picks[key]) build.equipped[key] = build.picks[key]; state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
+    'build-unequip': (key) => { const build = buildFor(ui.loadoutShipID); delete build.equipped[key]; state.builds[ui.loadoutShipID] = build; save(); render(); },
+    'build-equip-all': () => { const build = buildFor(ui.loadoutShipID); build.equipped = Object.assign({}, build.picks); state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
     'build-reset': () => { delete state.builds[ui.loadoutShipID]; save(); render(); },
     'buy-from': (id) => { state.buyFrom = id === 'nearest' ? 'nearest' : 'cheapest'; save(); render(); },
     'weapons-sync': async () => {
@@ -1911,7 +1920,7 @@
           lines()[0].click();
           if (lines()[1]) { lines()[1].click(); const r2 = document.querySelector('.reco button'); if (r2) r2.click(); await shot('L-' + id + '-missile'); lines()[1].click(); }
           const comp = lines().filter((l) => /\|/.test(l.dataset.id));
-          if (comp.length) { window.scrollTo(0, 330); await shot('L-' + id + '-components'); const shieldLine = comp[0].dataset.id; ui.open.add(shieldLine); render(); const fitShield = document.querySelector('.slot.open .reco button'); if (fitShield) fitShield.click();
+          if (comp.length) { window.scrollTo(0, 330); await shot('L-' + id + '-components'); const shieldLine = comp[0].dataset.id; ui.open.add(shieldLine); render(); const fitShield = document.querySelector('.slot.open .reco button'); if (fitShield) fitShield.click(); const iHave = document.querySelector('.slot.open [data-action="build-equip"]'); if (iHave) iHave.click();
             const q = lines().filter((l) => /\|/.test(l.dataset.id)).pop(); ui.open.add(q.dataset.id); render(); const fitQ = [...document.querySelectorAll('.slot.open .reco button')].pop(); if (fitQ) fitQ.click(); const openSlots = document.querySelectorAll('.slot.open'); if (openSlots[0]) window.scrollTo(0, openSlots[0].offsetTop + openSlots[0].closest('.tile').offsetTop - 130); await shot('L-' + id + '-components-open'); window.scrollTo(0, 0); await shot('L-' + id + '-top-after-shield'); ui.open.clear(); render(); }
           state.buyFrom = 'nearest'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('L-' + id + '-to-buy-closest');
           const was = state.ground; state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; render(); window.scrollTo(0, 0); await shot('L-' + id + '-dark'); state.ground = was; document.documentElement.dataset.ground = was;
@@ -1936,7 +1945,17 @@
     ui.tab = 'settings'; render(); await shot('7-settings');
     window.scrollTo(0, 260); await shot('7a-settings-colours');
     state.colours = { plan: '#1d1a5c', money: '#b7ff3c', lists: '#2f4f4f' }; render(); window.scrollTo(0, 260); await shot('7b-settings-my-colours'); ui.tab = 'plan'; render(); window.scrollTo(0, 0); await shot('7c-plan-my-colours');
+    ui.tab = 'jobs'; render(); await shot('7d-jobs-my-colours');
     state.colours = {}; ui.tab = 'settings'; render();
+    // The picker itself: dragging previews, letting go saves.
+    const swatch = document.querySelector('[data-colour="next"]');
+    if (swatch) {
+      swatch.value = '#3a0d0d'; swatch.dispatchEvent(new Event('input', { bubbles: true }));
+      const live = getComputedStyle(document.documentElement).getPropertyValue('--orange').trim();
+      swatch.dispatchEvent(new Event('change', { bubbles: true }));
+      setStatus('Self-test: picker live = ' + live + ', saved = ' + state.colours.next); await shot('7e-picker');
+      state.colours = { next: '#3a0d0d', lists: '#2f4f4f', money: '#40105a' };
+    }
     if (info.image) { await readContract('selftest'); await shot('8-draft'); closeDraft(); }
     else if (state.contracts[0]) {
       // Opening a job saved by an older version and saving it unchanged must not change the plan.
@@ -1956,6 +1975,7 @@
     await shot('9-run');
     if (state.run) { state.run.steps.forEach((st) => st.actions.forEach((a) => { a.done = true; })); syncRunProgress(); render(); }
     await shot('10-run-complete');
+    if (Object.keys(state.loadouts).length) { const id = Object.keys(state.loadouts)[0]; ui.loadoutShipID = id; ui.tab = 'loadout'; const slots0 = loadout.slotsOf(state.loadouts[id], { guns: state.weapons, missiles: state.missiles, components: state.components }).slots.filter((x) => x.candidates.length > 1); state.builds[id] = { picks: Object.fromEntries(slots0.slice(0, 3).map((x) => [x.key, x.candidates.find((c) => c.name !== x.item.name).uuid])) }; render(); window.scrollTo(0, document.body.scrollHeight); await shot('11-loadout-my-colours'); state.ground = 'dark'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('12-loadout-my-colours-dark'); }
     await api.selfTestDone();
   }
 
