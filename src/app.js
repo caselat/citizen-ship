@@ -54,6 +54,7 @@
     planStyle: 'balanced', // 'best' | 'balanced' | 'everything'
     defaultStatus: 'available', // status given to newly read contracts
     ground: 'light', // 'light' | 'dark'
+    colours: {}, // your own colours, by what they mean: { money: '#f7b41b', ... }. Empty means the built-in palette.
     // The run in progress: a frozen copy of the plan with a tick box per action.
     run: null,
   };
@@ -1103,8 +1104,46 @@
     );
   }
 
+  // Each colour has one meaning across the app. `token` is its name in styles.css,
+  // `tiles` the blocks filled with it, whose text must stay readable on it.
+  const COLOUR_ROLES = [
+    { id: 'plan', label: 'The plan', token: '--lilac', tiles: '.tile.lilac', normal: '#017eff' },
+    { id: 'money', label: 'Money and cost', token: '--yellow', tiles: '.tile.yellow, .mark.mine', normal: '#f7b41b' },
+    { id: 'rep', label: 'Reputation', token: '--pink', tiles: '.tile.pink', normal: '#ff7aac' },
+    { id: 'travel', label: 'Travel', token: '--olive', tiles: '.tile.olive', normal: '#01adff' },
+    { id: 'next', label: 'The next thing to do', token: '--orange', tiles: '.tile.red', normal: '#ff7c00' },
+    { id: 'done', label: 'Done and ticks', token: '--green', tiles: '.tile.green, .chip.green', normal: '#00b57e' },
+    { id: 'lists', label: 'Your lists and what to buy', token: '--fog', tiles: '.tile.fog', normal: '#c89d70' },
+    { id: 'warn', label: 'Warning chips', token: '--red', tiles: '.chip.red', normal: '#ee1c25' },
+    { id: 'offer', label: 'Offer chip', token: '--purple', tiles: '.chip.lilac', normal: '#5f3a97' },
+  ];
+  const isHex = (value) => /^#[0-9a-f]{6}$/i.test(String(value || ''));
+  // Is black or white text easier to read on this colour? (WCAG relative luminance.)
+  function inkOn(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#0a0a0a' : '#f8f8f8';
+  }
+  function applyColours(colours) {
+    const root = document.documentElement;
+    if (!root || !root.style || typeof root.style.setProperty !== 'function' || !document.head) return; // no real page (the smoke check)
+    let css = '';
+    for (const role of COLOUR_ROLES) {
+      const chosen = colours && isHex(colours[role.id]) ? colours[role.id] : '';
+      if (!chosen) { root.style.removeProperty(role.token); continue; }
+      root.style.setProperty(role.token, chosen);
+      // Text, quiet text and rules on that block follow whichever of black or white reads better.
+      const ink = inkOn(chosen);
+      const tint = ink === '#0a0a0a' ? '10, 10, 10' : '248, 248, 248';
+      css += role.tiles + ' { color: ' + ink + '; --ink: ' + ink + '; --paper: ' + (ink === '#0a0a0a' ? '#f8f8f8' : '#0a0a0a') + '; --dim: rgba(' + tint + ', .74); --rule: rgba(' + tint + ', .3); }\n';
+    }
+    let sheet = document.getElementById('your-colours');
+    if (!sheet) { sheet = document.createElement('style'); sheet.id = 'your-colours'; document.head.appendChild(sheet); }
+    sheet.textContent = css;
+  }
   function applyAppearance() {
     document.documentElement.dataset.ground = state.ground === 'dark' ? 'dark' : 'light';
+    applyColours(state.colours);
   }
 
   function viewSettings() {
@@ -1123,7 +1162,13 @@
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
       '<div class="tile"><h2>Start over</h2><p class="muted small">Clearing keeps your synced ships and ticks.</p>' +
       '<div class="row"><button class="btn" data-action="clear-contracts">Clear jobs</button><button class="btn" data-action="clear-all">Clear jobs and stations</button></div></div>' +
-      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label></div></div>' +
+      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label></div>' +
+      '<h3 class="group on-plain">Colours</h3><div class="colours">' + COLOUR_ROLES.map((role) => {
+        const mine = isHex(state.colours[role.id]);
+        return '<label class="colour"><input type="color" data-colour="' + role.id + '" value="' + (mine ? state.colours[role.id] : role.normal) + '"><span>' + role.label + '</span>' +
+          (mine ? '<button class="btn quiet" data-action="colour-reset" data-id="' + role.id + '">Reset</button>' : '') + '</label>';
+      }).join('') + '</div>' +
+      (Object.keys(state.colours).length ? '<div class="row" style="margin-top:12px"><button class="btn small-btn" data-action="colour-reset">Reset all colours</button></div>' : '') + '</div>' +
       '<div class="tile span-4"><h2>Demo job</h2><p class="muted small" style="max-width:70ch">Adds one made-up accepted job that uses every part of the hold picture: seven cargo types, each box size from 1 to 32 SCU, one load with no box size, two pick ups and two drop offs. It uses real stations from your synced list so it can be planned.</p>' +
       '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
       (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Jobs and Plan tabs into the checks/reports folder in the project. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
@@ -1640,6 +1685,7 @@
       state.builds[ui.loadoutShipID] = { picks };
       save(); render();
     },
+    'colour-reset': (id) => { if (id) delete state.colours[id]; else state.colours = {}; save(); render(); },
     'build-reset': () => { delete state.builds[ui.loadoutShipID]; save(); render(); },
     'buy-from': (id) => { state.buyFrom = id === 'nearest' ? 'nearest' : 'cheapest'; save(); render(); },
     'weapons-sync': async () => {
@@ -1690,8 +1736,19 @@
     if (target && actions[target.dataset.action]) actions[target.dataset.action](target.dataset.id);
   });
 
+  // Dragging in the colour picker previews the colour live. Letting go saves it.
+  document.addEventListener('input', (event) => {
+    const el = event.target;
+    if (el.dataset && el.dataset.colour && isHex(el.value)) applyColours(Object.assign({}, state.colours, { [el.dataset.colour]: el.value }));
+  });
+
   document.addEventListener('change', (event) => {
     const el = event.target;
+    if (el.dataset.colour) {
+      if (isHex(el.value)) state.colours[el.dataset.colour] = el.value.toLowerCase();
+      save(); render();
+      return;
+    }
     if (el.dataset.bind) {
       state[el.dataset.bind] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value;
       save(); render();
@@ -1877,6 +1934,9 @@
     if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); await shot('4-jobs-why'); ui.open.clear(); }
     ui.tab = 'fleet'; render(); await shot('5-fleet');
     ui.tab = 'settings'; render(); await shot('7-settings');
+    window.scrollTo(0, 260); await shot('7a-settings-colours');
+    state.colours = { plan: '#1d1a5c', money: '#b7ff3c', lists: '#2f4f4f' }; render(); window.scrollTo(0, 260); await shot('7b-settings-my-colours'); ui.tab = 'plan'; render(); window.scrollTo(0, 0); await shot('7c-plan-my-colours');
+    state.colours = {}; ui.tab = 'settings'; render();
     if (info.image) { await readContract('selftest'); await shot('8-draft'); closeDraft(); }
     else if (state.contracts[0]) {
       // Opening a job saved by an older version and saving it unchanged must not change the plan.

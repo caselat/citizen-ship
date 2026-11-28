@@ -358,3 +358,13 @@ table.shops tr.sum td { border-top: 2px solid var(--ink); font-weight: 600; }
 h3.group { margin: 18px 0 0; font-size: 12px; font-weight: 500; color: #9a9a9a; }
 h3.group + .slots { margin-top: 6px; }
 h3.group + .slots .slot:first-child { border-top: 0; }
+
+/* ---- Your colours (Settings) ---- */
+h3.group.on-plain { color: var(--dim); }
+.colours { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 24px; margin-top: 8px; }
+.colour { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.colour input[type=color] { width: 44px; height: 30px; padding: 0; border: 1px solid var(--rule); background: none; cursor: pointer; flex: none; }
+.colour input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+.colour input[type=color]::-webkit-color-swatch { border: 0; }
+.colour .btn.quiet { margin-left: auto; font-size: 12px; }
+@media (max-width: 980px) { .colours { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
