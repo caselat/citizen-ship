@@ -178,7 +178,10 @@
     const sum = (mounts, field) => mounts.reduce((total, m) => total + (m[field] || 0), 0);
     const pilot = loadout.mounts.filter((m) => m.operators.includes('Pilot'));
     const t = loadout.totals;
-    if (t.pilot) {
+    // The wiki leaves the operator list empty when it is not known (seen on
+    // remote turrets). Then the pilot's share cannot be worked out from here.
+    const operatorsKnown = loadout.mounts.every((m) => m.operators.length || m.burst == null);
+    if (t.pilot && operatorsKnown) {
       for (const [field, label] of [['alpha', 'volley'], ['burst', 'burst'], ['sustained', 'sustained']]) {
         if (t.pilot[field] != null && !close(sum(pilot, field), t.pilot[field])) problems.push('Pilot ' + label + ': positions add up to ' + sum(pilot, field).toFixed(1) + ', the total says ' + t.pilot[field]);
       }

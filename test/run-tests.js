@@ -7,6 +7,8 @@ const locations = require('../src/core/locations.js');
 const planner = require('../src/core/planner.js');
 const missions = require('../src/core/missions.js');
 const glyphs = require('../src/core/glyphs.js');
+const loadout = require('../src/core/loadout.js');
+const loadouts = require('./fixtures/loadouts.js');
 
 let passed = 0;
 function test(name, fn) {
@@ -828,6 +830,99 @@ test('a left-out offer with no reward read does not claim it pays 0', () => {
   const p = planner.planForShip({ contracts: [near, far], mandatoryIDs: [], ship: huge, legDistance, hasPosition: () => true, priority: 'AUEC Credits', pickiness: 1 });
   const why = p.skipped.find((s) => s.contractID === 'f');
   assert.ok(why && !/ 0 aUEC/.test(why.reason), why && why.reason);
+});
+
+// --- Loadouts ----------------------------------------------------------------
+// Record shape copied from the live M80 record (api.star-citizen.wiki, 28 Nov 2026), cut down.
+const m80Record = {
+  name: 'M80', version: '4.10.3-LIVE.13165946',
+  weaponry: { pilot_dps: 1635.8, pilot_alpha: 130.8, pilot_sustained_dps: 829, missiles: { count: 2 }, total_missile_damage: 5800 },
+  shield: { hp: 20000, regeneration: 3800, face_type: 'Bubble' },
+  mounting_positions: [
+    { port_id: 'loadout.2', hardpoint_name: 'hardpoint_weapon_rearright', occupied: true, min_size: 4, max_size: 4, mount_type: 'Gimbal',
+      payload: [{ uuid: 'rhino', name: 'CF-447 Rhino Repeater', type: 'WeaponGun.Gun', size: 4, combat_stats: { dps: 817.9, sustained_dps: 414.5, alpha: 65.4 } }],
+      operating_stations: [{ kind: 'Pilot', name: 'Pilot seat' }], combat_stats: { dps: 817.9, sustained_dps: 414.5, alpha: 65.4 } },
+    { port_id: 'loadout.5', hardpoint_name: 'hardpoint_weapon_rearleft', occupied: true, min_size: 4, max_size: 4, mount_type: 'Gimbal',
+      payload: [{ uuid: 'rhino', name: 'CF-447 Rhino Repeater', type: 'WeaponGun.Gun', size: 4, combat_stats: { dps: 817.9, sustained_dps: 414.5, alpha: 65.4 } }],
+      operating_stations: [{ kind: 'Pilot', name: 'Pilot seat' }], combat_stats: { dps: 817.9, sustained_dps: 414.5, alpha: 65.4 } },
+    { port_id: 'loadout.9', hardpoint_name: 'hardpoint_missile_rack_right', occupied: true, min_size: 4, max_size: 4, mount_type: 'Rack',
+      payload: [{ uuid: 'bolt', name: 'Thunderbolt III Missile', type: 'Missile.Missile', size: 3, combat_stats: { missile_damage: 2900 } },
+        { uuid: 'bolt', name: 'Thunderbolt III Missile', type: 'Missile.Missile', size: 3, combat_stats: { missile_damage: 2900 } }],
+      operating_stations: [{ kind: 'Pilot', name: 'Pilot seat' }], combat_stats: { missile_damage: 5800 } },
+  ],
+};
+test('a ship record becomes a loadout: positions, fitted items, totals and shields', () => {
+  const lo = loadout.mapLoadout(m80Record);
+  assert.strictEqual(lo.known, true);
+  assert.deepStrictEqual(lo.totals, { pilot: { alpha: 130.8, burst: 1635.8, sustained: 829 }, turret: null, missileDamage: 5800, missileCount: 2 });
+  assert.deepStrictEqual(lo.shield, { hp: 20000, regen: 3800, faceType: 'Bubble' });
+  assert.deepStrictEqual(lo.itemIDs, ['rhino', 'bolt']);
+  assert.strictEqual(lo.mounts[2].items.length, 2);
+  assert.strictEqual(lo.mounts[2].missileDamage, 5800);
+  assert.deepStrictEqual(lo.mounts[0].operators, ['Pilot']);
+  assert.deepStrictEqual(loadout.check(lo), []);
+  // Two identical gun positions are shown once with a count.
+  assert.deepStrictEqual(loadout.groupMounts(lo.mounts).map((g) => g.count), [2, 1]);
+});
+test('a ship record with no mounting list is unknown, not an empty ship', () => {
+  assert.strictEqual(loadout.mapLoadout({ name: 'Old Snapshot', version: 'x' }).known, false);
+  assert.strictEqual(loadout.mapLoadout(null).known, false);
+});
+test('a weapon record keeps what the data says and leaves the rest blank', () => {
+  // Shape copied from the live CF-447 Rhino Repeater record, cut down.
+  const gun = loadout.mapItem({
+    uuid: 'rhino', name: 'CF-447 Rhino Repeater', type: 'WeaponGun', size: 4, grade: 'A', manufacturer: { name: 'Klaus & Werner' }, description: { en_EN: 'A laser repeater.' },
+    vehicle_weapon: { type: 'Laser Repeater', capacity: 0, range: 2246, rpm: 750, damage: { sustained_60s: 414.5, burst: 817.9, alpha_total: 65.4, alpha: { physical: 0, energy: 65.43 } },
+      capacitor: { max_ammo_load: 75, regen_per_second: 15 }, ammunition: { speed: 1440 } },
+    uex_prices: { purchase: [{ price_buy: 96110, terminal_name: 'Ship Weapons - Pyro Gateway', starmap_location: { name: 'Pyro Gateway' } }, { price_buy: 81694, terminal_name: 'CenterMass - New Babbage', starmap_location: { name: 'New Babbage' } }] },
+  });
+  assert.deepStrictEqual(gun.gun, { typeLabel: 'Laser Repeater', damageType: 'energy', alpha: 65.4, burst: 817.9, sustained60: 414.5, rpm: 750, range: 2246, speed: 1440, rounds: null, capacitor: { shots: 75, refillPerSecond: 15 } });
+  assert.deepStrictEqual(gun.price, { price: 81694, shop: 'CenterMass - New Babbage', place: 'New Babbage', shops: 2 });
+  assert.strictEqual(gun.missile, null);
+  const bare = loadout.mapItem({ uuid: 'x', name: 'Mystery' });
+  assert.strictEqual(bare.gun, null);
+  assert.strictEqual(bare.price, null);
+});
+test('real loadouts: every position adds up to the ship totals', () => {
+  assert.deepStrictEqual(loadout.check(loadouts.M80), []);
+  assert.deepStrictEqual(loadout.check(loadouts.Avenger), []);
+  // A total that disagrees with its positions is reported, not hidden.
+  const broken = JSON.parse(JSON.stringify(loadouts.M80));
+  broken.totals.pilot.burst = 9999;
+  assert.strictEqual(loadout.check(broken).length, 1);
+  // Operators not listed (seen on remote turrets): the pilot share cannot be checked, so nothing is claimed.
+  const unknownOps = JSON.parse(JSON.stringify(loadouts.M80));
+  unknownOps.mounts.forEach((m) => { m.operators = []; });
+  assert.deepStrictEqual(loadout.check(unknownOps), []);
+});
+test('real weapons: burst is damage per shot times shots a minute, divided by 60', () => {
+  for (const lo of [loadouts.M80, loadouts.Avenger]) {
+    for (const item of Object.values(lo.items)) {
+      if (!item.gun) continue;
+      const worked = loadout.burstFrom(item.gun.alpha, item.gun.rpm);
+      assert.ok(Math.abs(worked - item.gun.burst) <= item.gun.burst * 0.005, item.name + ': ' + worked + ' against ' + item.gun.burst);
+    }
+  }
+});
+test('answer key: the Avenger Stalker matches what Erkul showed on 28 Nov 2026', () => {
+  // Erkul (build 13220821): volley 501, burst 2 360, sustained 1 459, missiles 6 280, shields 4 488 regaining 852.
+  // The wiki is on build 13165946. Everything matches to the unit except sustained, which is within 0.3%.
+  const t = loadouts.Avenger.totals;
+  assert.strictEqual(Math.round(t.pilot.alpha), 501);
+  assert.strictEqual(Math.round(t.pilot.burst), 2360);
+  assert.ok(Math.abs(t.pilot.sustained - 1459) / 1459 < 0.003);
+  assert.strictEqual(t.missileDamage, 6280);
+  assert.deepStrictEqual([loadouts.Avenger.shield.hp, loadouts.Avenger.shield.regen], [4488, 852]);
+});
+test('answer key: the M80 matches what Erkul showed on 28 Nov 2026', () => {
+  // Erkul: volley 327, sustained 2 068, burst 4 091, missiles 23 600, shields 20 000 regaining 3 800.
+  // Per weapon: Galdereen 98 / 1 227 / 620, Rhino 65 / 818 / 414.
+  const lo = loadouts.M80;
+  assert.deepStrictEqual([Math.round(lo.totals.pilot.alpha), Math.floor(lo.totals.pilot.sustained), Math.round(lo.totals.pilot.burst)], [327, 2068, 4091]);
+  assert.deepStrictEqual([lo.totals.missileDamage, lo.shield.hp, lo.shield.regen], [23600, 20000, 3800]);
+  const gun = (name) => Object.values(lo.items).find((i) => i.name.includes(name)).gun;
+  assert.deepStrictEqual([Math.round(gun('Galdereen').alpha), Math.round(gun('Galdereen').burst), Math.round(gun('Galdereen').sustained60)], [98, 1227, 620]);
+  assert.deepStrictEqual([Math.round(gun('Rhino').alpha), Math.round(gun('Rhino').burst), Math.floor(gun('Rhino').sustained60)], [65, 818, 414]);
 });
 
 console.log('\n' + passed + ' passed');

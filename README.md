@@ -43,6 +43,7 @@ run `npm start` again.
 | `src/core/locations.js` | Matches screenshot text to real location names, and measures quantum distance. |
 | `src/core/missions.js` | Looks up reputation for a contract by its title and rank. |
 | `src/core/glyphs.js` | The visual code: cargo colours and the hold drawn as bars. |
+| `src/core/loadout.js` | Ship weapon loadouts: maps wiki vehicle and item records to what the Loadout tab shows. |
 | `src/app.js` | The interface: tabs, tables, the contract dialog. |
 | `src/index.html`, `src/styles.css` | Page shell and styling. |
 | `main.js` | Window, saved data, ship sync, clipboard, text recognition. |
@@ -79,6 +80,19 @@ Saves the full API specification and sample records into `reference/`.
 `reference/MANIFEST.md` lists what downloaded and what failed. When working
 offline, use those files as the only source of truth for API routes and
 field names.
+
+## Loadouts
+
+The Loadout tab shows a ship's weapon positions, what is fitted as sold, the
+damage figures and where to buy each part. A loadout is fetched for one ship
+at a time (`GET /api/vehicles/{uuid}`, then `GET /api/items/{uuid}` for each
+distinct weapon and missile) and saved, so it works offline afterwards.
+
+All damage figures are the wiki's own. `loadout.js` only cross-checks them:
+burst is damage per shot times shots a minute divided by 60, and the positions
+add up to the ship totals. `test/fixtures/loadouts.js` holds two real loadouts
+(M80 and Avenger Stalker), and the tests compare them with the figures shown
+by erkul.games on the same day. Swapping parts is not built yet.
 
 ## How time is calculated
 

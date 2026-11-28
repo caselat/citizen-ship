@@ -180,6 +180,7 @@ ul.reasons li { margin: 3px 0; }
 
 /* ---- Cargo pictures. Always on black, so cargo colours are never mistaken
         for the tile colours that mean money, travel and so on. ---- */
+.tile.ink.stat .sub { opacity: .7; }
 .tile.ink { background: #0a0a0a; color: #f8f8f8; --rule: rgba(248, 248, 248, .2); --dim: #9a9a9a; --warn: #ff7a4d; }
 html[data-ground="dark"] .tile.ink { background: #000; outline: 1px solid #222; }
 .tile.ink .stop .n { background: #f8f8f8; color: #0a0a0a; }
@@ -269,3 +270,21 @@ html[data-ground="dark"] .ok { color: var(--green); }
   .bar > div { transition: width .25s ease; }
 }
 .sheet-head + .muted { margin-top: 6px; }
+
+/* ---- Loadout: one row per group of identical weapon positions ---- */
+.mounts { margin-top: 6px; }
+.mount { display: grid; grid-template-columns: 54px minmax(220px, 1fr) 1.7fr; gap: 6px 18px; padding: 18px 0; border-top: 1px solid var(--rule); align-items: start; }
+.mount:first-child { border-top: 0; }
+.mount .size { width: 46px; height: 46px; background: #f8f8f8; color: #0a0a0a; display: grid; place-items: center; font-weight: 700; font-size: 15px; }
+.mount .where .name { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
+.mount .where > div + div { color: #9a9a9a; font-size: 13px; margin-top: 4px; }
+.mount .detail { min-width: 0; }
+.figures { display: flex; gap: 34px; }
+.figures .numeral { font-size: 32px; }
+.figures .col-label { font-size: 12px; color: #9a9a9a; margin-bottom: 2px; }
+.keeps { height: 12px; background: color-mix(in srgb, var(--c) 28%, #0a0a0a); margin: 12px 0 4px; }
+.keeps > div { height: 100%; background: var(--c); }
+.pips { display: flex; gap: 3px; height: 14px; margin: 12px 0 2px; }
+.pips i { width: 14px; background: var(--c); }
+.mount .facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; margin-top: 10px; }
+@media (max-width: 980px) { .mount { grid-template-columns: 54px 1fr; } .mount .detail { grid-column: 2; } }

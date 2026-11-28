@@ -11,6 +11,8 @@ const POSITIONS_URL = 'https://api.star-citizen.wiki/api/locations/positions';
 const LOCATIONS_URL = 'https://api.star-citizen.wiki/api/locations';
 const MISSIONS_URL = 'https://api.star-citizen.wiki/api/missions';
 const COMMODITIES_URL = 'https://api.star-citizen.wiki/api/commodities';
+const ITEMS_URL = 'https://api.star-citizen.wiki/api/items';
+const loadoutCore = require('./src/core/loadout.js');
 // Station facilities worth knowing for hauling. Labels are the API's own
 // (see reference/locations-filters.json, "amenity").
 const AMENITIES = ['Loading Dock', 'Docking', 'Hangar (XL)', 'Hangar (L)', 'Landing Pad (XL)', 'Landing Pad (L)'];
@@ -252,6 +254,34 @@ ipcMain.handle('commodities:sync', async () => {
   }
 });
 
+// One ship's loadout: its weapon positions and what is fitted, then each
+// distinct weapon and missile in detail. Both routes are in the API
+// specification (GET /api/vehicles/{uuid}, GET /api/items/{uuid}) and the
+// field names were confirmed on live records (see src/core/loadout.js).
+// A ship costs one request plus one per distinct item, so it is fetched on
+// demand for the ship you pick, not for the whole catalogue.
+ipcMain.handle('loadout:sync', async (_event, uuid) => {
+  try {
+    const body = await getJSON(VEHICLES_URL + '/' + encodeURIComponent(uuid));
+    const loadout = loadoutCore.mapLoadout(body && body.data);
+    loadout.items = {};
+    loadout.missingItems = [];
+    for (const id of loadout.itemIDs || []) {
+      try {
+        const item = await getJSON(ITEMS_URL + '/' + encodeURIComponent(id));
+        loadout.items[id] = loadoutCore.mapItem(item && item.data);
+        loadout.items[id].description = loadout.items[id].description.slice(0, 500);
+      } catch (error) {
+        loadout.missingItems.push(id); // shown as "details not available", never guessed
+      }
+    }
+    loadout.syncedAt = new Date().toISOString();
+    return { ok: true, loadout };
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) };
+  }
+});
+
 // Hauling mission records, used to look up reputation by contract title.
 // Uses the documented filter[reward_scope] parameter (reference/openapi.json).
 ipcMain.handle('missions:sync', async () => {
@@ -431,7 +461,9 @@ ipcMain.handle('selftest:info', () => {
   const vehicles = fs.existsSync(vehiclesPath) ? JSON.parse(fs.readFileSync(vehiclesPath, 'utf8')).map(slim) : null;
   const locationsPath = path.join(SELFTEST_DIR, 'locations.json');
   const locations = fs.existsSync(locationsPath) ? JSON.parse(fs.readFileSync(locationsPath, 'utf8')) : null;
-  return { image: fs.existsSync(imagePath), vehicles, locations };
+  const loadoutsPath = path.join(SELFTEST_DIR, 'loadouts.json');
+  const loadouts = fs.existsSync(loadoutsPath) ? JSON.parse(fs.readFileSync(loadoutsPath, 'utf8')) : null;
+  return { image: fs.existsSync(imagePath), vehicles, locations, loadouts };
 });
 ipcMain.handle('selftest:ocr', () => readContractImage(nativeImage.createFromPath(path.join(SELFTEST_DIR, 'input.png'))));
 ipcMain.handle('selftest:shot', async (_event, name) => {

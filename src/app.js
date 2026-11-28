@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { scoring, catalogue, parser, locations, planner, missions, glyphs } = window.HC;
+  const { scoring, catalogue, parser, locations, planner, missions, glyphs, loadout } = window.HC;
   const api = window.hc;
 
   const STATUSES = ['available', 'accepted', 'traveling', 'docked', 'loading', 'inTransit', 'unloading', 'completed', 'abandoned'];
@@ -36,6 +36,8 @@
     // Hauling mission records from the API, used to look up reputation by title.
     missions: [],
     commodities: [], // cargo names from the wiki API, for the job form's type-ahead
+    // Weapon loadouts fetched for single ships: { shipID: loadout } (see core/loadout.js).
+    loadouts: {},
     // Ships that cannot land with cargo (your tick on the Fleet tab): { shipID: true/false }
     externalOnlyOverrides: {},
     // Planner settings. Stop times are the player's own numbers, 0 = not counted.
@@ -48,7 +50,7 @@
     run: null,
   };
 
-  const ui = { tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
+  const ui = { loadoutShipID: '', loadoutBusy: false, tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
 
   // ---- Helpers ---------------------------------------------------------------
 
@@ -805,6 +807,134 @@
     );
   }
 
+  // ---- Loadout: a ship's weapons, what they do and where to buy them ------------------
+  //
+  // Everything shown comes from a loadout record fetched for that ship (see
+  // core/loadout.js). Damage figures are the wiki's own. A missing value is
+  // shown as "not known", never filled in.
+
+  const DAMAGE_COLOURS = { energy: '#01adff', physical: '#f7b41b', distortion: '#9a6be0', thermal: '#ff7c00', biochemical: '#00b57e', stun: '#ff7aac' };
+  const damageColour = (type) => DAMAGE_COLOURS[type] || '#d2d2d2';
+  const known = (value, unit) => (value == null ? 'not known' : fmt(value) + (unit || ''));
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  const capital = (word) => String(word).replace(/^./, (c) => c.toUpperCase());
+  // What the wiki's labels mean in plain words. These explain the label; the label itself is data.
+  const MOUNT_WORDS = { Gimbal: 'Gimbal mount, which swivels to help you aim', Rack: 'Missile rack', Turret: 'Turret, which rotates to follow a target' };
+  const MOUNT_UNIT = { Rack: 'rack', Turret: 'turret' };
+  const OPERATOR_WORDS = { Pilot: 'fired by the pilot', InTurret: 'fired by a gunner sitting in it' };
+  const SIGNAL_WORDS = { Electromagnetic: 'electromagnetic emissions', Infrared: 'heat', CrossSection: 'the size of the target' };
+
+  function loadoutShips() {
+    const owned = new Set(state.ownedShipIDs);
+    const saved = (s) => (state.loadouts[s.id] ? ' (saved)' : '');
+    const mine = state.ships.filter((s) => owned.has(s.id));
+    const rest = state.ships.filter((s) => !owned.has(s.id));
+    const group = (label, ships) => (ships.length ? '<optgroup label="' + label + '">' + ships.map((s) =>
+      '<option value="' + esc(s.id) + '"' + (s.id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(s.name) + saved(s) + '</option>').join('') + '</optgroup>' : '');
+    // A saved loadout whose ship is no longer in the catalogue is still offered.
+    const orphans = Object.keys(state.loadouts).filter((id) => !state.ships.some((s) => s.id === id));
+    return '<option value="">Choose a ship</option>' + group('My ships', mine) + group('All ships', rest) +
+      orphans.map((id) => '<option value="' + esc(id) + '"' + (id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(state.loadouts[id].shipName || id) + ' (saved)</option>').join('');
+  }
+
+  // One group of identical weapon positions as a row.
+  function mountRow(group, lo) {
+    const m = group.mount;
+    const first = m.items[0];
+    const size = m.minSize === m.maxSize || m.minSize == null ? 'S' + (m.maxSize == null ? '?' : m.maxSize) : 'S' + m.minSize + ' to ' + m.maxSize;
+    const unit = MOUNT_UNIT[m.mountType] || 'position';
+    const mountLine = [
+      MOUNT_WORDS[m.mountType] || esc(m.mountType || 'Mount'),
+      m.items.length > 1 ? m.items.length + ' per ' + unit : '',
+      group.count > 1 ? group.count + ' ' + unit + 's' : '',
+      m.operators.length ? m.operators.map((o) => OPERATOR_WORDS[o] || esc(o)).join(' or ') : 'operator not listed',
+    ].filter(Boolean).join(', ');
+    const open = '<div class="mount"><div class="size">' + size + '</div>';
+    if (!first) return open + '<div class="where"><div class="name">Empty</div><div>' + mountLine + '</div></div><div class="detail muted">Nothing fitted here.</div></div>';
+    const item = lo.items && lo.items[first.uuid];
+    const price = item && item.price ? '<div class="facts"><span><b>' + short(item.price.price) + ' aUEC</b> at ' + esc(item.price.shop || item.price.place) +
+      (item.price.place && item.price.shop && !item.price.shop.includes(item.price.place) ? ', ' + esc(item.price.place) : '') + '</span><span class="muted">' + plural(item.price.shops, 'shop') + ' listed</span></div>'
+      : '<div class="facts muted">' + (item ? 'No shop price listed.' : 'Details for this item were not available.') + '</div>';
+    const maker = item ? '<div>' + esc([item.maker, item.gun && item.gun.typeLabel, item.grade ? 'grade ' + item.grade : ''].filter(Boolean).join(', ')) + '</div>' : '';
+    const where = '<div class="where"><div class="name">' + group.count * m.items.length + ' × ' + esc(first.name) + '</div>' + maker + '<div>' + mountLine + '</div></div>';
+    let body;
+    if (first.missileDamage != null || (item && item.missile)) {
+      const ms = (item && item.missile) || {};
+      const each = first.missileDamage != null ? first.missileDamage : ms.damage;
+      body = '<div class="figures"><div><div class="col-label">Damage each</div><div class="numeral">' + known(each) + '</div></div>' +
+        '<div><div class="col-label">Each ' + unit + '</div><div class="numeral">' + known(m.missileDamage) + '</div></div></div>' +
+        '<div class="pips" style="--c:' + damageColour(ms.damageType) + '" title="One block per missile">' + '<i></i>'.repeat(Math.min(m.items.length, 40)) + '</div>' +
+        '<div class="facts">' + (ms.damageType ? '<span>' + esc(capital(ms.damageType)) + ' damage</span>' : '') +
+        (ms.signal ? '<span>Homes on ' + (SIGNAL_WORDS[ms.signal] || esc(ms.signal)) + '</span>' : '') +
+        (ms.lockTime != null ? '<span>' + ms.lockTime + ' s to lock</span>' : '') +
+        (ms.lockRangeMax != null ? '<span>Locks from ' + known(ms.lockRangeMin, ' m') + ' to ' + known(ms.lockRangeMax, ' m') + '</span>' : '') +
+        (ms.speed != null ? '<span>' + fmt(ms.speed) + ' m/s</span>' : '') + '</div>';
+    } else {
+      const g = (item && item.gun) || {};
+      const perGun = m.items.length > 1 ? ' for all ' + m.items.length + ' guns here' : '';
+      const share = m.burst > 0 && m.sustained != null ? Math.max(0, Math.min(100, (m.sustained / m.burst) * 100)) : null;
+      body = '<div class="figures"><div><div class="col-label">Per shot</div><div class="numeral">' + known(m.alpha) + '</div></div>' +
+        '<div><div class="col-label">Burst per second</div><div class="numeral">' + known(m.burst) + '</div></div>' +
+        '<div><div class="col-label">Sustained per second</div><div class="numeral">' + known(m.sustained) + '</div></div></div>' +
+        (share == null ? '' : '<div class="keeps" style="--c:' + damageColour(g.damageType) + '" title="Sustained as a share of burst"><div style="width:' + share + '%"></div></div>' +
+          '<div class="small muted">Keeps ' + Math.round(share) + '% of its burst damage over a minute of firing' + perGun + '.</div>') +
+        '<div class="facts">' + (g.damageType ? '<span>' + esc(capital(g.damageType)) + ' damage</span>' : '') +
+        (g.rpm != null ? '<span>' + fmt(g.rpm) + ' shots a minute</span>' : '') +
+        (g.range != null ? '<span>' + fmt(g.range) + ' m range</span>' : '') +
+        (g.speed != null ? '<span>' + fmt(g.speed) + ' m/s shots</span>' : '') +
+        (g.rounds != null ? '<span>Carries ' + fmt(g.rounds) + ' rounds</span>' : g.capacitor && g.capacitor.shots != null ? '<span>No ammunition. Charge for ' + fmt(g.capacitor.shots) + ' shots, refilling ' + known(g.capacitor.refillPerSecond) + ' a second</span>' : '') + '</div>';
+    }
+    return open + where + '<div class="detail">' + body + price + '</div></div>';
+  }
+
+  function viewLoadout() {
+    const ship = state.ships.find((s) => s.id === ui.loadoutShipID);
+    const lo = ui.loadoutShipID ? state.loadouts[ui.loadoutShipID] : null;
+    const name = (ship && ship.name) || (lo && lo.shipName) || '';
+    const savedCount = Object.keys(state.loadouts).length;
+    const controls =
+      '<div class="filters"><label>Ship<select data-loadout-ship>' + loadoutShips() + '</select></label>' +
+      '<button class="btn light" data-action="loadout-sync"' + (!ui.loadoutShipID || ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : lo ? 'Refresh' : 'Get loadout') + '</button>' +
+      '<span class="muted small" style="padding-bottom:9px">Needs internet once per ship. ' + (savedCount ? plural(savedCount, 'ship') + ' saved for offline use.' : 'Nothing saved yet.') + '</span></div>';
+    if (!ui.loadoutShipID) {
+      return controls + '<div class="tile outline"><div class="empty"><strong>Choose a ship</strong>See every weapon position on it, what is fitted, what each weapon does and where to buy it.' +
+        (state.ships.length ? '' : ' Sync in Settings first to get the list of ships.') + '</div></div>';
+    }
+    if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>No loadout saved for the ' + esc(name) + '</strong>Choose Get loadout while online. After that it works offline.</div></div>';
+    if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>The wiki has no weapon list for the ' + esc(name) + '</strong>Its record does not include mounting positions, so the loadout is unknown.</div></div>';
+
+    const t = lo.totals || {};
+    const guns = t.pilot || t.turret;
+    const gunLabel = t.pilot ? 'Pilot guns' : 'Turret guns';
+    const gunMounts = lo.mounts.filter((m) => m.burst != null).length;
+    const groups = loadout.groupMounts(lo.mounts);
+    const mismatch = loadout.check(lo);
+    return (
+      controls +
+      '<div class="bento">' +
+      '<div class="tile lilac on-colour span-2 rows-2 hero"><div><div class="label">Stock loadout</div><h2 class="headline">' + esc(name) + '</h2></div>' +
+      '<div><div>' + plural(lo.mounts.length, 'weapon position') + ', ' + plural(gunMounts, 'gun position') + (t.missileCount != null ? ', ' + plural(t.missileCount, 'missile') : '') + '</div>' +
+      '<div class="small" style="opacity:.8;margin-top:4px">Game data ' + esc(lo.version || 'version unknown') + (lo.syncedAt ? ', fetched ' + esc(new Date(lo.syncedAt).toLocaleDateString()) : '') + '</div></div></div>' +
+      stat('ink', gunLabel + ', burst per second', guns ? known(guns.burst) : 'n/a', guns ? known(guns.alpha) + ' per volley' : 'No figure in the data') +
+      stat('ink', gunLabel + ', sustained per second', guns ? known(guns.sustained) : 'n/a', t.pilot && t.turret ? 'Turrets add ' + known(t.turret.sustained) : 'Averaged over a minute of firing') +
+      stat('ink', 'Missiles, all fired', t.missileDamage == null ? 'n/a' : short(t.missileDamage), t.missileCount == null ? '' : plural(t.missileCount, 'missile') + ' aboard') +
+      stat('ink', 'Shields', lo.shield && lo.shield.hp != null ? short(lo.shield.hp) : 'n/a', lo.shield && lo.shield.regen != null ? 'Regains ' + fmt(lo.shield.regen) + ' a second' : '') +
+      '<div class="tile ink span-4"><div class="row"><h2>Weapons</h2><span class="muted small push">Figures are for each position as fitted. Identical positions are shown once.</span></div>' +
+      mismatch.map((line) => '<div class="warn">The data does not add up: ' + esc(line) + '.</div>').join('') +
+      '<div class="mounts">' + groups.map((g) => mountRow(g, lo)).join('') + '</div></div>' +
+      '<div class="tile span-4"><details class="fold"><summary>What these words mean</summary><ul class="reasons" style="max-width:80ch">' +
+      '<li><b>S4, S5:</b> the size of a weapon position. A position takes weapons of its own size.</li>' +
+      '<li><b>Per shot and volley:</b> damage from one shot. Volley is one shot from every gun together.</li>' +
+      '<li><b>Burst per second:</b> damage per second while firing flat out. It is damage per shot times shots a minute, divided by 60.</li>' +
+      '<li><b>Sustained per second:</b> the wiki\'s average over 60 seconds of firing. It is lower than burst because a gun cannot fire flat out for a full minute.</li>' +
+      '<li><b>Energy and physical:</b> the kind of damage. In this data, energy guns carry no ammunition and fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
+      '<li><b>Homes on:</b> what a missile tracks to find its target.</li>' +
+      '<li><b>Shields:</b> how much damage the shield soaks up before the hull is hit, and how fast it comes back.</li></ul></details></div>' +
+      '<div class="tile outline span-4"><p class="muted small" style="margin:0">Damage figures, prices and shops are from api.star-citizen.wiki and change with game patches. This is the ship as sold. Swapping parts and comparing options are not built yet.</p></div>' +
+      '</div>'
+    );
+  }
+
   function applyAppearance() {
     document.documentElement.dataset.ground = state.ground === 'dark' ? 'dark' : 'light';
   }
@@ -840,10 +970,10 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', state.run ? 'Run' : 'Plan'], ['jobs', 'Jobs'], ['fleet', 'Fleet'], ['settings', 'Settings']];
+    const tabs = [['plan', state.run ? 'Run' : 'Plan'], ['jobs', 'Jobs'], ['fleet', 'Fleet'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewPlan, jobs: viewJobs, fleet: viewFleet, settings: viewSettings };
+    const views = { plan: viewPlan, jobs: viewJobs, fleet: viewFleet, loadout: viewLoadout, settings: viewSettings };
     $('#view').innerHTML = views[ui.tab](scored);
     $('#status').textContent = ui.status;
   }
@@ -1321,6 +1451,21 @@
       save(); ui.tab = 'plan'; setStatus('Demo job added. Remove it in Settings.'); render();
     },
     'demo-remove': () => { state.contracts = state.contracts.filter((x) => !x.demo); save(); setStatus('Demo job removed'); render(); },
+    'loadout-sync': async () => {
+      const id = ui.loadoutShipID;
+      if (!id || ui.loadoutBusy) return;
+      ui.loadoutBusy = true; setStatus('Getting the loadout from the wiki'); render();
+      const result = await api.syncLoadout(id);
+      ui.loadoutBusy = false;
+      if (result && result.ok) {
+        state.loadouts[id] = result.loadout;
+        save();
+        setStatus(result.loadout.known ? 'Loadout saved for offline use' : 'The wiki has no weapon list for this ship');
+      } else {
+        setStatus('Could not get the loadout: ' + ((result && result.error) || 'no answer') + '. Check your connection.');
+      }
+      render();
+    },
     'draft-cancel': closeDraft,
     'draft-save': saveDraft,
     'draft-row-add': () => { ui.draft.rows.push({ cargo: '', qty: '', from: '', to: '', fromID: '', toID: '' }); showRows(); },
@@ -1352,6 +1497,9 @@
       save(); render();
     } else if (el.dataset.field && ui.draft) {
       draftRowEdited(el, true);
+    } else if (el.dataset.loadoutShip !== undefined) {
+      ui.loadoutShipID = el.value;
+      render();
     } else if (el.dataset.here) {
       pickHere(el.dataset.here, el.value);
       save(); render();
@@ -1482,6 +1630,10 @@
   async function selfTest(info) {
     const shot = async (name) => { await new Promise((r) => setTimeout(r, 300)); await api.selfTestShot(name); };
     if (info.vehicles) applyVehicles(info.vehicles);
+    if (info.loadouts) {
+      state.loadouts = info.loadouts;
+      for (const id of Object.keys(info.loadouts)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower'); window.scrollTo(0, 0); }
+    }
     if (info.locations) { state.locations = info.locations.locations; state.jumps = info.locations.jumps; rematchStations(); }
     ui.tab = 'plan'; render(); await shot('1-plan');
     if (state.locations.some((l) => l.id === 'P1')) {
