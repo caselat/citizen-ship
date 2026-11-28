@@ -7,7 +7,7 @@ const { extract, ROOT } = require('./extract.js');
 
 // Where each part of the code shows up on screen, in the order the document lists them.
 const GROUPS = [
-  ['Tabs at the top', ['src/app.js::render']],
+  ['Name and tabs at the top', ['src/index.html::page', 'src/app.js::render']],
   ['Deliveries: the plan', ['src/app.js::viewDeliveries', 'src/app.js::viewPlan', 'src/app.js::buildPlans', 'src/app.js::routeHTML', 'src/app.js::quantumText', 'src/app.js::missingDistanceReason', 'src/app.js::stationIDForName', 'src/app.js::herePicker']],
   ['Deliveries: why a ship or job was or was not picked', ['src/core/planner.js::planForShip', 'src/core/scoring.js::scoreShip', 'src/core/scoring.js::scoreContract', 'src/core/scoring.js::formatMinutes', 'src/core/scoring.js::formatDistance']],
   ['Deliveries: flying a run', ['src/app.js::viewRun']],

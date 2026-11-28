@@ -16,7 +16,7 @@ function parse(text) {
 }
 // Smart quotes and the like are kept as typed. Only what would break the code is escaped.
 const forHTML = (s, attr) => { const t = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); return attr ? t.replace(/"/g, '&quot;') : t; };
-const forJS = (s, quote) => s.replace(/\\/g, '\\\\').replace(new RegExp(quote, 'g'), '\\' + quote);
+const forJS = (s, quote) => (!quote ? s : s.replace(/\\/g, '\\\\').replace(new RegExp(quote, 'g'), '\\' + quote));
 
 function apply(docText, options) {
   const { files, rows } = extract();

@@ -16,7 +16,7 @@ const FILES = ['src/app.js', 'src/core/loadout.js', 'src/core/scoring.js', 'src/
 const SHOWN_ATTRIBUTES = new Set(['placeholder', 'title', 'aria-label', 'alt']);
 // Calls whose string arguments are never wording.
 const DATA_CALLS = new Set(['querySelector', 'querySelectorAll', 'getElementById', 'addEventListener', 'removeEventListener', 'closest', 'matches', 'createElement', 'setAttribute', 'getAttribute', 'removeAttribute',
-  'require', 'includes', 'startsWith', 'endsWith', 'indexOf', 'split', 'replace', 'test', 'match', 'has', 'add', 'delete', 'get', 'set', 'handle', 'invoke', 'on', 'send', 'toggle', 'contains', 'remove', 'RegExp', 'join',
+  'require', 'includes', 'startsWith', 'endsWith', 'indexOf', 'split', 'replace', 'test', 'match', 'has', 'delete', 'get', 'set', 'handle', 'invoke', 'on', 'send', 'toggle', 'contains', 'remove', 'RegExp', 'join',
   'readFileSync', 'writeFileSync', 'existsSync', 'renameSync', 'mkdirSync', 'getPath', 'setProperty', 'getPropertyValue', 'padStart', 'padEnd', 'toLocaleString', 'localeCompare', 'createFromPath', 'Event', 'find', 'filter',
   'itemsOfClass', 'getJSON', 'encodeURIComponent', 'Error', 'warn', 'log', 'error', 'insertAdjacentHTML', 'slice', 'trim', 'shot', 'at', 'pickHere', 'registerSchemesAsPrivileged', 'appendSwitch', 'loadFile', 'num', 'text', 'gunStats']);
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", minus: '−', times: '×', nbsp: ' ', middot: '·', rarr: '→', larr: '←', hellip: '…' };
@@ -104,7 +104,7 @@ function extractFile(file) {
     };
     visit(node);
     const html = sawTag || st.mode !== 'text';
-    const css = literals.some((l) => /[{};]\s*$|^\s*[.#][\w-]+\s*\{|--[\w-]+\s*:/.test(l.value));
+    const css = literals.some((l) => /<style|[\w\])]\s*\{\s*[\w-]+\s*:|--[\w-]+\s*:|^\s*\}\s*$/.test(l.value));
     tokens.forEach(([type, run], index) => {
       if (type !== 'run') return;
       const raw = run.chars.map((c) => c.ch).join('');
@@ -117,7 +117,7 @@ function extractFile(file) {
       if (!html) {
         // A plain string is wording only when it reads like words: it has a space, or starts with a capital letter.
         if (dataContext) return;
-        if (!(/[A-Za-z] [A-Za-z(]/.test(shown) || /^[A-Z][a-z]+[.:,]?$/.test(shown) || /^[A-Z][a-z]+ /.test(shown) || (tokens.length > 1 && /^[a-z]/.test(shown) && /\s/.test(raw)))) return;
+        if (!(/[A-Za-z],? [A-Za-z(]/.test(shown) || /^[A-Z][a-z]+[.:,]?$/.test(shown) || /^[A-Z][a-z]+,? /.test(shown) || (tokens.length > 1 && /^[a-z]/.test(shown) && /\s/.test(raw)))) return;
         if (/^[\w./-]+\.(js|json|png|css|html|md|icns|ico)$|^https?:|^[a-z]+:[a-z-]+$|^(application|text|image)\//.test(shown)) return;
       }
       // The phrase the run sits in: its neighbours up to the nearest tag, with a box for each value put in by the app.
@@ -196,6 +196,20 @@ function extract() {
       if (!row.context && run.context) row.context = run.context;
       row.runs.push({ from: run.from, to: run.to, quote: run.quote, html: run.html, attr: run.attr });
     }
+  }
+  // The page itself: the text between tags in the body of src/index.html.
+  const page = 'src/index.html';
+  const html = fs.readFileSync(path.join(ROOT, page), 'utf8');
+  files[page] = html;
+  const bodyAt = html.indexOf('<body');
+  for (const m of html.slice(bodyAt).matchAll(/>([^<>]*[A-Za-z][^<>]*)</g)) {
+    const raw = m[1];
+    const lead = raw.match(/^\s*/)[0].length;
+    const text = raw.trim();
+    const from = bodyAt + m.index + 1 + lead;
+    const id = crypto.createHash('sha1').update([page, 'page', text].join('\u0000')).digest('hex').slice(0, 6);
+    if (!rows.has(id)) rows.set(id, { id, file: page, section: 'page', text, context: '', html: true, runs: [] });
+    rows.get(id).runs.push({ from, to: from + text.length, quote: '', html: true, attr: false });
   }
   return { files, rows: [...rows.values()] };
 }

@@ -707,17 +707,18 @@
       const a = p.body || {};
       const b = chosen.body || {};
       const why = [];
+      let sturdier = false; // said by the figures, never read back out of the wording
       const n = (v) => Math.round(v).toLocaleString('en-US');
-      if (a.health != null && b.health != null && a.health > b.health) why.push('Tougher: ' + n(a.health) + ' health against ' + n(b.health));
-      if (a.distortion != null && b.distortion != null && a.distortion > b.distortion) why.push('Takes more distortion before shutting down: ' + n(a.distortion) + ' against ' + n(b.distortion));
+      if (a.health != null && b.health != null && a.health > b.health) sturdier = !!why.push('Tougher: ' + n(a.health) + ' health against ' + n(b.health));
+      if (a.distortion != null && b.distortion != null && a.distortion > b.distortion) sturdier = !!why.push('Takes more distortion before shutting down: ' + n(a.distortion) + ' against ' + n(b.distortion));
       if (a.em != null && b.em != null && a.em < b.em) why.push('Harder to detect: ' + n(a.em) + ' EM against ' + n(b.em));
-      return why;
+      return { why, sturdier };
     };
-    const options = slot.candidates.filter(same).map((part) => ({ part, why: reasons(part) })).filter((o) => o.why.length)
+    const options = slot.candidates.filter(same).map((part) => Object.assign({ part }, reasons(part))).filter((o) => o.why.length)
       .sort((x, y) => y.why.length - x.why.length || ((y.part.body || {}).health || 0) - ((x.part.body || {}).health || 0) || (x.part.price ? x.part.price.price : Infinity) - (y.part.price ? y.part.price.price : Infinity));
     if (!options.length) return null;
     const best = options[0];
-    return { part: best.part, why: best.why, extra: best.part.price && chosen.price ? best.part.price.price - chosen.price.price : null };
+    return { part: best.part, why: best.why, sturdier: best.sturdier, extra: best.part.price && chosen.price ? best.part.price.price - chosen.price.price : null };
   }
 
   // The parts a goal would fit: { slot key: part uuid }. A slot is left out when

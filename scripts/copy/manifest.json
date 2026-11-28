@@ -1372,6 +1372,20 @@
   "places": 1
  },
  {
+  "id": "490622",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Sustained, each",
+  "places": 1
+ },
+ {
+  "id": "549469",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Burst, each",
+  "places": 1
+ },
+ {
   "id": "0ce78a",
   "file": "src/app.js",
   "section": "KIND_SPEC",
@@ -1439,6 +1453,13 @@
   "file": "src/app.js",
   "section": "KIND_SPEC",
   "text": "damage each",
+  "places": 1
+ },
+ {
+  "id": "cdf574",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Damage, each",
   "places": 1
  },
  {
@@ -2023,6 +2044,27 @@
   "places": 2
  },
  {
+  "id": "d6df27",
+  "file": "src/app.js",
+  "section": "slotShell",
+  "text": "Equipped",
+  "places": 1
+ },
+ {
+  "id": "c77be0",
+  "file": "src/app.js",
+  "section": "slotShell",
+  "text": "Planned",
+  "places": 1
+ },
+ {
+  "id": "e61558",
+  "file": "src/app.js",
+  "section": "slotShell",
+  "text": "Stock",
+  "places": 1
+ },
+ {
   "id": "fd5f00",
   "file": "src/app.js",
   "section": "WHO_WORDS",
@@ -2324,6 +2366,27 @@
   "places": 1
  },
  {
+  "id": "33bd32",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Recommended",
+  "places": 1
+ },
+ {
+  "id": "9d9673",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Best energy gun",
+  "places": 1
+ },
+ {
+  "id": "b91d77",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Best ballistic gun",
+  "places": 1
+ },
+ {
   "id": "fe549d",
   "file": "src/app.js",
   "section": "slotDetail",
@@ -2489,6 +2552,20 @@
   "file": "src/app.js",
   "section": "slotDetail",
   "text": "I have fitted it",
+  "places": 1
+ },
+ {
+  "id": "19fbc8",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "All",
+  "places": 1
+ },
+ {
+  "id": "0c681e",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "that fit",
   "places": 1
  },
  {
@@ -4529,6 +4606,13 @@
   "places": 1
  },
  {
+  "id": "78386e",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "SCU, holds",
+  "places": 1
+ },
+ {
   "id": "818102",
   "file": "src/core/scoring.js",
   "section": "scoreShip",
@@ -5009,6 +5093,20 @@
   "file": "main.js",
   "section": "top",
   "text": "The checks folder is missing.",
+  "places": 1
+ },
+ {
+  "id": "01f0ac",
+  "file": "src/index.html",
+  "section": "page",
+  "text": "Citizen Ship",
+  "places": 1
+ },
+ {
+  "id": "b4e650",
+  "file": "src/index.html",
+  "section": "page",
+  "text": "Hauling",
   "places": 1
  }
 ]
