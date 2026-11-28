@@ -1109,28 +1109,17 @@
     // totals on the M80 and the Hull C). Power does not add up to a ship's own figure, so it is shown per plant.
     const compTiles = (() => {
       if (!ctx.ready) return '';
-      const of = (kind) => ctx.r.rows.filter((row) => row.kind === kind);
-      const fig = (part, f) => (part && part.comp && part.comp[f] != null ? part.comp[f] : null);
-      const total = (kind, f, pick) => { const rows = of(kind); if (!rows.length) return null; let sum = 0; for (const row of rows) { const v = fig(pick(row), f); if (v == null) { if (pick(row)) return null; continue; } sum += v * row.count; } return sum; };
-      const each = (kind, f, pick) => { const vals = of(kind).map((row) => fig(pick(row), f)).filter((v) => v != null); return vals.length ? [Math.min(...vals), Math.max(...vals)] : null; };
-      const stock = (row) => row.fitted;
-      const build = (row) => row.choice || row.fitted;
-      const tile = (label, now, next, show) => stat('ink', label, next == null ? '-' : show(next), next == null ? '' : !now ? (next ? 'Was empty' : '') : versus(now, next));
-      const powerNow = each('power', 'power', stock);
-      const powerNext = each('power', 'power', build);
-      const range = (r) => (r[0] === r[1] ? fmt(r[0]) : fmt(r[0]) + ' to ' + fmt(r[1]));
-      const speedNow = each('quantum', 'speed', stock);
-      const speedNext = each('quantum', 'speed', build);
-      // A shield swap can leave the health the same and change how fast it comes back, so the tile says both.
-      const hpNow = total('shield', 'hp', stock);
-      const hpNext = total('shield', 'hp', build);
-      const regenNow = total('shield', 'regen', stock);
-      const regenNext = total('shield', 'regen', build);
-      const shieldSub = hpNext == null ? '' : !hpNow ? (hpNext ? 'Was empty' : '') : hpNext !== hpNow || regenNext == null || !regenNow || regenNext === regenNow ? versus(hpNow, hpNext) : 'Regains ' + fmt(regenNext) + ' a second, ' + versus(regenNow, regenNext).toLowerCase();
-      return stat('ink', 'Shields', hpNext == null ? '-' : short(hpNext), shieldSub) +
-        stat('ink', 'Power, per plant', powerNext ? range(powerNext) : '-', powerNext && powerNow ? versus(powerNow[1], powerNext[1]) : '') +
-        tile('Cooling', total('cooler', 'cooling', stock), total('cooler', 'cooling', build), fmt) +
-        stat('ink', 'Quantum speed', speedNext ? fmt(speedNext[1] / 1e6) + '<small>Mm/s</small>' : '-', speedNext && speedNow ? versus(speedNow[1], speedNext[1]) : '');
+      const t = loadout.componentTotals(ctx.r.rows);
+      const sub = (pair) => (pair.build == null ? '' : pair.stock == null ? '' : !pair.stock ? (pair.build ? 'Was empty' : '') : versus(pair.stock, pair.build));
+      const value = (pair, show) => (pair.build == null ? '-' : show(pair.build));
+      // A shield swap can leave the health the same and change how fast it comes back. Only the change is said:
+      // a ship does not regain at the sum of its shields.
+      const faster = t.regen.stock && t.regen.build != null ? Math.round((t.regen.build / t.regen.stock - 1) * 100) : 0;
+      const shieldSub = t.shield.build != null && t.shield.build === t.shield.stock && faster ? 'Regains ' + Math.abs(faster) + '% ' + (faster > 0 ? 'faster' : 'slower') + ' than stock' : sub(t.shield);
+      return stat('ink', 'Shields', value(t.shield, short), shieldSub) +
+        stat('ink', 'Power, per plant', value(t.power, fmt), sub(t.power)) +
+        stat('ink', 'Cooling', value(t.cooling, fmt), sub(t.cooling)) +
+        stat('ink', 'Quantum speed', t.speed.build == null ? '-' : fmt(t.speed.build / 1e6) + '<small>Mm/s</small>', sub(t.speed));
     })();
     const componentRows = ctx.ready ? ctx.r.rows.filter((row) => KIND_SPEC[row.kind] && row.kind !== 'gun' && row.kind !== 'missile') : [];
     const componentsHTML = lo.components === undefined || (ctx.ready && !state.components.length) || !ctx.ready
@@ -1999,10 +1988,11 @@
     window.scrollTo(0, document.body.scrollHeight); await shot('2-plan-lower'); window.scrollTo(0, 0);
     state.contracts.forEach((c) => { if (c.status !== 'available') c.status = 'completed'; }); actions['demo-add']();
     const routeTile = document.querySelector('.tile.ink'); if (routeTile) { window.scrollTo(0, routeTile.offsetTop - 70); await shot('2b-route'); window.scrollTo(0, 0); }
-    ui.tab = 'plan'; render(); await shot('3-jobs');
-    if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); await shot('4-jobs-why'); ui.open.clear(); }
+    ui.tab = 'plan'; render(); { const t = [...document.querySelectorAll('h2.part-title')].find((h) => h.textContent === 'Jobs'); if (t) { t.scrollIntoView(); window.scrollBy(0, -70); } } await shot('3-jobs');
+    if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); { const t = [...document.querySelectorAll('h2.part-title')].find((h) => h.textContent === 'Jobs'); if (t) { t.scrollIntoView(); window.scrollBy(0, -70); } } await shot('4-jobs-why'); ui.open.clear(); }
     ui.tab = 'settings'; render(); await shot('7-settings');
-    { const title = document.querySelector('h2.part-title'); if (title) { title.scrollIntoView(); window.scrollBy(0, -70); await shot('7g-fleet-in-settings'); const box = document.getElementById('fleet-search'); if (box) { box.value = 'huge'; box.dispatchEvent(new Event('input', { bubbles: true })); await shot('7h-fleet-search'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); } window.scrollTo(0, 0); } }
+    { const title = document.querySelector('h2.part-title'); if (title) { title.scrollIntoView(); window.scrollBy(0, -70); await shot('7g-fleet-in-settings'); { const first = document.querySelector('[data-own]'); if (first) first.click(); const pos = () => [...document.querySelectorAll('table.fleet th')].map((th) => Math.round(th.getBoundingClientRect().left)).join(','); const before = pos(); const only = document.getElementById('owned-only'); only.click(); const after = pos(); setStatus('Self-test: fleet columns before ' + before + ' / owned only ' + after); document.querySelector('h2.part-title').scrollIntoView(); window.scrollBy(0, -70); await shot('7i-fleet-owned-only'); document.getElementById('owned-only').click(); const again = document.querySelector('[data-own]'); if (again && !again.checked) again.click(); }
+      const box = document.getElementById('fleet-search'); if (box) { box.value = 'huge'; box.dispatchEvent(new Event('input', { bubbles: true })); await shot('7h-fleet-search'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); } window.scrollTo(0, 0); } }
     window.scrollTo(0, 260); await shot('7a-settings-colours');
     state.colours = { plan: '#1d1a5c', money: '#b7ff3c', lists: '#2f4f4f' }; render(); window.scrollTo(0, 260); await shot('7b-settings-my-colours'); ui.tab = 'plan'; render(); window.scrollTo(0, 0); await shot('7c-plan-my-colours');
     ui.tab = 'plan'; render(); await shot('7d-jobs-my-colours');

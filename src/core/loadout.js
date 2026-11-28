@@ -663,6 +663,42 @@
     return out;
   }
 
+  // What the fitted components add up to, stock and as built, from evaluate()'s rows.
+  //   shield, cooling: every fitted part added up (Erkul shows the same totals on the M80 and the Hull C).
+  //   power:           per plant, because a ship's usable power is not its plants added together.
+  //   speed:           the quantum drive's speed in m/s.
+  //   regen:           shield regeneration added up. Only its change is meaningful: ships do not regenerate
+  //                    at the sum of their shields, so callers show the percentage, never this total.
+  // Each is { stock, build }. A value is null when a fitted part's figure is unknown (never counted as zero).
+  // An empty slot adds nothing.
+  function componentTotals(rows) {
+    const of = (kind) => list(rows).filter((row) => row.kind === kind);
+    const stock = (row) => (row.item && row.item.empty ? undefined : row.fitted); // undefined: truly empty
+    const build = (row) => row.choice || stock(row);
+    const fig = (part, f) => (part && part.comp && part.comp[f] != null ? part.comp[f] : null);
+    const sum = (kind, f, pick) => {
+      const group = of(kind);
+      if (!group.length) return null;
+      let total = 0;
+      for (const row of group) {
+        const part = pick(row);
+        if (part === undefined) continue;
+        const v = fig(part, f);
+        if (v == null) return null;
+        total += v * row.count;
+      }
+      return total;
+    };
+    const top = (kind, f, pick) => {
+      const group = of(kind).filter((row) => pick(row) !== undefined);
+      if (!group.length) return null;
+      const values = group.map((row) => fig(pick(row), f));
+      return values.some((v) => v == null) ? null : Math.max(...values);
+    };
+    const pair = (fn, kind, f) => ({ stock: fn(kind, f, stock), build: fn(kind, f, build) });
+    return { shield: pair(sum, 'shield', 'hp'), regen: pair(sum, 'shield', 'regen'), power: pair(top, 'power', 'power'), cooling: pair(sum, 'cooler', 'cooling'), speed: pair(top, 'quantum', 'speed') };
+  }
+
   // A build for one goal: evaluate() with the goal's own picks.
   function recommend(loadout, catalogue, goalID, options) {
     const out = evaluate(loadout, catalogue, picksFor(slotsOf(loadout, catalogue, options).slots, goalID), options);
@@ -670,7 +706,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, picksFor, shop, evaluate, recommend };
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;

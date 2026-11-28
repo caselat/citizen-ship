@@ -1189,14 +1189,32 @@ test('M80 components: what fits, and what is recommended for each kind', () => {
   // A gun cannot go in a shield slot.
   assert.strictEqual(loadout.evaluate(loadouts.M80, parts, { [slots[0].key]: loadouts.GUNS[0].uuid }).cost, 0);
 });
-test('shield totals: the M80\'s shields add up to the ship\'s figure, the Hull C\'s do not', () => {
+test('component figures: stock totals match Erkul on the M80 and the Hull C, and an unknown part is never a zero', () => {
   const parts = { guns: loadouts.GUNS, missiles: loadouts.MISSILES, components: loadouts.COMPONENTS };
-  // M80: 2 x 10,000 is the ship's own 20,000, so a swap can be shown as a new total.
-  assert.strictEqual(loadout.evaluate(loadouts.M80, parts, {}).shields.stock, loadouts.M80.shield.hp);
-  // Hull C: 4 x 72,000 is 288,000 but the ship says 144,000, so its shields must not be added up.
-  const hull = loadout.evaluate(loadouts.HULL_C, parts, {});
-  assert.strictEqual(hull.shields.stock, 288000);
-  assert.notStrictEqual(hull.shields.stock, loadouts.HULL_C.shield.hp);
+  const stockOf = (lo) => { const t = loadout.componentTotals(loadout.evaluate(lo, parts, {}).rows); return [t.shield.stock, t.power.stock, t.cooling.stock, Math.round(t.speed.stock / 1e6)]; };
+  // M80: two 10,000 shields, 18 per plant, one cooler at 34, 263 Mm/s. Erkul and the wiki both give 20,000.
+  assert.deepStrictEqual(stockOf(loadouts.M80), [20000, 18, 34, 263]);
+  // Hull C: four 72,000 shields. Erkul shows 288,000; the wiki's ship record says 144,000. The parts are added up, as Erkul does.
+  assert.deepStrictEqual(stockOf(loadouts.HULL_C), [288000, 24, 120, 532]);
+  // A build: Lorica shields keep the health and regain faster, SunFire raises the speed.
+  const slots = loadout.slotsOf(loadouts.M80, parts).slots;
+  const lorica = loadouts.COMPONENTS.find((c) => c.name === "7MA 'Lorica'");
+  const sunfire = loadouts.COMPONENTS.find((c) => c.name === 'SunFire');
+  const built = loadout.componentTotals(loadout.evaluate(loadouts.M80, parts, { [slots.find((s) => s.kind === 'shield').key]: lorica.uuid, [slots.find((s) => s.kind === 'quantum').key]: sunfire.uuid }).rows);
+  assert.deepStrictEqual([built.shield.stock, built.shield.build], [20000, 20000]);
+  assert.strictEqual(Math.round((built.regen.build / built.regen.stock - 1) * 100), 16);
+  assert.deepStrictEqual([Math.round(built.speed.stock / 1e6), Math.round(built.speed.build / 1e6)], [263, 331]);
+  // A ship whose stock shield is not in the parts list: unknown, shown as a dash, never zero or a false gain.
+  const unknown = JSON.parse(JSON.stringify(loadouts.M80));
+  unknown.components.filter((c) => c.kind === 'shield').forEach((c) => { c.uuid = 'not-in-list'; c.name = 'Mystery Shield'; });
+  const u = loadout.componentTotals(loadout.evaluate(unknown, parts, {}).rows);
+  assert.deepStrictEqual([u.shield.stock, u.shield.build, u.cooling.stock], [null, null, 34]);
+  // An empty slot adds nothing, and filling it counts.
+  const withSpare = JSON.parse(JSON.stringify(loadouts.M80));
+  withSpare.components.push({ id: 'loadout.99', kind: 'shield', uuid: '', name: '', size: null, grade: '', partClass: '', empty: true, slot: { editable: true, minSize: 2, maxSize: 2, takesGuns: false, takes: ['Shield'], tags: [] } });
+  const spareSlot = loadout.slotsOf(withSpare, parts).slots.find((s) => s.item.empty);
+  assert.strictEqual(loadout.componentTotals(loadout.evaluate(withSpare, parts, {}).rows).shield.stock, 20000);
+  assert.strictEqual(loadout.componentTotals(loadout.evaluate(withSpare, parts, { [spareSlot.key]: lorica.uuid }).rows).shield.build, 30000);
 });
 test('Hull C: crew turrets counted in the pilot total are not a mismatch, and tractor beams are left alone', () => {
   assert.deepStrictEqual(loadout.check(loadouts.HULL_C), []);
