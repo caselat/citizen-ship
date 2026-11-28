@@ -1517,4 +1517,23 @@ test('salvage: a planned module is bought once per head, and changes no weapon f
   assert.strictEqual(loadout.evaluate(loadouts.RECLAIMER, SALVAGE_PARTS, { [key]: '9dd4d8a5' }).cost, 0);
 });
 
+test('a city spaceport named in a contract is the landing zone on that planet', () => {
+  // Read from a real contract, 28 Nov 2026: "Deliver 0/24 SCU of Distilled Spirits to NB Int. Spaceport on microTech."
+  // The wiki's location list has New Babbage (a landing zone under microTech) and no spaceport by name.
+  const L = require('../src/core/locations.js');
+  const places = [
+    { id: 'mt', name: 'microTech', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'nb', name: 'New Babbage', type: 'LandingZone', system: 'Stanton', parentID: 'mt' },
+    { id: 'hu', name: 'Hurston', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'lv', name: 'Lorville', type: 'LandingZone', system: 'Stanton', parentID: 'hu' },
+    { id: 'sh', name: 'Shubin Mining Facility SMO-22', type: 'Outpost', system: 'Stanton', parentID: 'mt' },
+  ];
+  const hit = L.matchLocation('NB Int. Spaceport on microTech.', places);
+  assert.deepStrictEqual([hit && hit.location.name, hit && hit.how], ['New Babbage', 'spaceport']);
+  // A named place on the same planet is still that place, not the spaceport.
+  assert.strictEqual(L.matchLocation('Shubin Mining Facility SMO-22 on microTech', places).location.name, 'Shubin Mining Facility SMO-22');
+  // No spaceport word, no guess.
+  assert.strictEqual(L.matchLocation('NB Int. on microTech', places), null);
+});
+
 console.log('\n' + passed + ' passed');
