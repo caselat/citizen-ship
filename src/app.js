@@ -852,7 +852,8 @@
   const cols = (widths) => '<colgroup>' + widths.map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
   const versus = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from stock' : 'Stock');
 
-  const buildFor = (shipID) => ({ picks: (state.builds[shipID] && state.builds[shipID].picks) || {} });
+  // A build saved by the earlier goal-based version (it has a goal) starts again at stock.
+  const buildFor = (shipID) => { const saved = state.builds[shipID]; return { picks: (saved && saved.goal === undefined && saved.picks) || {} }; };
   // The location id of where you are, when it has a starmap position.
   function hereLocationID() {
     if (!hereKnown()) return null;
@@ -892,6 +893,7 @@
     const isGun = !isMissile && (first.burst != null || first.alpha != null);
     const held = first.slot && first.slot.maxSize != null ? first.slot : { minSize: first.size != null ? first.size : m.minSize, maxSize: first.size != null ? first.size : m.maxSize };
     const name = part ? part.name : first.name;
+    const others = [...new Set(m.items.map((i) => i.name))].filter((n) => n !== first.name); // a position that mixes parts, if the data ever has one
     let figure = '';
     if (isGun) {
       const each = part && part.gun ? part.gun.sustained60 : first.sustained;
@@ -903,7 +905,7 @@
     const openKey = 'part:' + m.id;
     const isOpen = ui.open.has(openKey);
     const line = '<div class="line" data-action="toggle" data-id="' + esc(openKey) + '" role="button" tabindex="0"><span class="size">' + sizeText(held) + '</span>' +
-      '<span class="what">' + count + ' × ' + esc(name) + (row && row.choice ? '<span class="mark mine">Not stock</span>' : '') + '</span>' +
+      '<span class="what">' + count + ' × ' + esc(name) + (others.length ? ' + ' + esc(others.join(' + ')) : '') + (row && row.choice ? '<span class="mark mine">Not stock</span>' : '') + '</span>' +
       '<span class="does">' + figure + '</span><span class="sign">' + (isOpen ? '&minus;' : '+') + '</span></div>';
     return '<div class="slot' + (isOpen ? ' open' : '') + '">' + line + (isOpen ? '<div class="more">' + slotDetail({ m, group, first, row, part, stockPart, count, isGun, isMissile }, ctx) + '</div>' : '') + '</div>';
   }
@@ -962,7 +964,8 @@
       const shopLine = (label, v) => '<div class="shop"><span class="col-label">' + label + '</span><span><b>' + esc(v.place) + '</b>' + (v.system ? ', ' + esc(v.system) : '') + '</span><span>' + whereText(v, ctx.hereID) + '</span><span class="num">' + short(v.items[0].priceEach) + ' each</span><span class="num"><b>' + short(v.subtotal) + '</b> for ' + count + '</span></div>';
       const stale = !Array.isArray(row.choice.offers);
       buy = '<div class="buy">' + (!cheap ? '<p class="muted small">No shop lists this part.</p>'
-        : close && close.placeID === cheap.placeID ? shopLine('Cheapest and closest', cheap)
+        // The closest shop at the cheapest price is the only line needed.
+        : close && close.items[0].priceEach === cheap.items[0].priceEach ? shopLine('Cheapest and closest', close)
           : shopLine('Cheapest', cheap) + (close ? shopLine('Closest', close)
             : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh at the top to find it.' : !state.locations.length ? 'Sync in Settings to get the starmap.' : 'Choose where you are at the top.') + '</span></div>')) +
         '<button class="btn small-btn back"' + fit('') + '>Put the stock ' + esc(row.fittedName) + ' back</button></div>';
@@ -971,7 +974,8 @@
     // Everything that fits, one level further down.
     const allKey = 'all:' + row.key;
     const allOpen = ui.open.has(allKey);
-    const listed = row.candidates.some((p) => p.name === row.fittedName) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates);
+    const hasFigures = (p) => !!(isGun ? p.gun : p.missile);
+    const listed = (row.candidates.some((p) => p.name === row.fittedName) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates)).filter(hasFigures);
     let all = '';
     if (listed.length > 1) {
       all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' All ' + listed.length + ' ' + (isGun ? 'guns' : 'missiles') + ' that fit</button>';
@@ -1792,8 +1796,9 @@
         if (lines().length) {
           const hereBefore = state.currentLocationID;
           const at = (name) => { const l = state.locations.find((x) => x.name === name); if (l) pickHere('place', 'loc:' + l.id); return !!l; };
-          lines()[0].click(); await shot('L-' + id + '-open-stock');
-          at('Area18'); render();
+          lines().forEach((l) => ui.open.add(l.dataset.id)); render(); await shot('L-' + id + '-every-row-open'); ui.open.clear(); render();
+          at('Orison'); lines()[0].click(); const fitFirst = document.querySelector('.reco button'); if (fitFirst) { fitFirst.click(); await shot('L-' + id + '-same-price'); document.querySelector('.buy .back').click(); }
+          at('Area18'); render(); await shot('L-' + id + '-open-stock');
           const reco = [...document.querySelectorAll('.reco button')]; if (reco[1]) { reco[1].click(); await shot('L-' + id + '-fitted-energy'); }
           const all = document.querySelector('.fold-btn'); if (all) { all.click(); await shot('L-' + id + '-all-that-fit'); document.querySelector('.fold-btn').click(); }
           lines()[0].click();
