@@ -287,19 +287,35 @@ ipcMain.handle('loadout:sync', async (_event, uuid) => {
 // Every ship gun, for recommending what to fit. One documented, paged route
 // (GET /api/items with filter[classification]); the list records carry the
 // damage figures and shop prices, confirmed live on 28 Nov 2026 (168 guns).
+// Every item of one classification, all pages. The filter and paging parameters
+// are the ones the gun list already uses; "Ship.Missile.Missile" is the
+// classification the wiki's own missile records carry.
+async function itemsOfClass(classification) {
+  const all = [];
+  for (let page = 1; page <= 20; page++) {
+    const body = await getJSON(ITEMS_URL + '?filter[classification]=' + classification + '&page[size]=200&page[number]=' + page);
+    const data = Array.isArray(body && body.data) ? body.data : [];
+    all.push(...data);
+    const last = body && body.meta && body.meta.last_page;
+    if (!data.length || (last && page >= last)) break;
+  }
+  return all;
+}
+
 ipcMain.handle('weapons:sync', async () => {
   try {
-    const all = [];
-    for (let page = 1; page <= 20; page++) {
-      const body = await getJSON(ITEMS_URL + '?filter[classification]=Ship.Weapon.Gun&page[size]=200&page[number]=' + page);
-      const data = Array.isArray(body && body.data) ? body.data : [];
-      all.push(...data);
-      const last = body && body.meta && body.meta.last_page;
-      if (!data.length || (last && page >= last)) break;
+    const all = await itemsOfClass('Ship.Weapon.Gun');
+    // Missiles are a second request. If it fails, the guns are still returned.
+    let missiles = null;
+    let missilesError = '';
+    try {
+      missiles = loadoutCore.missileCatalogue(await itemsOfClass('Ship.Missile.Missile'));
+    } catch (error) {
+      missilesError = String((error && error.message) || error);
     }
-    return { ok: true, guns: loadoutCore.gunCatalogue(all), version: (all[0] && all[0].version) || '' };
+    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, version: (all[0] && all[0].version) || '' };
   } catch (error) {
-    return { ok: false, guns: [], error: String((error && error.message) || error) };
+    return { ok: false, guns: [], missiles: null, error: String((error && error.message) || error) };
   }
 });
 

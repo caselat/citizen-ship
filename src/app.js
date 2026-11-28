@@ -41,6 +41,7 @@
     // Every ship gun worth recommending, from the wiki (see core/loadout.js gunCatalogue).
     weapons: [],
     weaponsVersion: '',
+    missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
     // Builds you are trying on the Loadout tab: { shipID: { goal, picks: { slot key: gun id, '' = stock } } }
     builds: {},
     buyFrom: 'nearest', // 'nearest' | 'cheapest': which shop the shopping list sends you to
@@ -844,7 +845,7 @@
   }
 
   // One group of identical weapon positions as a row.
-  function mountRow(group, lo) {
+  function mountRow(group, lo, ctx) {
     const m = group.mount;
     const first = m.items[0];
     // The badge is the size of what the position holds: the gun's own slot when known, else the item, else the mount.
@@ -859,7 +860,14 @@
       group.count > 1 ? group.count + ' ' + unit + 's' : '',
       m.operators.length ? m.operators.map((o) => OPERATOR_WORDS[o] || esc(o)).join(' or ') : 'operator not listed',
     ].filter(Boolean).join(', ');
-    const open = '<div class="mount"><div class="size">' + size + '</div>';
+    // The changeable parts in this position, when the build could be worked out.
+    const partRows = ctx && ctx.ready ? [...new Set(m.items.map((i) => m.id + '|' + (i.uuid || i.name)))].map((key) => ctx.rowsByKey.get(key)).filter(Boolean) : [];
+    const openKey = 'part:' + m.id;
+    const isOpen = partRows.length > 0 && ui.open.has(openKey);
+    const trying = partRows.filter((row) => row.choice).map((row) => '<div class="trying">Trying: ' + esc(row.choice.name) + '</div>').join('');
+    const changeButton = partRows.length ? '<button class="btn small-btn change" data-action="toggle" data-id="' + esc(openKey) + '">' + (isOpen ? 'Close' : trying ? 'Change' : 'See what fits') + '</button>' : '';
+    const panel = isOpen ? '<div class="panel">' + partRows.map((row) => partPanel(row, ctx)).join('') + '</div>' : '';
+    const open = '<div class="mount' + (isOpen ? ' open' : '') + '"><div class="size">' + size + '</div>';
     if (!first) return open + '<div class="where"><div class="name">Empty</div><div>' + mountLine + '</div></div><div class="detail muted">Nothing fitted here.</div></div>';
     const item = lo.items && lo.items[first.uuid];
     const price = item && item.price ? '<div class="facts"><span><b>' + short(item.price.price) + ' aUEC</b> at ' + esc(item.price.shop || item.price.place) +
@@ -871,7 +879,7 @@
     m.items.forEach((i) => counts.set(i.name, (counts.get(i.name) || 0) + group.count));
     const fitted = [...counts].map(([itemName, n]) => n + ' × ' + esc(itemName)).join(' + ');
     const where = '<div class="where"><div class="name">' + fitted + '</div>' + maker + '<div>' + mountLine + '</div>' +
-      (counts.size > 1 ? '<div>Details are for the ' + esc(first.name) + '.</div>' : '') + '</div>';
+      (counts.size > 1 ? '<div>Details are for the ' + esc(first.name) + '.</div>' : '') + trying + changeButton + '</div>';
     // A mining laser, tractor beam or other tool sits in a weapon position but is not a weapon.
     const isMissile = first.missileDamage != null || !!(item && item.missile);
     const isGun = m.burst != null || m.alpha != null || !!(item && item.gun);
@@ -907,14 +915,16 @@
         (g.speed != null ? '<span>' + fmt(g.speed) + ' m/s shots</span>' : '') +
         (g.rounds != null ? '<span>Carries ' + fmt(g.rounds) + ' rounds</span>' : g.capacitor && g.capacitor.shots != null ? '<span>No ammunition. Charge for ' + fmt(g.capacitor.shots) + ' shots, refilling ' + known(g.capacitor.refillPerSecond) + ' a second</span>' : '') + '</div>';
     }
-    return open + where + '<div class="detail">' + body + price + '</div></div>';
+    return open + where + '<div class="detail">' + body + price + '</div>' + panel + '</div>';
   }
 
-  // ---- Trying a build: swap guns, see the numbers, find where to buy ----------------
+  // ---- Trying a build: swap parts, see the numbers, find where to buy ---------------
 
   const ammoText = (g) => (g.rounds != null ? fmt(g.rounds) + ' rounds' : g.capacitor && g.capacitor.shots != null ? 'None needed' : 'not known');
-  const change = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from ' + fmt(now) : 'Same as stock');
-  const GUN_KINDS = [['physical', 'Ballistic, carries ammunition'], ['energy', 'Energy, no ammunition'], ['distortion', 'Distortion, disables systems']];
+  const change = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from ' + (now >= 100000 ? short(now) : fmt(now)) : 'Same as stock');
+  const SIGNAL_SHORT = { Electromagnetic: 'Electromagnetic', Infrared: 'Heat', CrossSection: 'Cross-section' };
+  const sizeText = (slot) => (slot && slot.maxSize != null ? (slot.minSize === slot.maxSize ? 'S' + slot.maxSize : 'S' + slot.minSize + ' to ' + slot.maxSize) : 'S?');
+  const cols = (widths) => '<colgroup>' + widths.map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
 
   const buildFor = (shipID) => state.builds[shipID] || { goal: 'sustained', picks: {} };
   // The location id of where you are, when it has a starmap position.
@@ -924,94 +934,128 @@
     return station ? station.locationID : null;
   }
 
-  function buildHTML(lo) {
-    const head = '<div class="row"><h2>Try a build</h2><span class="muted small push">Guns only. Mounts, turrets, missiles and other components stay as fitted.</span></div>';
-    if (!state.weapons.length) {
-      return '<div class="tile span-4">' + head + '<p class="muted" style="max-width:70ch">This needs the list of every ship gun from the wiki, fetched once.</p>' +
-        '<div class="row"><button class="btn light" data-action="weapons-sync"' + (ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : 'Get the gun list') + '</button></div></div>';
-    }
+  // Everything the Loadout tab needs about the build being tried, worked out once per draw.
+  function buildContext(lo) {
+    const ctx = { ready: false, needsRefresh: false, rowsByKey: new Map() };
+    if (!state.weapons.length || !lo || !lo.known) return ctx;
     const build = buildFor(ui.loadoutShipID);
     const hereID = hereLocationID();
+    const parts = { guns: state.weapons, missiles: state.missiles };
     const options_ = { soldOnly: ui.soldOnly, buy: state.buyFrom, distanceTo: hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, state.jumps) : null };
-    const found = loadout.slotsOf(lo, state.weapons, options_);
-    if (found.needsRefresh) return '<div class="tile span-4">' + head + '<p class="warn">This loadout was saved before the app recorded what each slot accepts. Press Refresh at the top, then come back.</p></div>';
-    if (!found.slots.length) return '<div class="tile span-4">' + head + '<p class="muted">This ship has no guns to change.</p></div>';
+    const found = loadout.slotsOf(lo, parts, options_);
+    if (found.needsRefresh) { ctx.needsRefresh = true; return ctx; }
     // The goal fills every slot. A slot you set by hand wins over the goal ('' means stock).
     const goal = loadout.GOALS.find((g) => g.id === build.goal) || loadout.GOALS[1];
-    const picks = Object.assign(loadout.picksFor(found.slots, goal.id), build.picks);
-    const r = loadout.evaluate(lo, state.weapons, picks, options_);
-    const byHand = Object.keys(build.picks).filter((key) => r.rows.some((row) => row.key === key)).length;
+    const goalPicks = loadout.picksFor(found.slots, goal.id);
+    const r = loadout.evaluate(lo, parts, Object.assign({}, goalPicks, build.picks), options_);
+    r.rows.forEach((row) => ctx.rowsByKey.set(row.key, row));
+    const byHand = Object.keys(build.picks).filter((key) => ctx.rowsByKey.has(key) && (build.picks[key] || '') !== (goalPicks[key] || ''));
+    const hereName = hereID ? stationName(state.currentLocationID) : '';
+    // One line that says which shops are being shown, used in every panel and in the shopping list.
+    const shopRule = r.staleOffers ? 'The saved parts list only knows the cheapest shop for each part. Refresh it to find the nearest place.'
+      : state.buyFrom !== 'nearest' ? 'Shops shown are the cheapest listed anywhere.'
+        : !state.locations.length ? 'Sync in Settings to get the starmap, then the app can find the nearest shop. Showing the cheapest.'
+          : !hereID ? 'Choose where you are at the top to see the nearest shop. Showing the cheapest.'
+            : 'Shops shown are the nearest to ' + hereName + '.';
+    return Object.assign(ctx, { ready: true, build, goal, goalPicks, r, hereID, hereName, options_, byHand, shopRule });
+  }
 
-    const controls = '<div class="filters" style="margin:12px 0 0"><label>Fill every slot with<select data-build-goal>' + options(loadout.GOALS.map((g) => [g.id, g.label]), goal.id) + '</select></label>' +
-      '<label class="inline small" style="flex-direction:row;padding-bottom:9px"><input type="checkbox" data-ui-check="soldOnly"' + (ui.soldOnly ? ' checked' : '') + '> Only guns with a shop price</label>' +
-      (byHand ? '<button class="btn small-btn" data-action="build-reset">Undo my ' + plural(byHand, 'change') + '</button>' : '') +
-      '<span class="muted small" style="padding-bottom:9px">' + esc(goal.rule) + ' Change any slot in the table below.</span></div>';
+  // "You are here", "228 km", "24 Gm" or "1 jump away" for a place on a shopping list.
+  const whereText = (v, hereID) => (v.placeID && v.placeID === hereID ? 'You are here' : v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e8 ? fmt(v.distance / 1000) + ' km' : scoring.formatDistance(v.distance));
 
-    // One row per group of identical slots. Figures are for one gun; the grey line is the stock gun.
-    const two = (now, was, swapped) => '<td class="num"><div>' + now + '</div>' + (swapped ? '<div class="was">' + was + '</div>' : '') + '</td>';
-    const gunOption = (g, selected) => '<option value="' + esc(g.uuid) + '"' + (selected ? ' selected' : '') + '>' + esc(g.name) + ', ' + fmt(g.gun.sustained60) + ' sustained' + (g.price ? '' : ', not sold') + '</option>';
-    const rows = r.rows.map((row) => {
-      const gun = (row.choice || row.fitted || {}).gun || {};
-      const was = (row.fitted || {}).gun || {};
-      const swapped = !!row.choice;
-      const size = row.slot && row.slot.maxSize != null ? (row.slot.minSize === row.slot.maxSize ? 'S' + row.slot.maxSize : 'S' + row.slot.minSize + ' to ' + row.slot.maxSize) : 'S?';
-      const others = row.candidates.filter((g) => g.uuid !== (row.fitted && row.fitted.uuid) && g.name !== row.fittedName);
-      const select = row.open && others.length
-        ? '<select data-build-slot="' + esc(row.key) + '"><option value=""' + (swapped ? '' : ' selected') + '>Stock: ' + esc(row.fittedName) + '</option>' +
-          GUN_KINDS.map(([kind, label]) => { const list = others.filter((g) => g.gun.damageType === kind); return list.length ? '<optgroup label="' + label + '">' + list.map((g) => gunOption(g, swapped && g.uuid === row.choice.uuid)).join('') + '</optgroup>' : ''; }).join('') + '</select>'
-        : '<div class="fixed">' + esc(row.fittedName) + '</div>';
-      const under = swapped ? esc(row.choice.gun.typeLabel || '') + '<span class="was"> Stock: ' + esc(row.fittedName) + '</span>' : row.why ? esc(row.why) : esc(gun.typeLabel || '') + ', stock';
-      const price = swapped ? (r.priceOf[row.choice.name] != null ? short(r.priceOf[row.choice.name]) : 'n/a') : 'Fitted';
-      const openKey = 'compare:' + row.key;
-      const isOpen = ui.open.has(openKey);
-      const current = swapped ? row.choice.uuid : '';
-      const compare = row.candidates.length > 1 ? '<tr class="more"><td></td><td colspan="8"><button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(openKey) + '">' + (isOpen ? '&minus;' : '+') + ' Compare all ' + row.candidates.length + ' guns that fit this slot</button>' +
-        (isOpen ? '<table class="rivals"><thead><tr><th>Gun</th><th>Kind</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Shot speed</th><th class="num">Range</th><th>Ammunition</th><th class="num">From</th><th></th></tr></thead><tbody>' +
-        row.candidates.map((g) => {
-          const stock = g.name === row.fittedName || g.uuid === (row.fitted && row.fitted.uuid);
-          const on = stock ? !swapped : g.uuid === current;
-          return '<tr' + (on ? ' class="on"' : '') + '><td>' + esc(g.name) + (stock ? ' <span class="muted">(stock)</span>' : '') + '</td><td class="muted">' + esc(g.gun.typeLabel) + '</td><td class="num">' + known(g.gun.sustained60) + '</td><td class="num">' + known(g.gun.burst) + '</td><td class="num">' + known(g.gun.alpha) +
-            '</td><td class="num">' + known(g.gun.speed) + '</td><td class="num">' + known(g.gun.range) + '</td><td>' + ammoText(g.gun) + '</td><td class="num">' + (g.price ? short(g.price.price) : 'n/a') + '</td><td class="num">' +
-            (on ? 'In the slot' : row.open ? '<button class="btn try" data-action="build-pick" data-id="' + esc(row.key + '@@' + (stock ? '' : g.uuid)) + '">Try it</button>' : '') + '</td></tr>';
-        }).join('') + '</tbody></table>' : '') + '</td></tr>' : '';
-      return '<tr class="slot' + (swapped ? ' swapped' : '') + '"><td><div class="size">' + size + '</div><div class="count">' + plural(row.count, 'slot') + '</div></td>' +
-        '<td class="gun">' + select + '<div class="under">' + under + '</div></td>' +
-        two(known(gun.sustained60), known(was.sustained60), swapped) + two(known(gun.burst), known(was.burst), swapped) + two(known(gun.alpha), known(was.alpha), swapped) +
-        two(known(gun.speed), known(was.speed), swapped) + two(known(gun.range), known(was.range), swapped) +
-        '<td>' + ammoText(gun) + '</td><td class="num">' + price + '</td></tr>' + compare;
+  // The parts that fit one slot, opened under its row in the Weapons list.
+  function partPanel(row, ctx) {
+    const isGun = row.kind === 'gun';
+    const noun = isGun ? 'gun' : 'missile';
+    const head = '<div class="row"><b>' + sizeText(row.slot) + ' ' + noun + ' slot, ' + row.count + ' on this ship</b><span class="muted small push">' + esc(ctx.shopRule) + '</span></div>';
+    if (!row.open) return head + '<p class="muted small">' + esc(row.why) + '</p>';
+    // The stock part leads the list when shops do not sell it, so it can always be put back.
+    const isStock = (g) => g.name === row.fittedName || g.uuid === (row.fitted && row.fitted.uuid);
+    const listed = row.candidates.some(isStock) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates);
+    if (listed.length < 2) return head + '<p class="muted small">' + esc(row.why || 'Nothing else in the list fits this slot.') + '</p>';
+    // Which part each goal would choose here. Missiles have one rule, so one mark.
+    const marks = new Map();
+    for (const g of loadout.GOALS.filter((x) => x.accepts && (isGun || x.id === 'sustained'))) {
+      const pick = loadout.goalChoice(row, g.id);
+      const applies = pick || !isGun || (row.fitted && row.fitted.gun && g.accepts(row.fitted));
+      if (!applies) continue;
+      const id = pick ? pick.uuid : 'stock';
+      marks.set(id, (marks.get(id) || []).concat(g.label));
+    }
+    const body = listed.map((g) => {
+      const stock = isStock(g);
+      const on = stock ? !row.choice : !!row.choice && g.uuid === row.choice.uuid;
+      const tags = (marks.get(stock ? 'stock' : g.uuid) || []).map((label) => '<span class="mark">' + esc(label) + '</span>').join('');
+      const offer = g.price ? loadout.shop([{ gun: g, count: row.count }], ctx.options_).visits[0] : null;
+      const name = '<td><div class="pname">' + esc(g.name) + (stock ? ' <span class="muted">(stock)</span>' : '') + '</div><div class="sub">' + esc(isGun ? g.gun.typeLabel : g.maker || '') + tags + '</div></td>';
+      const figures = isGun
+        ? '<td class="num">' + known(g.gun.sustained60) + '</td><td class="num">' + known(g.gun.burst) + '</td><td class="num">' + known(g.gun.alpha) + '</td><td class="num">' + known(g.gun.speed) + '</td><td class="num">' + known(g.gun.range) + '</td><td>' + ammoText(g.gun) + '</td>'
+        : '<td class="num">' + known(g.missile.damage) + '</td><td>' + esc(SIGNAL_SHORT[g.missile.signal] || g.missile.signal || 'not known') + '</td><td class="num">' + known(g.missile.lockTime, ' s') + '</td><td class="num">' + known(g.missile.lockRangeMax, ' m') + '</td><td class="num">' + known(g.missile.speed, ' m/s') + '</td>';
+      const buy = '<td class="num">' + (offer ? short(offer.items[0].priceEach) : 'n/a') + '</td><td>' + (offer ? '<div class="clip">' + esc(offer.place) + '</div><div class="sub">' + (offer.placeID && offer.placeID === ctx.hereID ? 'You are here' : [offer.system, whereText(offer, ctx.hereID)].filter(Boolean).map(esc).join(', ')) + '</div>' : '<span class="muted">Not sold</span>') + '</td>';
+      const action = '<td class="num">' + (on ? '<span class="inslot">In the slot</span>' : '<button class="btn try" data-action="build-pick" data-id="' + esc(row.key + '@@' + (stock ? '' : g.uuid)) + '">Try it</button>') + '</td>';
+      return '<tr' + (on ? ' class="on"' : '') + '>' + name + figures + buy + action + '</tr>';
     }).join('');
-    const table = '<div class="scroll-x"><table class="build"><thead><tr><th>Slot</th><th>Gun</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Shot speed, m/s</th><th class="num">Range, m</th><th>Ammunition</th><th class="num">Each, aUEC</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    const headRow = isGun
+      ? '<th>Gun</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Shot speed</th><th class="num">Range</th><th>Ammunition</th>'
+      : '<th>Missile</th><th class="num">Damage</th><th>Homes on</th><th class="num">Lock time</th><th class="num">Lock range</th><th class="num">Speed</th>';
+    return head + '<div class="scroll-x"><table class="parts">' + cols(isGun ? [24, 8, 7, 7, 8, 7, 10, 7, 14, 8] : [22, 8, 14, 8, 11, 9, 7, 14, 7]) +
+      '<thead><tr>' + headRow + '<th class="num">Each</th><th>Buy at</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>' +
+      (isGun ? '' : '<p class="muted small" style="margin:8px 0 0">Most damage looks only at damage. What a missile homes on is not weighed, and it decides which targets it tracks well.</p>');
+  }
 
-    // Where to buy.
+  // The result of the build, read-only: what changed, the new totals and where to buy.
+  function buildSummaryHTML(lo, ctx) {
+    const title = '<div class="row"><h2>Your build</h2><span class="muted small push">Read-only. Change a part in the Weapons list above.</span></div>';
+    if (!state.weapons.length) {
+      return '<div class="tile span-4">' + title + '<p class="muted" style="max-width:70ch">This needs the list of ship guns and missiles from the wiki, fetched once.</p>' +
+        '<div class="row"><button class="btn light" data-action="weapons-sync"' + (ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : 'Get the parts list') + '</button></div></div>';
+    }
+    if (ctx.needsRefresh) return '<div class="tile span-4">' + title + '<p class="warn">This loadout was saved before the app recorded what each slot accepts. Press Refresh at the top, then come back.</p></div>';
+    if (!ctx.ready || !ctx.r.rows.length) return '<div class="tile span-4">' + title + '<p class="muted">This ship has no guns or missiles to change.</p></div>';
+    const { r, goal, byHand } = ctx;
     const changed = r.rows.some((row) => row.choice);
-    // Below a tenth of a gigametre, kilometres read better (a city and the station above it).
-    const where = (v) => (v.placeID && v.placeID === hereID ? 'You are here' : v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e8 ? fmt(v.distance / 1000) + ' km' : scoring.formatDistance(v.distance));
-    const stops = r.shopping.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '')) + '</td><td>' + (n ? '' : where(v)) + '</td><td>' + esc(i.name) + '</td><td class="num">' + i.count + '</td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
+    const refresh = '<button class="btn small-btn" data-action="weapons-sync"' + (ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : 'Refresh the parts list') + '</button>';
+    const origin = '<p style="margin:10px 0 0;max-width:90ch"><b>' + esc(goal.label) + (byHand.length ? ', with ' + plural(byHand.length, 'change') + ' of yours' : '') + '.</b> ' + esc(goal.rule) + '</p>' +
+      '<div class="row" style="gap:10px;margin-top:10px">' + (byHand.length ? '<button class="btn small-btn" data-action="build-reset">Undo my ' + plural(byHand.length, 'change') + '</button>' : '') +
+      (state.missiles.length ? '' : '<span class="small">No missile list is saved yet, so missiles stay stock.</span>' + refresh) + '</div>';
+
+    const rows = r.rows.map((row) => {
+      const mine = byHand.includes(row.key);
+      const why = mine ? 'Your pick' : row.choice ? goal.label : !row.open ? 'Cannot be changed' : 'Stock';
+      const part = row.choice || row.fitted || {};
+      const was = row.fitted || {};
+      const figure = row.kind === 'gun'
+        ? known((part.gun || {}).sustained60) + ' sustained' + (row.choice ? '<span class="was">was ' + known((was.gun || {}).sustained60) + '</span>' : '')
+        : known(part.missile ? part.missile.damage : row.item.missileDamage) + ' damage' + (row.choice ? '<span class="was">was ' + known(was.missile ? was.missile.damage : row.item.missileDamage) + '</span>' : '');
+      const each = row.choice ? (r.priceOf[row.choice.name] != null ? short(r.priceOf[row.choice.name]) : 'n/a') : '';
+      return '<tr' + (row.choice ? ' class="swapped"' : '') + '><td><span class="size">' + sizeText(row.slot) + '</span></td><td class="num">' + row.count + '</td><td><div class="clip">' + esc(row.fittedName) + '</div></td>' +
+        '<td><div class="clip">' + (row.choice ? '<b>' + esc(row.choice.name) + '</b>' : '<span class="muted">No change</span>') + '</div></td><td><span class="mark' + (mine ? ' mine' : row.choice ? '' : ' quiet') + '">' + esc(why) + '</span></td>' +
+        '<td>' + figure + '</td><td class="num">' + each + '</td></tr>';
+    }).join('');
+    const table = '<div class="scroll-x"><table class="build">' + cols([7, 6, 23, 23, 14, 19, 8]) + '<thead><tr><th>Slot</th><th class="num">Count</th><th>Stock</th><th>In this build</th><th>Why</th><th>Each one does</th><th class="num">Each, aUEC</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+
+    const stops = r.shopping.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td><td><div class="clip">' + esc(i.name) + '</div></td><td class="num">' + i.count + '</td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
     const extra = r.cost - r.cheapestCost;
-    const buyNote = !changed ? '' : r.staleOffers
-      ? '<div class="row" style="gap:12px;margin-top:12px"><span>The saved gun list only knows the cheapest shop for each gun. Refresh it to find the nearest place.</span><button class="btn" data-action="weapons-sync"' + (ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : 'Refresh the gun list') + '</button></div>'
-      : state.buyFrom !== 'nearest' ? '<p class="small note">The cheapest listed shop for each gun.</p>'
-        : !state.locations.length ? '<p class="small note">Sync in Settings to get the starmap, then the app can find the nearest place. Showing the cheapest shop for each gun.</p>'
-          : !hereID ? '<p class="small note">Choose where you are to find the nearest place. Showing the cheapest shop for each gun.</p>'
-            : r.buyRule !== 'nearest' ? '<p class="small note">No distance is known from where you are to these shops. Showing the cheapest shop for each gun.</p>'
-              : '<p class="small note">' + (r.shopping.length === 1 ? 'The nearest place that sells everything on the list.' : 'No one place sells everything, so each gun is at its own nearest shop.') + ' Fewest jumps first, then distance.' +
-                (extra > 0 ? ' This costs ' + short(extra) + ' more than buying each gun at its cheapest shop.' : ' It is also the cheapest.') + '</p>';
-    const buy = '<div class="tile fog on-colour span-4"><div class="row"><h2>Where to buy</h2><span class="small push" style="opacity:.75">Prices are UEX listings copied by the wiki.</span></div>' +
-      '<div class="filters" style="margin:12px 0 4px">' + herePicker() + '<label>Send me to<select data-bind="buyFrom">' + options([['nearest', 'The nearest place'], ['cheapest', 'The cheapest shop']], state.buyFrom) + '</select></label></div>' +
-      (changed && stops ? '<div class="scroll-x"><table class="shops"><thead><tr><th>Place</th><th>Distance</th><th>Gun</th><th class="num">Count</th><th class="num">Each</th><th class="num">Total</th></tr></thead><tbody>' + stops +
-        '<tr class="sum"><td colspan="5">Total, aUEC</td><td class="num"><b>' + short(r.cost) + '</b></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">' + (changed ? 'None of the chosen guns has a shop price.' : 'Nothing to buy. Every slot has its stock gun.') + '</p>') +
-      (r.unpriced.length ? '<p class="small note">No shop price listed for: ' + esc(r.unpriced.join(', ')) + '.</p>' : '') + buyNote + '</div>';
+    const note = !changed || r.buyRule !== 'nearest' ? ''
+      : '<p class="small note">' + (r.shopping.length === 1 ? 'One place sells everything on the list.' : 'No one place sells everything, so each part is at its own nearest shop.') + ' Nearest means fewest jumps first, then distance.' +
+        (extra > 0 ? ' This costs ' + short(extra) + ' more than buying each part at its cheapest shop.' : ' It is also the cheapest.') + '</p>';
+    const buy = '<div class="tile fog on-colour span-4"><div class="row"><h2>Where to buy</h2><span class="small push">' + (ctx.hereName ? 'You are at ' + esc(ctx.hereName) + '. ' : '') + esc(ctx.shopRule) + '</span></div>' +
+      (r.staleOffers ? '<div class="row" style="margin-top:10px">' + refresh + '</div>' : '') +
+      (changed && stops ? '<div class="scroll-x"><table class="shops">' + cols([27, 14, 31, 8, 10, 10]) + '<thead><tr><th>Place</th><th>Distance</th><th>Part</th><th class="num">Count</th><th class="num">Each</th><th class="num">Total</th></tr></thead><tbody>' + stops +
+        '<tr class="sum"><td colspan="5">Total, aUEC</td><td class="num"><b>' + short(r.cost) + '</b></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">' + (changed ? 'None of the chosen parts has a shop price.' : 'Nothing to buy. Every slot has its stock part.') + '</p>') +
+      (r.unpriced.length ? '<p class="small note">No shop price listed for: ' + esc(r.unpriced.join(', ')) + '.</p>' : '') + note +
+      '<p class="small note">Prices are UEX listings copied by the wiki.</p></div>';
 
     return (
-      '<div class="tile span-4">' + head + controls + '</div>' +
-      stat('ink', 'Sustained per second', fmt(r.next.sustained), change(r.now.sustained, r.next.sustained)) +
-      stat('ink', 'Burst per second', fmt(r.next.burst), change(r.now.burst, r.next.burst)) +
-      stat('ink', 'Per volley', fmt(r.next.alpha), change(r.now.alpha, r.next.alpha)) +
-      stat('yellow', 'Cost', changed ? short(r.cost) + '<small>aUEC</small>' : '0', changed ? plural(r.shopping.length, 'place') + ' to visit' + (r.unpriced.length ? ', ' + plural(r.unpriced.length, 'gun') + ' with no price' : '') : 'Nothing to buy') +
-      '<div class="tile ink span-4"><div class="row"><h2>Guns</h2><span class="muted small push">Figures are for one gun. The grey line under a swapped gun is the stock gun.' + (r.locked ? ' ' + plural(r.locked, 'gun slot') + ' cannot be changed.' : '') + '</span></div>' + table + '</div>' +
+      '<div class="tile span-4">' + title + origin + '</div>' +
+      stat('ink', 'Guns, sustained per second', fmt(r.next.sustained), change(r.now.sustained, r.next.sustained)) +
+      stat('ink', 'Guns, burst per second', fmt(r.next.burst), change(r.now.burst, r.next.burst)) +
+      stat('ink', 'Missiles, all fired', short(r.next.missiles), change(r.now.missiles, r.next.missiles)) +
+      stat('yellow', 'Cost', changed ? short(r.cost) + '<small>aUEC</small>' : '0', changed ? plural(r.shopping.length, 'place') + ' to visit' + (r.unpriced.length ? ', ' + plural(r.unpriced.length, 'part') + ' with no price' : '') : 'Nothing to buy') +
+      '<div class="tile ink span-4"><div class="row"><h2>What changes</h2>' + (r.locked ? '<span class="muted small push">' + plural(r.locked, 'slot') + ' cannot be changed.</span>' : '') + '</div>' + table + '</div>' +
       buy +
-      '<div class="tile outline span-4"><p class="muted small" style="margin:0">Not checked: whether the ship can power the chosen guns. A gun is offered for a slot when the slot is open and untagged, the gun is not made for one ship, and its size matches. ' +
-      'Goals leave distortion guns out because they disable systems instead of doing hull damage, but you can pick one by hand. ' + (ui.soldOnly ? '' : 'With unsold guns included, the list can contain guns you cannot buy and may not be able to fit. ') + state.weapons.length + ' guns in the list' + (state.weaponsVersion ? ', game data ' + esc(state.weaponsVersion) : '') + '.</p></div>'
+      '<div class="tile outline span-4"><p class="muted small" style="margin:0">Not checked: whether the ship can power the chosen guns. Guns and missiles only: racks, mounts, turrets, torpedoes and other components stay as fitted. A part is offered for a slot when the slot is open and untagged, the part is not made for one ship, and its size and kind match. ' +
+      'Goals leave distortion guns out because they disable systems instead of doing hull damage, but you can pick one by hand. ' + (ui.soldOnly ? '' : 'With unsold parts included, the list can contain parts you cannot buy and may not be able to fit. ') + state.weapons.length + ' guns and ' + state.missiles.length + ' missiles in the list' + (state.weaponsVersion ? ', game data ' + esc(state.weaponsVersion) : '') + '.</p></div>'
     );
   }
 
@@ -1024,6 +1068,10 @@
       '<div class="filters"><label>Ship<select data-loadout-ship>' + loadoutShips() + '</select></label>' +
       '<button class="btn light" data-action="loadout-sync"' + (!ui.loadoutShipID || ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : lo ? 'Refresh' : 'Get loadout') + '</button>' +
       '<span class="muted small" style="padding-bottom:9px">Needs internet once per ship. ' + (savedCount ? plural(savedCount, 'ship') + ' saved for offline use.' : 'Nothing saved yet.') + '</span></div>';
+    // What the build is filled with, where you are and which shop to be sent to. Set once, used everywhere below.
+    const buildControls = '<div class="filters steady"><label>Fill every slot with<select data-build-goal>' + options(loadout.GOALS.map((g) => [g.id, g.label]), buildFor(ui.loadoutShipID).goal) + '</select></label>' +
+      herePicker() + '<label>Send me to<select data-bind="buyFrom">' + options([['nearest', 'The nearest shop'], ['cheapest', 'The cheapest shop']], state.buyFrom) + '</select></label>' +
+      '<label class="inline small" style="flex-direction:row;padding-bottom:9px"><input type="checkbox" data-ui-check="soldOnly"' + (ui.soldOnly ? ' checked' : '') + '> Only parts with a shop price</label></div>';
     if (!ui.loadoutShipID) {
       return controls + '<div class="tile outline"><div class="empty"><strong>Choose a ship</strong>See every weapon position on it, what is fitted, what each weapon does and where to buy it.' +
         (state.ships.length ? '' : ' Sync in Settings first to get the list of ships.') + '</div></div>';
@@ -1037,8 +1085,9 @@
     const gunMounts = lo.mounts.filter((m) => m.burst != null).length;
     const groups = loadout.groupMounts(lo.mounts);
     const mismatch = loadout.check(lo);
+    const ctx = buildContext(lo);
     return (
-      controls +
+      controls + buildControls +
       '<div class="bento">' +
       '<div class="tile lilac on-colour span-2 rows-2 hero"><div><div class="label">Stock loadout</div><h2 class="headline">' + esc(name) + '</h2></div>' +
       '<div><div>' + plural(lo.mounts.length, 'weapon position') + ', ' + plural(gunMounts, 'gun position') + (t.missileCount != null ? ', ' + plural(t.missileCount, 'missile') : '') + '</div>' +
@@ -1047,10 +1096,10 @@
       stat('ink', gunLabel + ', sustained per second', guns ? known(guns.sustained) : 'n/a', t.pilot && t.turret ? 'Turrets add ' + known(t.turret.sustained) : 'Averaged over a minute of firing') +
       stat('ink', 'Missiles, all fired', t.missileDamage == null ? 'n/a' : short(t.missileDamage), t.missileCount == null ? '' : plural(t.missileCount, 'missile') + ' aboard') +
       stat('ink', 'Shields', lo.shield && lo.shield.hp != null ? short(lo.shield.hp) : 'n/a', lo.shield && lo.shield.regen != null ? 'Regains ' + fmt(lo.shield.regen) + ' a second' : '') +
-      '<div class="tile ink span-4"><div class="row"><h2>Weapons</h2><span class="muted small push">Figures are for each position as fitted. Identical positions are shown once.</span></div>' +
+      '<div class="tile ink span-4"><div class="row"><h2>Weapons</h2><span class="muted small push">Figures are for each position as sold. Identical positions are shown once.' + (ctx.ready ? ' Open one to try other parts in it.' : '') + '</span></div>' +
       mismatch.map((line) => '<div class="warn">The data does not add up: ' + esc(line) + '.</div>').join('') +
-      '<div class="mounts">' + groups.map((g) => mountRow(g, lo)).join('') + '</div></div>' +
-      buildHTML(lo) +
+      '<div class="mounts">' + groups.map((g) => mountRow(g, lo, ctx)).join('') + '</div></div>' +
+      buildSummaryHTML(lo, ctx) +
       '<div class="tile span-4"><details class="fold"><summary>What these words mean</summary><ul class="reasons" style="max-width:80ch">' +
       '<li><b>S4, S5:</b> the size of a weapon position. The data gives each position a smallest and largest size.</li>' +
       '<li><b>Per shot and volley:</b> damage from one shot. Volley is one shot from every gun together.</li>' +
@@ -1059,7 +1108,7 @@
       '<li><b>Energy and physical:</b> the kind of damage. In this data, energy guns carry no ammunition and fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
       '<li><b>Homes on:</b> what a missile tracks to find its target.</li>' +
       '<li><b>Shields:</b> how much damage the shield soaks up before the hull is hit, and how fast it comes back.</li></ul></details></div>' +
-      '<div class="tile outline span-4"><p class="muted small" style="margin:0">Damage figures, prices and shops are from api.star-citizen.wiki and change with game patches. The Weapons list above is the ship as sold.</p></div>' +
+      '<div class="tile outline span-4"><p class="muted small" style="margin:0">Damage figures, prices and shops are from api.star-citizen.wiki and change with game patches. The Weapons list shows the ship as sold; Your build shows it with the parts you are trying.</p></div>' +
       '</div>'
     );
   }
@@ -1496,6 +1545,7 @@
     const result = await api.syncWeapons();
     if (!result || !result.ok || !result.guns.length) return false;
     state.weapons = result.guns;
+    if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
     state.weaponsVersion = result.version || '';
     save();
     return true;
@@ -1600,10 +1650,10 @@
     'build-reset': () => { state.builds[ui.loadoutShipID] = { goal: buildFor(ui.loadoutShipID).goal, picks: {} }; save(); render(); },
     'weapons-sync': async () => {
       if (ui.loadoutBusy) return;
-      ui.loadoutBusy = true; setStatus('Getting the gun list from the wiki'); render();
+      ui.loadoutBusy = true; setStatus('Getting guns and missiles from the wiki'); render();
       const ok = await fetchWeapons();
       ui.loadoutBusy = false;
-      setStatus(ok ? state.weapons.length + ' guns saved for offline use' : 'Could not get the gun list. Check your connection.');
+      setStatus(ok ? state.weapons.length + ' guns and ' + state.missiles.length + ' missiles saved for offline use' : 'Could not get the parts list. Check your connection.');
       render();
     },
     'loadout-sync': async () => {
@@ -1611,7 +1661,7 @@
       if (!id || ui.loadoutBusy) return;
       ui.loadoutBusy = true; setStatus('Getting the loadout from the wiki'); render();
       const result = await api.syncLoadout(id);
-      if (!state.weapons.length) await fetchWeapons(); // the first loadout also brings the gun list
+      if (!state.weapons.length || !state.missiles.length) await fetchWeapons(); // the first loadout also brings the parts list
       ui.loadoutBusy = false;
       if (result && result.ok) {
         state.loadouts[id] = result.loadout;
@@ -1661,11 +1711,6 @@
       render();
     } else if (el.dataset.buildGoal !== undefined) {
       state.builds[ui.loadoutShipID] = { goal: el.value, picks: {} }; // a new goal starts clean
-      save(); render();
-    } else if (el.dataset.buildSlot !== undefined) {
-      const build = buildFor(ui.loadoutShipID);
-      build.picks[el.dataset.buildSlot] = el.value;
-      state.builds[ui.loadoutShipID] = build;
       save(); render();
     } else if (el.dataset.loadoutShip !== undefined) {
       ui.loadoutShipID = el.value;
@@ -1802,16 +1847,28 @@
     if (info.vehicles) applyVehicles(info.vehicles);
     if (info.loadouts) {
       state.loadouts = info.loadouts;
-      if (info.weapons) state.weapons = info.weapons;
+      if (Array.isArray(info.weapons)) state.weapons = info.weapons;
+      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; }
       for (const id of Object.keys(info.loadouts)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
-        const top = () => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent === 'Try a build'); if (h) window.scrollTo(0, h.closest('.tile').offsetTop - 70); return !!h; };
-        if (top()) {
-          await shot('L-' + id + '-build');
+        const goTo = (text) => { const h = [...document.querySelectorAll('h2')].find((x) => x.textContent === text); if (h) window.scrollTo(0, h.closest('.tile').offsetTop - 70); return !!h; };
+        if (goTo('Your build')) {
           const hereBefore = state.currentLocationID;
-          const area18 = state.locations.find((l) => l.name === 'Area18');
-          if (area18) { pickHere('place', 'loc:' + area18.id); state.builds[id] = { goal: 'energy', picks: {} }; render(); top(); await shot('L-' + id + '-build-energy-near'); }
-          const slot = document.querySelector('[data-build-slot]');
-          if (slot) { const pick = [...slot.options].find((o) => /Attrition/.test(o.textContent)); if (pick) { const rev = [...slot.options].find((o) => /Revenant/.test(o.textContent)); if (rev) { state.builds[id] = { goal: 'stock', picks: { [slot.dataset.buildSlot]: rev.value } }; render(); top(); await shot('L-' + id + '-build-next-door'); } state.builds[id] = { goal: 'sustained', picks: { [slot.dataset.buildSlot]: pick.value } }; render(); top(); await shot('L-' + id + '-build-by-hand'); document.querySelectorAll('[data-build-slot]').forEach((el) => ui.open.add('compare:' + el.dataset.buildSlot)); render(); top(); window.scrollBy(0, 260); await shot('L-' + id + '-build-compare'); } }
+          await shot('L-' + id + '-build');
+          const at = (name) => { const l = state.locations.find((x) => x.name === name); if (l) pickHere('place', 'loc:' + l.id); return !!l; };
+          if (at('Area18')) {
+            state.builds[id] = { goal: 'energy', picks: {} }; render(); goTo('Your build'); await shot('L-' + id + '-build-energy-near');
+            state.buyFrom = 'cheapest'; render(); goTo('Your build'); await shot('L-' + id + '-build-energy-cheapest');
+            at('Checkmate'); render(); goTo('Your build'); await shot('L-' + id + '-build-energy-cheapest-pyro');
+            state.buyFrom = 'nearest'; at('Area18');
+          }
+          state.builds[id] = { goal: 'sustained', picks: {} };
+          const buttons = () => [...document.querySelectorAll('.mount .change')];
+          render(); if (buttons()[0]) { buttons()[0].click(); goTo('Weapons'); await shot('L-' + id + '-panel-gun');
+            const tryIt = [...document.querySelectorAll('.panel tr')].find((tr) => /Attrition/.test(tr.textContent)); if (tryIt) { tryIt.querySelector('.try').click(); goTo('Weapons'); await shot('L-' + id + '-panel-gun-picked'); }
+            buttons()[0].click(); }
+          if (buttons()[1]) { buttons()[1].click(); goTo('Weapons'); window.scrollBy(0, 200); await shot('L-' + id + '-panel-missile'); buttons()[1].click(); }
+          goTo('Your build'); await shot('L-' + id + '-build-by-hand');
+          const was = state.ground; state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; render(); goTo('Your build'); await shot('L-' + id + '-build-dark'); window.scrollTo(0, 0); await shot('L-' + id + '-top-dark'); state.ground = was; document.documentElement.dataset.ground = was;
           ui.open.clear(); state.builds = {}; state.currentLocationID = hereBefore; ui.here = { system: '', bodyID: null };
         }
         window.scrollTo(0, 0); }

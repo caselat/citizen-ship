@@ -1086,7 +1086,11 @@ test('M80 missiles: the stock racks add up, and the missiles that fit each rack 
   const slots = loadout.slotsOf(loadouts.M80, parts).slots;
   assert.deepStrictEqual(slots.map((s) => [s.kind, s.count, s.item.name, s.candidates.length]), [
     ['gun', 2, 'CF-447 Rhino Repeater', 9], ['missile', 4, 'Thunderbolt III Missile', 4], ['gun', 2, 'CF-557 Galdereen Repeater', 7], ['missile', 16, 'Pioneer I Missile', 5]]);
+  // Answer key: Erkul's "Swap missile" lists for the M80 (28 Nov 2026) were the same missiles in the same damage order,
+  // with the same damage figures: 4 for the size 3 tubes ("applies to all 4 tubes") and 5 for the size 1 tubes ("all 16 tubes").
   assert.deepStrictEqual(slots[1].candidates.map((m) => m.name), ['Arrester III Missile', 'Thunderbolt III Missile', 'Viper III Missile', "'Chaos' III Missile"]);
+  assert.deepStrictEqual(slots[3].candidates.map((m) => [m.name, m.missile.damage]), [['Spark I Missile', 800], ['Pioneer I Missile', 750], ['TaskForce I Missile', 700], ['Marksman I Missile', 650], ["'Arrow' I Missile", 600]]);
+  assert.deepStrictEqual(slots[1].candidates.map((m) => m.missile.damage), [3200, 2900, 2650, 2500]);
   // Stock: 4 x 2,900 plus 16 x 750, which is the ship's own total.
   const stock = loadout.recommend(loadouts.M80, parts, 'stock');
   assert.strictEqual(stock.now.missiles, 23600);
