@@ -143,6 +143,7 @@ const packedPlaces = [
   ['e1501a68', 'Nyx Gateway', 'Manmade', 'stanton', -62284323874, 23467575726, 20198379369],
   ['45b909df', 'ARC-L2 Lively Pathway Station', 'Manmade_VisibleOnInteraction', 'stanton', 20451005908, -24368053521, -293845],
   ['3a43118d', 'ARC-L3 Modern Express Station', 'Manmade_VisibleOnInteraction', 'stanton', -25045525487, 14463255233, -1892763],
+  ['8cda0b9b', 'Grim HEX', 'Manmade', 'stanton', -19023485458, -2613612587, -2042],
   // The four jump points, each beside its gateway station.
   ['63105afc', 'Nyx - Pyro Jump Point', 'Anomaly', 'nyx', -12000043845, 20784584131, 0],
   ['80bac534', 'Pyro - Nyx Jump Point', 'Anomaly', 'pyro', 32994001581, -38151692231, 0],
@@ -160,6 +161,31 @@ const terminals = [["Ship Weapons - Crusader Showroom - Orison","567f92d7"],["Sh
 //   gun name: [[terminal index, price], ...]
 const packedOffers = {"AD4B Ballistic Gatling":[[0,54105],[1,54105],[2,54105]],"AD5B Ballistic Gatling":[[0,121735],[2,121735]],"Attrition-4 Repeater":[[3,122805],[4,122805],[5,122805],[6,122805],[7,122805],[8,122805],[9,122805],[10,122805],[11,122805],[12,122805],[13,122805],[14,122805],[15,116665]],"Attrition-5 Repeater":[[15,262495]],"C-788 Cannon":[[16,135265],[17,135265],[18,140876],[19,135265],[2,135265]],"CF-447 Rhino Repeater":[[20,96110],[21,96110],[22,96110],[23,96110],[24,96110],[25,96110],[26,96110],[17,96110],[18,81694],[27,96110],[28,91305],[19,96110],[29,96110],[30,96110],[31,96110]],"CF-557 Galdereen Repeater":[[18,183809],[2,183809]],"Deadbolt IV Cannon":[[18,128145],[0,128145]],"Deadbolt V Cannon":[[18,288325],[0,288325]],"Lightstrike IV Cannon":[[18,160180],[0,160180]],"Lightstrike V Cannon":[[18,360405],[0,360405]],"M6A Cannon":[[20,169080],[21,169080],[22,169080],[23,169080],[24,169080],[25,169080],[26,169080],[18,176093],[27,169080],[28,160626],[0,169080],[29,169080],[30,169080],[31,169080],[2,176093]],"M7A Cannon":[[20,380430],[21,380430],[22,380430],[23,380430],[24,380430],[25,380430],[26,380430],[18,396209],[27,380430],[28,361409],[0,380430],[29,380430],[30,380430],[31,380430],[2,396209]],"Omnisky XII Cannon":[[32,169080],[33,169080],[18,176093],[0,169080],[34,169080],[1,169080],[2,176093]],"Omnisky XV Cannon":[[17,380430],[18,380430],[0,380430],[19,380430],[2,380430]],"Revenant Gatling":[[32,56955],[33,56955],[17,56955],[0,56955],[19,56955],[34,56955]]};
 const placeByID = new Map(LOCATIONS.map((l) => [l.id, l]));
+// Every size 1 and size 3 missile in the wiki's list (the M80's two rack sizes), with every shop offer.
+//   missile: [id, name, size, maker, damage, homes on, lock time, lock range min, lock range max, speed, [[terminal index, price], ...]]
+const missileTerminals = [["Ship Weapons - Seraphim","45d2d370"],["Ship Weapons - Baijini Point","164ca676"],["CenterMass - New Babbage","122e8057"],["Ship Weapons - Crusader Showroom - Orison","567f92d7"],["Ship Weapons - HUR-L4","6e99473c"],["Dumper's Depot - GrimHEX","8cda0b9b"],["CenterMass - IO North Tower - Area 18","c6535844"],["Ship Weapons - MIC-L2","f602528f"],["Ship Weapons - HUR-L3","de5f2d1d"],["Ship Weapons - Pyro Gateway (Nyx)","a66119fa"],["Ship Weapons - Stanton Gateway (Pyro)","a1b8a311"],["Ship Weapons - Nyx Gateway (Pyro)","2cc61d92"],["Ship Weapons - ARC-L5","137c093d"],["Ship Weapons - MIC-L3","2800c56f"],["Ship Weapons - Terra Gateway (Stanton)","a3a7fa73"],["Ship Weapons - Pyro Gateway (Stanton)","59b22155"],["Ship Weapons - Nyx Gateway (Stanton)","e1501a68"],["Ship Weapons - ARC-L2","45b909df"],["Ship Weapons - ARC-L3","3a43118d"],["Ship Weapons - CRU-L5","5905eecd"],["Ship Weapons - HUR-L5","8e83f4da"],["Ship Weapons - Stanton Gateway (Nyx)","6396623a"],["Ship Weapons - HUR-L2","81e3150a"]];
+const packedMissiles = [
+  ['dee6efca', 'Arrester III Missile', 3, 'FireStorm Kinetics', 3200, 'CrossSection', 1, 1900, 25000, 857.5, [[0,550],[1,550],[2,678],[3,678],[4,550],[5,613],[6,678]]],
+  ['082c2ffb', "'Arrow' I Missile", 1, 'Vanduul Clans', 600, 'Infrared', 0.5, 1700, 10000, 1372, [[7,240],[8,240],[5,240]]],
+  ['d4408421', "'Chaos' III Missile", 3, 'Vanduul Clans', 2500, 'Infrared', 1, 1900, 25000, 857.5, [[7,735],[2,735],[3,735],[8,735],[6,735]]],
+  ['37a5512d', 'Marksman I Missile', 1, 'Behring Applied Technology', 650, 'Infrared', 0.5, 1700, 10000, 1372, [[9,200],[10,200],[11,200],[12,200],[13,200],[2,209],[14,200],[15,190],[3,209],[16,200],[17,200],[18,200],[6,209]]],
+  ['1fcc8a40-af4a-4446-8a7a-354d9244b5d1', 'Pioneer I Missile', 1, 'Behring Applied Technology', 750, 'Electromagnetic', 0.9, 1700, 10000, 1372, [[2,2672],[3,2627],[6,2672]]],
+  ['b86bd2f2', 'Spark I Missile', 1, 'FireStorm Kinetics', 800, 'CrossSection', 0.4, 1700, 10000, 1372, [[19,180],[20,180],[5,201]]],
+  ['7561e67e', 'TaskForce I Missile', 1, 'Thermyte Concern', 700, 'Electromagnetic', 0.1, 1700, 10000, 1372, [[9,200],[21,200],[10,200],[11,200],[22,200],[12,200],[13,200],[2,254],[14,200],[15,190],[3,254],[16,200],[17,200],[18,200],[6,254]]],
+  ['9a741b0a-200d-4f1a-92a8-f917510804e1', 'Thunderbolt III Missile', 3, 'FireStorm Kinetics', 2900, 'Electromagnetic', 1, 1900, 25000, 857.5, [[9,550],[21,550],[10,550],[11,550],[22,550],[12,550],[13,550],[2,678],[14,550],[15,523],[3,678],[16,550],[17,550],[5,613],[18,550],[6,678]]],
+  ['e5aa84b6', 'Viper III Missile', 3, 'Nova Pyrotechnica', 2650, 'Infrared', 1, 1900, 25000, 857.5, [[19,550],[5,621]]],
+];
+const offersFrom = (table, list) => list.map(([t, price]) => {
+  const at = placeByID.get(table[t][1]);
+  return { price, shop: table[t][0], place: at.name, placeID: at.id, system: at.system.replace(/^./, (c) => c.toUpperCase()) };
+}).sort((a, b) => a.price - b.price);
+const MISSILES = packedMissiles.map(([uuid, name, size, maker, damage, signal, lockTime, lockRangeMin, lockRangeMax, speed, offerList]) => {
+  const offers = offersFrom(missileTerminals, offerList);
+  return { uuid, name, maker, kind: 'Missile', kindFull: 'Missile.Missile', size, grade: 'A', description: '', version: '4.10.3-LIVE.13165946', tags: [], baseVariant: true, gun: null,
+    price: { price: offers[0].price, shop: offers[0].shop, place: offers[0].place, shops: offers.length }, offers,
+    missile: { damage, damageType: 'physical', signal, lockTime, lockRangeMin, lockRangeMax, speed } };
+});
+
 for (const g of GUNS) {
   g.offers = (packedOffers[g.name] || []).map(([t, price]) => {
     const at = placeByID.get(terminals[t][1]);
@@ -172,7 +198,7 @@ function unpack(p) {
   // slot is editable, untagged and exactly the gun's size.
   const payload = (index) => {
     const [name, kind, size, alpha, burst, sustained, missileDamage] = p.payload[index];
-    const slot = { editable: true, minSize: size, maxSize: size, takesGuns: kind === 'WeaponGun.Gun', tags: [] };
+    const slot = { editable: true, minSize: size, maxSize: size, takesGuns: kind === 'WeaponGun.Gun', takes: [kind], tags: [] };
     return { slot, uuid: p.ids[index], name, kind, size, alpha, burst, sustained, missileDamage };
   };
   const items = {};
@@ -188,4 +214,4 @@ function unpack(p) {
   };
 }
 
-module.exports = { M80: unpack(packed.M80), Avenger: unpack(packed.Avenger), GUNS, LOCATIONS, JUMPS };
+module.exports = { M80: unpack(packed.M80), Avenger: unpack(packed.Avenger), GUNS, MISSILES, LOCATIONS, JUMPS };

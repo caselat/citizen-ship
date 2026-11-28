@@ -49,6 +49,8 @@
       minSize: num(sizes.min),
       maxSize: num(sizes.max),
       takesGuns: list(port.compatible_types).some((t) => t && t.type === 'WeaponGun'),
+      // Every kind of part the port lists, as "Type.SubType": "WeaponGun.Gun", "Missile.Missile".
+      takes: list(port.compatible_types).flatMap((t) => (t && t.type ? (list(t.sub_types).length ? t.sub_types.map((sub) => t.type + '.' + sub) : [String(t.type)]) : [])),
       tags: list(port.required_tags).map(String), // a tagged slot only takes parts made for it
     };
   }
@@ -152,6 +154,7 @@
       name: text(it.name),
       maker: text(it.manufacturer && it.manufacturer.name),
       kind: text(it.type),
+      kindFull: [text(it.type), text(it.sub_type)].filter(Boolean).join('.'), // "Missile.Missile", as ports list it
       size: num(it.size),
       grade: it.grade == null ? '' : String(it.grade),
       description,
@@ -195,12 +198,15 @@
     return out;
   }
 
+  // What a slot accepts, as text, so positions that hold the same item in different slots stay apart.
+  const slotSignature = (slot) => (slot ? '~' + [slot.editable, slot.minSize, slot.maxSize, slot.takesGuns, list(slot.tags).join(',')].join(':') : slot === null ? '~none' : '');
+
   // Mounting positions that hold the same things, shown once with a count.
   // [{ count, mount }] in the order they first appear.
   function groupMounts(mounts) {
     const groups = new Map();
     for (const m of mounts || []) {
-      const key = [m.mountType, m.minSize, m.maxSize, m.occupied, m.operators.join('/'), m.items.map((i) => i.uuid || i.name).join('+')].join('|');
+      const key = [m.mountType, m.minSize, m.maxSize, m.occupied, m.operators.join('/'), m.items.map((i) => (i.uuid || i.name) + slotSignature(i.slot)).join('+')].join('|');
       if (!groups.has(key)) groups.set(key, { count: 0, mount: m });
       groups.get(key).count += 1;
     }
@@ -259,6 +265,29 @@
     return [...byName.values()].sort((a, b) => a.size - b.size || a.name.localeCompare(b.name));
   }
 
+  // The missiles worth offering, from GET /api/items?filter[classification]=Ship.Missile.Missile.
+  // Same rules as the gun list: no damage figure or made for one ship means left out, each name once.
+  function missileCatalogue(items) {
+    const byName = new Map();
+    for (const raw of list(items)) {
+      const m = mapItem(raw);
+      if (!m.missile || !(m.missile.damage > 0) || m.tags.length) continue;
+      m.description = '';
+      const have = byName.get(m.name);
+      if (!have || (!have.price && m.price) || (!!have.price === !!m.price && !have.baseVariant && m.baseVariant)) byName.set(m.name, m);
+    }
+    return [...byName.values()].sort((a, b) => a.size - b.size || a.name.localeCompare(b.name));
+  }
+
+  // A missile fits a slot when the slot is editable and untagged, the missile is
+  // not made for one ship, its size is inside the slot's range, and it is a kind
+  // the slot lists. A loadout saved before slots listed their kinds falls back to
+  // "the same kind as the missile fitted there now".
+  const missileSlotOpen = (slot) => !!(slot && slot.editable && !slot.tags.length && slot.minSize != null && slot.maxSize != null);
+  const missileFits = (slot, missile, fittedKind) => missileSlotOpen(slot) && !!missile && !!missile.missile && !(missile.tags || []).length &&
+    missile.size >= slot.minSize && missile.size <= slot.maxSize &&
+    (Array.isArray(slot.takes) && slot.takes.length ? slot.takes.includes(missile.kindFull || 'Missile.Missile') : (missile.kindFull || 'Missile.Missile') === fittedKind);
+
   const slotOpen = (slot) => !!(slot && slot.editable && slot.takesGuns && !slot.tags.length && slot.minSize != null && slot.maxSize != null);
   const fits = (slot, gun) => slotOpen(slot) && gun && gun.gun && !(gun.tags || []).length && gun.size >= slot.minSize && gun.size <= slot.maxSize;
 
@@ -274,72 +303,99 @@
   // capacitor and every ballistic gun carries rounds, so "energy" also means
   // "never needs ammunition".
   const GOALS = [
-    { id: 'stock', label: 'Stock, as fitted', rule: 'Nothing changed. Pick guns yourself in the table.', accepts: null },
-    { id: 'sustained', label: 'Most damage, any gun', rule: 'The highest sustained damage per second that fits each slot.', accepts: dealsDamage },
-    { id: 'energy', label: 'Most damage, energy', rule: 'The highest sustained damage among energy guns, which never need ammunition.', accepts: isEnergy },
-    { id: 'ballistic', label: 'Most damage, ballistic', rule: 'The highest sustained damage among ballistic guns, which carry ammunition.', accepts: isBallistic },
+    { id: 'stock', label: 'Stock', rule: 'Everything as the ship is sold.', accepts: null },
+    { id: 'sustained', label: 'Most damage', rule: 'Guns with the highest sustained damage that fit. Missiles with the highest damage.', accepts: dealsDamage },
+    { id: 'energy', label: 'Energy', rule: 'Energy guns with the highest sustained damage; they never need ammunition. Missiles with the highest damage.', accepts: isEnergy },
+    { id: 'ballistic', label: 'Ballistic', rule: 'Ballistic guns with the highest sustained damage; they carry ammunition. Missiles with the highest damage.', accepts: isBallistic },
   ];
   const goalFor = (id) => GOALS.find((g) => g.id === id) || GOALS.find((g) => g.id === 'sustained');
   const bySustained = (a, b) => (b.gun.sustained60 || 0) - (a.gun.sustained60 || 0) || a.name.localeCompare(b.name);
 
-  // The ship's gun slots, identical ones grouped.
-  //   loadout:   from mapLoadout(), with loadout.items filled by mapItem()
-  //   catalogue: from gunCatalogue()
-  //   options:   { soldOnly } true keeps to guns with a shop price
-  // Returns { slots: [{ key, count, item, fitted, slot, open, candidates, why }], needsRefresh }.
-  // candidates are the guns that fit, highest sustained damage first.
-  function slotsOf(loadout, catalogue, options) {
+  const byDamage = (a, b) => (b.missile.damage || 0) - (a.missile.damage || 0) || a.name.localeCompare(b.name);
+  const asParts = (parts) => (Array.isArray(parts) ? { guns: parts, missiles: [] } : { guns: list(parts && parts.guns), missiles: list(parts && parts.missiles) });
+
+  // The ship's changeable parts: one entry per kind of gun or missile in each
+  // group of identical weapon positions, in the order groupMounts() lists them.
+  //   loadout: from mapLoadout(), with loadout.items filled by mapItem()
+  //   parts:   { guns: gunCatalogue(), missiles: missileCatalogue() }, or just the gun list
+  //   options: { soldOnly } true keeps to parts with a shop price
+  // Returns { slots: [{ key, mountID, kind, count, item, fitted, slot, open, candidates, why }], needsRefresh }.
+  // kind is 'gun' or 'missile'. candidates are the parts that fit, best first
+  // (sustained damage for guns, damage for missiles).
+  function slotsOf(loadout, parts, options) {
     const soldOnly = !options || options.soldOnly !== false;
     const out = { slots: [], needsRefresh: false };
     if (!loadout || !loadout.known) return out;
-    const byID = new Map(list(catalogue).map((g) => [g.uuid, g]));
-    const byName = new Map(list(catalogue).map((g) => [g.name, g]));
-    const groups = new Map();
-    for (const mount of loadout.mounts) {
-      for (const item of mount.items) {
-        if (item.burst == null && item.alpha == null) continue; // missiles and tools are left alone
+    const { guns, missiles } = asParts(parts);
+    const index = (catalogue) => ({ byID: new Map(catalogue.map((g) => [g.uuid, g])), byName: new Map(catalogue.map((g) => [g.name, g])) });
+    const known = { gun: index(guns), missile: index(missiles) };
+    for (const group of groupMounts(loadout.mounts)) {
+      const entries = new Map();
+      for (const item of group.mount.items) {
+        const kind = item.burst != null || item.alpha != null ? 'gun' : item.missileDamage != null || /^Missile/.test(item.kind) ? 'missile' : '';
+        if (!kind) continue; // tools are left alone
         if (item.slot === undefined) out.needsRefresh = true; // saved before slots were recorded
-        const fitted = byID.get(item.uuid) || (loadout.items && loadout.items[item.uuid]) || byName.get(item.name) || null;
-        const slot = item.slot || null;
-        const key = [item.uuid || item.name, slot ? [slot.editable, slot.minSize, slot.maxSize, slot.takesGuns, slot.tags.join('+')].join(':') : 'none'].join('|');
-        if (!groups.has(key)) groups.set(key, { key, count: 0, item, fitted, slot });
-        groups.get(key).count += 1;
+        const key = group.mount.id + '|' + (item.uuid || item.name);
+        if (!entries.has(key)) {
+          const fitted = known[kind].byID.get(item.uuid) || (loadout.items && loadout.items[item.uuid]) || known[kind].byName.get(item.name) || null;
+          entries.set(key, { key, mountID: group.mount.id, kind, count: 0, item, fitted, slot: item.slot || null });
+        }
+        entries.get(key).count += group.count;
       }
-    }
-    for (const group of groups.values()) {
-      const open = slotOpen(group.slot);
-      const candidates = open ? list(catalogue).filter((g) => fits(group.slot, g) && (!soldOnly || g.price)).sort(bySustained) : [];
-      const slot = group.slot;
-      const why = !slot ? 'The saved loadout has no slot details. Refresh it.' : !open ? (slot.tags.length ? 'This slot only takes parts made for it.' : !slot.editable ? 'This slot cannot be changed.' : 'This slot does not take guns.')
-        : !candidates.length ? 'No gun in the list fits this slot.' : '';
-      out.slots.push(Object.assign(group, { open, candidates, why }));
+      for (const entry of entries.values()) {
+        const slot = entry.slot;
+        const open = entry.kind === 'gun' ? slotOpen(slot) : missileSlotOpen(slot);
+        const sold = (g) => !soldOnly || g.price;
+        const candidates = !open ? [] : entry.kind === 'gun' ? guns.filter((g) => fits(slot, g) && sold(g)).sort(bySustained)
+          : missiles.filter((m) => missileFits(slot, m, entry.item.kind || 'Missile.Missile') && sold(m)).sort(byDamage);
+        const noun = entry.kind === 'gun' ? 'gun' : 'missile';
+        const why = !slot ? 'The saved loadout has no slot details. Refresh it.' : !open ? (slot.tags.length ? 'This slot only takes parts made for it.' : !slot.editable ? 'This slot cannot be changed.' : 'This slot does not take ' + noun + 's.')
+          : !candidates.length ? 'No ' + noun + ' in the list fits this slot.' : '';
+        out.slots.push(Object.assign(entry, { open, candidates, why }));
+      }
     }
     return out;
   }
 
-  // The guns a goal would fit: { slot key: gun uuid }. A slot is left out when
+  // What one goal would put in one slot: a part from slot.candidates, or null to
+  // keep what is fitted. Guns follow the goal's kind. Missiles take the highest
+  // damage under every goal except Stock; what a missile homes on is not weighed.
+  function goalChoice(slot, goalID) {
+    const goal = goalFor(goalID);
+    if (!goal.accepts || !slot.open) return null;
+    const fitted = slot.fitted;
+    let best;
+    if (slot.kind === 'missile') {
+      best = slot.candidates[0];
+      if (!best) return null;
+      const now = fitted && fitted.missile ? fitted.missile.damage : slot.item.missileDamage;
+      if (!((best.missile.damage || 0) > (now || 0))) return null;
+    } else {
+      best = slot.candidates.filter(goal.accepts)[0];
+      if (!best) return null;
+      // When the fitted gun is already the kind asked for, a swap must do more damage to be worth buying.
+      if (fitted && fitted.gun && goal.accepts(fitted) && !((best.gun.sustained60 || 0) > (fitted.gun.sustained60 || 0))) return null;
+    }
+    if (best.uuid === slot.item.uuid || best.name === slot.item.name) return null; // already fitted
+    return best;
+  }
+
+  // The parts a goal would fit: { slot key: part uuid }. A slot is left out when
   // the goal keeps what is fitted there.
   function picksFor(slots, goalID) {
-    const goal = goalFor(goalID);
     const picks = {};
-    if (!goal.accepts) return picks;
     for (const s of list(slots)) {
-      if (!s.open) continue;
-      const best = s.candidates.filter(goal.accepts)[0];
-      if (!best) continue;
-      const fitted = s.fitted && s.fitted.gun ? s.fitted : null;
-      if (best.uuid === s.item.uuid || best.name === s.item.name) continue; // already fitted
-      // When the fitted gun is already the kind asked for, a swap must do more damage to be worth buying.
-      if (fitted && goal.accepts(fitted) && !((best.gun.sustained60 || 0) > (fitted.gun.sustained60 || 0))) continue;
-      picks[s.key] = best.uuid;
+      const best = goalChoice(s, goalID);
+      if (best) picks[s.key] = best.uuid;
     }
     return picks;
   }
 
-  // Where to buy a set of guns.
-  //   wanted:  [{ gun, count }]
+  // Where to buy a set of parts (guns or missiles).
+  //   wanted:  [{ gun: the part, count }]
   //   options: { buy: 'cheapest' | 'nearest', distanceTo(placeID) -> { distance, jumps } | null }
-  // Cheapest: each gun at its cheapest shop; between equal prices, the nearer shop when distances are known.
+  // Cheapest: each gun at its cheapest price. Where you are plays no part. When several shops share
+  //           the lowest price, the place that covers most of the list is used, then the first by name.
   // Nearest:  the nearest single place that sells every gun; when no one place does, the nearest shop for each gun.
   //           "Nearest" is fewest jumps first, then distance, because distance across a jump is not comparable.
   // Returns { visits: [{ placeID, place, system, distance, jumps, items, subtotal }], cost, cheapestCost, unpriced, rule, unranked,
@@ -388,7 +444,19 @@
         out.unranked = true;
       }
     }
-    if (!chosen) chosen = buying.map((b) => b.offers.slice().sort((x, y) => x.price - y.price || nearer(x, y))[0]);
+    if (!chosen) {
+      // Offers at each gun's lowest price, then places picked to cover as much of the list as possible.
+      const lowest = buying.map((b) => { const min = Math.min(...b.offers.map((o) => o.price)); return b.offers.filter((o) => o.price === min); });
+      const placeKey = (o) => o.placeID || o.place || o.shop;
+      const label = (o) => (o.place || o.shop || '') + '|' + (o.system || '') + '|' + placeKey(o);
+      chosen = buying.map(() => null);
+      while (chosen.some((c) => !c)) {
+        const cover = new Map();
+        lowest.forEach((offers, i) => { if (!chosen[i]) for (const o of offers) { const k = placeKey(o); if (!cover.has(k)) cover.set(k, { n: 0, label: label(o) }); cover.get(k).n += 1; } });
+        const best = [...cover.entries()].sort((a, b) => b[1].n - a[1].n || a[1].label.localeCompare(b[1].label))[0][0];
+        lowest.forEach((offers, i) => { if (!chosen[i]) { const o = offers.find((x) => placeKey(x) === best); if (o) chosen[i] = o; } });
+      }
+    }
     const visits = new Map();
     buying.forEach((b, i) => {
       const offer = chosen[i];
@@ -405,21 +473,26 @@
     return out;
   }
 
-  // A build: the ship with the picked guns fitted.
-  //   picks:   { slot key: gun uuid }. A slot with no pick keeps what is fitted.
+  // A build: the ship with the picked parts fitted.
+  //   picks:   { slot key: part uuid }. A slot with no pick keeps what is fitted.
   //            A pick that does not fit its slot is ignored.
   //   options: { soldOnly, buy, distanceTo } (see slotsOf and shop)
   // Returns { rows, now, next, cost, cheapestCost, unpriced, shopping, priceOf, buyRule, unranked, locked, needsRefresh, staleOffers }.
-  function evaluate(loadout, catalogue, picks, options) {
-    const out = { rows: [], now: { alpha: 0, burst: 0, sustained: 0 }, next: { alpha: 0, burst: 0, sustained: 0 }, cost: 0, cheapestCost: 0, unpriced: [], shopping: [], priceOf: {}, buyRule: 'cheapest', unranked: false, locked: 0, needsRefresh: false,
-      staleOffers: list(catalogue).some((g) => g.price && !Array.isArray(g.offers)) };
-    const found = slotsOf(loadout, catalogue, options);
+  // now and next are { alpha, burst, sustained, missiles }: gun figures summed, and the damage of every missile aboard.
+  function evaluate(loadout, parts, picks, options) {
+    const { guns, missiles } = asParts(parts);
+    const zero = () => ({ alpha: 0, burst: 0, sustained: 0, missiles: 0 });
+    const out = { rows: [], now: zero(), next: zero(), cost: 0, cheapestCost: 0, unpriced: [], shopping: [], priceOf: {}, buyRule: 'cheapest', unranked: false, locked: 0, needsRefresh: false,
+      staleOffers: guns.concat(missiles).some((g) => g.price && !Array.isArray(g.offers)) };
+    const found = slotsOf(loadout, parts, options);
     out.needsRefresh = found.needsRefresh;
-    const add = (sum, gun, payload, count) => {
-      const g = gun && gun.gun;
+    const add = (sum, part, payload, count) => {
+      const g = part && part.gun;
+      const m = part && part.missile;
       sum.alpha += count * ((g ? g.alpha : payload.alpha) || 0);
       sum.burst += count * ((g ? g.burst : payload.burst) || 0);
       sum.sustained += count * ((g ? g.sustained60 : payload.sustained) || 0);
+      sum.missiles += count * ((m ? m.damage : payload.missileDamage) || 0);
     };
     const wanted = [];
     for (const s of found.slots) {
@@ -429,7 +502,7 @@
       if (!s.open) out.locked += s.count;
       add(out.now, s.fitted, s.item, s.count);
       add(out.next, choice || s.fitted, s.item, s.count);
-      out.rows.push({ key: s.key, count: s.count, fittedName: s.item.name, fitted: s.fitted, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why });
+      out.rows.push({ key: s.key, mountID: s.mountID, kind: s.kind, count: s.count, fittedName: s.item.name, fitted: s.fitted, item: s.item, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why });
       if (choice) wanted.push({ gun: choice, count: s.count });
     }
     const bought = shop(wanted, options);
@@ -444,7 +517,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, slotOpen, fits, GOALS, slotsOf, picksFor, shop, evaluate, recommend };
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, GOALS, slotsOf, goalChoice, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;
