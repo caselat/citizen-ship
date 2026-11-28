@@ -1057,7 +1057,7 @@
     const about = (hasFigures(kind, part) ? '<div class="facts-row">' + spec.facts(part) + '</div>' : '') +
       '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>';
     if (!ctx.ready || !row) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
-    if (!row.open) return about;
+    if (!row.open) return about + (kind === 'head' ? '<p class="muted small">No other head is sold, so this one stays.</p>' : '');
     if (d.missing) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
 
     const fit = (uuid) => ' data-action="build-pick" data-id="' + esc(row.key + '@@' + uuid) + '"';

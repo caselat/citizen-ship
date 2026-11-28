@@ -459,8 +459,8 @@
   const headFits = (slot, part) => laserSlotOpen(slot) && !!part && !!part.salvage && part.salvage.kind === 'head' && part.size >= slot.minSize && part.size <= slot.maxSize && list(part.tags).every((tag) => list(slot.tags).includes(tag));
   // THE ONE EXCEPTION to "a locked slot is never offered a swap". The wiki marks every module port under a
   // salvage head as not editable, yet the modules are sold in shops, the Baler's own description says it is
-  // "designed to swap between three modules", and Erkul swaps them on the Vulture and the Reclaimer (checked
-  // 29 Nov 2026: six modules offered in each slot, tractor module included). So a port that takes
+  // "designed to swap between three modules", and Erkul swaps them on all four salvage ships in the data: Vulture,
+  // Reclaimer, Fortune and Salvation (checked 29 Nov 2026: the same six modules offered in each slot). So a port that takes
   // SalvageModifier and sits under a salvage head is open whatever its editable flag says. Nothing else is.
   const scraperSlotOpen = (slot) => !!slot && list(slot.takes).some((t) => /^SalvageModifier(\.|$)/.test(t)) && slot.minSize != null && slot.maxSize != null;
   const scraperFits = (slot, part) => scraperSlotOpen(slot) && !!part && !!part.salvage && part.salvage.kind === 'scraper' && part.size >= slot.minSize && part.size <= slot.maxSize;
