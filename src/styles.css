@@ -386,3 +386,11 @@ table.fleet { table-layout: fixed; width: 100%; }
 table.fleet td, table.fleet th { overflow: hidden; text-overflow: ellipsis; }
 .slots { margin-top: 6px; }
 .slots .slot:first-child { border-top: 0; }
+
+/* Mining: a laser's module slots sit under it, stepped in. */
+.slot.sub .line { padding-left: 62px; grid-template-columns: 104px minmax(0, 1fr) auto 18px; }
+.slot.sub .size { display: none; }
+.slot.sub .what { font-size: 16px; }
+.slot.sub .more { padding-left: 182px; }
+.slot .does .was { color: #9a9a9a; font-size: 13px; margin-left: 8px; }
+label.ore { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #b0b0b0; }

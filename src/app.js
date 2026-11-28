@@ -43,6 +43,10 @@
     weaponsVersion: '',
     missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
     components: [], // every shield, power plant, cooler and quantum drive (see core/loadout.js componentCatalogue)
+    lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
+    modules: [],
+    ores: [], // the ores a ship can mine, with the wiki's resistance and instability for each
+    ore: '', // the ore you are after, for the mining laser recommendation ('' = no ore chosen)
     // Builds you are trying on the Loadout tab: { shipID: { goal, picks: { slot key: gun id, '' = stock } } }
     builds: {},
     buyFrom: 'cheapest', // 'cheapest' | 'nearest': which shops the shopping list uses
@@ -879,7 +883,7 @@
     const ctx = { ready: false, needsRefresh: false, rowsByKey: new Map() };
     if (!state.weapons.length || !lo || !lo.known) return ctx;
     const hereID = hereLocationID();
-    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components };
+    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules };
     const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, state.jumps) : null;
     const build = buildFor(ui.loadoutShipID);
     const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo, owned: build.equipped };
@@ -926,7 +930,25 @@
       head: '<th>Quantum drive</th><th class="num">Mm/s</th><th class="num">10 Gm, s</th><th class="num">Spool, s</th><th>Class</th>', widths: [32, 11, 12, 11, 18, 9, 7],
       cells: (p) => td(fmt(p.comp.speed / 1e6)) + td(known(p.comp.time10Gm)) + td(known(p.comp.spool)) + td(esc(p.partClass || '-'), '') },
   };
-  const hasFigures = (kind, p) => !!p && (kind === 'gun' ? !!p.gun : kind === 'missile' ? !!p.missile : !!p.comp && p.comp.kind === kind);
+  // Mining figures are percentages the laser or module adds or takes away. 0 shows as a dash.
+  const pct = (v) => (v == null || v === 0 ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%');
+  const MOD_WORDS = [['Resistance', 'resistance'], ['Instability', 'instability'], ['Window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge', 'overcharge']];
+  // A module's two biggest changes, in words.
+  const moduleEffect = (p) => MOD_WORDS.filter(([, key]) => p.mining.mods[key]).sort((a, b) => Math.abs(p.mining.mods[b[1]]) - Math.abs(p.mining.mods[a[1]])).slice(0, 2).map(([label, key]) => label + ' ' + pct(p.mining.mods[key])).join(', ');
+  const oreLabel = (name) => String(name || '').replace(/ \((Ore|Raw|R)\)$/, '').replace(/^Raw /, '');
+  KIND_SPEC.laser = { plural: 'mining lasers', title: 'Mining laser', figure: (p) => '<b>' + fmt(p.mining.power) + '</b> power', does: (p) => [fmt(p.mining.power) + ' power', p.mining.mods.instability ? 'instability ' + pct(p.mining.mods.instability) : '', p.mining.mods.resistance ? 'resistance ' + pct(p.mining.mods.resistance) : '', p.mining.slots ? p.mining.slots + ' module slot' + (p.mining.slots > 1 ? 's' : '') : 'no module slots'].filter(Boolean).join(', '),
+    facts: (p) => fact('Laser power', known(p.mining.power)) + fact('Extraction', known(p.mining.extract)) + fact('Instability', pct(p.mining.mods.instability)) + fact('Resistance', pct(p.mining.mods.resistance)) + fact('Optimal window', pct(p.mining.mods.window)) +
+      fact('Charge rate', pct(p.mining.mods.chargeRate)) + fact('Waste rock', pct(p.mining.mods.inert)) + fact('Module slots', fmt(p.mining.slots)) + fact('Best range', known(p.mining.optimalRange, ' m')),
+    about: (p) => [p.maker],
+    head: '<th>Laser</th><th class="num">Power</th><th class="num">Extraction</th><th class="num">Instability</th><th class="num">Resistance</th><th class="num">Window</th><th class="num">Slots</th>', widths: [28, 9, 11, 11, 11, 9, 7, 8, 6],
+    cells: (p) => td(known(p.mining.power)) + td(known(p.mining.extract)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.window)) + td(fmt(p.mining.slots)) };
+  KIND_SPEC.module = { plural: 'modules', title: 'Module', figure: (p) => moduleEffect(p), does: (p) => moduleEffect(p),
+    facts: (p) => fact('Kind', p.mining.active ? 'Active, you switch it on' : 'Passive, always on') + (p.mining.active ? fact('Uses', known(p.mining.charges)) + fact('Lasts', known(p.mining.duration, ' s')) : '') +
+      [['Resistance', 'resistance'], ['Instability', 'instability'], ['Optimal window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge rate', 'overcharge']].filter(([, key]) => p.mining.mods[key]).map(([label, key]) => fact(label, pct(p.mining.mods[key]))).join(''),
+    about: (p) => [p.maker],
+    head: '<th>Module</th><th>Kind</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Waste rock</th>', widths: [24, 10, 11, 11, 10, 11, 10, 7, 6],
+    cells: (p) => td(p.mining.active ? 'Active' : 'Passive', '') + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.inert)) };
+  const hasFigures = (kind, p) => !!p && (kind === 'gun' ? !!p.gun : kind === 'missile' ? !!p.missile : kind === 'laser' || kind === 'module' ? !!p.mining && p.mining.kind === kind : !!p.comp && p.comp.kind === kind);
 
   // One line: size, what is in the slot, what it does. Click it for the rest.
   function slotShell(o) {
@@ -934,7 +956,7 @@
     const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span><span class="type">' + (o.type || '') + (o.who ? '<small>' + o.who + '</small>' : '') + '</span>' +
       '<span class="what' + (o.quiet ? ' muted' : '') + '">' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
       '<span class="does">' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
-    return '<div class="slot' + (isOpen ? ' open' : '') + '">' + line + (isOpen ? '<div class="more">' + o.detail() + '</div>' : '') + '</div>';
+    return '<div class="slot' + (isOpen ? ' open' : '') + (o.indent ? ' sub' : '') + '">' + line + (isOpen ? '<div class="more">' + o.detail() + '</div>' : '') + '</div>';
   }
 
   // Who fires a weapon, in one word, from the operators the ship record lists.
@@ -958,6 +980,8 @@
     const isGun = !isMissile && (first.burst != null || first.alpha != null);
     const count = group.count * m.items.length;
     const held = first.slot && first.slot.maxSize != null ? first.slot : { minSize: first.size != null ? first.size : m.minSize, maxSize: first.size != null ? first.size : m.maxSize };
+    // A mining laser on its arm is drawn in the Mining group, not here.
+    if (!isGun && !isMissile && lo.mining && lo.mining.length && m.items.some((i) => /^WeaponMining/.test(i.kind))) return '';
     if (!isGun && !isMissile) return slotShell({ still: true, size: sizeText(held), type: /mining/i.test(first.kind) ? 'Mining tool' : /salvage/i.test(first.kind) ? 'Salvage tool' : /tractor/i.test(first.kind) ? 'Tractor beam' : 'Tool', what: count + ' × ' + esc(first.name), note: 'Not covered yet' });
     const kind = isGun ? 'gun' : 'missile';
     const spec = KIND_SPEC[kind];
@@ -986,6 +1010,18 @@
   }
   let buildCtx = null; // the build being drawn, for componentLine's detail
 
+  // A mining laser, or one of its module slots.
+  function miningLine(row) {
+    const spec = KIND_SPEC[row.kind];
+    const part = row.choice || row.fitted;
+    const isModule = row.kind === 'module';
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, indent: isModule,
+      what: part ? (row.count > 1 ? row.count + ' × ' : '') + esc(part.name) : row.count > 1 ? row.count + ' × empty' : 'Empty',
+      state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock', note: !row.open ? 'Locked' : '',
+      figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) + (!isModule && row.choice && hasFigures('laser', row.fitted) && row.fitted.mining.power !== part.mining.power ? ' <span class="was">was ' + fmt(row.fitted.mining.power) + '</span>' : '') : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? (part ? 'Mining module' : 'Nothing fitted') : 'Mining laser' }, buildCtx) });
+  }
+
   // The opened slot: the part's figures, the recommended part, where to buy, and every part that fits.
   function slotDetail(d, ctx) {
     const { kind, row, part, stockPart, count } = d;
@@ -997,7 +1033,8 @@
     if (d.missing) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
 
     const fit = (uuid) => ' data-action="build-pick" data-id="' + esc(row.key + '@@' + uuid) + '"';
-    const isStock = (p) => p.name === row.fittedName || p.uuid === (row.fitted && row.fitted.uuid);
+    // Two lasers share the name "Arbor MH1", so lasers are told apart by id alone.
+    const isStock = (p) => (kind === 'laser' ? loadout.sameLaser(p, row.fitted || row.item) : p.name === row.fittedName || p.uuid === (row.fitted && row.fitted.uuid));
     const isInstalled = (p) => (row.choice ? p.uuid === row.choice.uuid : isStock(p));
     const listed = (row.candidates.some(isStock) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates)).filter((p) => hasFigures(kind, p));
     const wasEmpty = !!row.item.empty;
@@ -1016,16 +1053,32 @@
     const weaker = (x) => {
       const a = (x.part.body || {}).health;
       const b = ((stockPart || {}).body || {}).health;
-      return !x.stock && KIND_SPEC[kind].title && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
+      return !x.stock && KIND_SPEC[kind].title && kind !== 'laser' && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
     };
-    add('sustained', 'Recommended');
-    if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
+    if (kind === 'laser') {
+      // One rule each. With an ore chosen, the first row follows the rule that suits that ore.
+      const ore = state.ores.find((o) => o.name === state.ore) || null;
+      const put = (rule, label) => {
+        const pick = loadout.laserChoice(row, rule);
+        const target = pick || stockPart;
+        if (!target || !hasFigures(kind, target)) return;
+        const same = recos.find((x) => x.part.uuid === target.uuid);
+        if (same) { if (!same.label.includes(label)) same.label += ', ' + label.toLowerCase(); return; }
+        recos.push({ part: target, label, stock: !pick });
+      };
+      if (ore) { const rule = loadout.oreRule(ore, state.ores); put(rule, 'For ' + esc(oreLabel(ore.name))); }
+      put('power', 'Most power');
+      put('control', 'Easiest to control');
+    } else if (kind !== 'module') {
+      add('sustained', 'Recommended');
+      if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
+    }
     const recoHTML = recos.map((x) => '<div class="reco"><span class="col-label">' + x.label + '</span>' +
       (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
       '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + weaker(x) + '</span></div>').join('') +
       // The same on the main figure, dearer, with something extra: said in full so the choice is yours.
       (() => {
-        const alt = recos.length && KIND_SPEC[kind].title ? loadout.alternativeFor(row, recos[0].part) : null;
+        const alt = recos.length && KIND_SPEC[kind].title && kind !== 'laser' && kind !== 'module' ? loadout.alternativeFor(row, recos[0].part) : null;
         if (!alt) return '';
         const sturdier = alt.why.some((line) => /^(Tougher|Takes more)/.test(line));
         return '<div class="reco"><span class="col-label">' + (sturdier ? 'Same, but sturdier' : 'Same, but harder to detect') + '</span>' +
@@ -1105,6 +1158,9 @@
     // The app's own cross-check goes to the developer console, not the screen.
     loadout.check(lo).forEach((line) => console.warn('Loadout check, ' + name + ': ' + line));
     const hasWeapons = lo.mounts.length > 0;
+    const weaponLines = hasWeapons ? loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') : '';
+    // A mining ship with no guns shows no empty weapons block.
+    const showWeapons = !!weaponLines || !(lo.mining && lo.mining.length);
     // Component figures, from the parts fitted. Shields and cooling add up across parts (Erkul shows the same
     // totals on the M80 and the Hull C). Power does not add up to a ship's own figure, so it is shown per plant.
     const compTiles = (() => {
@@ -1121,19 +1177,35 @@
         stat('ink', 'Cooling', value(t.cooling, fmt), sub(t.cooling)) +
         stat('ink', 'Quantum speed', t.speed.build == null ? '-' : fmt(t.speed.build / 1e6) + '<small>Mm/s</small>', sub(t.speed));
     })();
-    const componentRows = ctx.ready ? ctx.r.rows.filter((row) => KIND_SPEC[row.kind] && row.kind !== 'gun' && row.kind !== 'missile') : [];
+    const componentRows = ctx.ready ? ctx.r.rows.filter((row) => loadout.MAIN_FIGURE[row.kind]) : [];
     const componentsHTML = lo.components === undefined || (ctx.ready && !state.components.length) || !ctx.ready
       ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see components.</p>'
       : componentRows.length ? '<div class="slots">' + componentRows.map(componentLine).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No component data for this ship.</p>';
+    // Mining: only on a ship with a mining laser. Lasers, and under each its own module slots.
+    const miningHTML = (() => {
+      if (!lo.mining || !lo.mining.length) return '';
+      const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'laser' || row.kind === 'module') : [];
+      const ore = state.ores.find((o) => o.name === state.ore) || null;
+      const picker = state.ores.length ? '<label class="push ore">Mining for<select data-bind="ore">' + options([['', 'Anything']].concat(state.ores.map((o) => [o.name, oreLabel(o.name)])), ore ? ore.name : '') + '</select></label>' : '';
+      // The ore in plain words, from the wiki's two figures for it.
+      const rule = ore ? loadout.oreRule(ore, state.ores) : '';
+      const oreLine = ore ? '<p class="muted small" style="margin:8px 0 0">' + esc(oreLabel(ore.name)) + ': ' +
+        (rule === 'control' ? 'unstable rock, so a steady laser helps most.' : rule === 'soften' ? 'hard rock, so a laser that softens it helps most.' : 'soft, steady rock, so raw power helps most.') +
+        (ore.systems.length ? ' Found in ' + esc(ore.systems.join(', ')) + '.' : '') + '</p>' : '';
+      const body = !ctx.ready || !state.lasers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see mining parts.</p>' : '<div class="slots">' + rows.map(miningLine).join('') + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2>' + picker + '</div>' + oreLine + body + '</div>';
+    })();
     return (
       controls +
       '<div class="bento">' +
+      (showWeapons ?
       stat('ink', 'Guns, sustained per second', hasWeapons ? fmt(next.sustained) : '-', hasWeapons ? versus(now.sustained, next.sustained) : '') +
       stat('ink', 'Guns, burst per second', hasWeapons ? fmt(next.burst) : '-', hasWeapons ? versus(now.burst, next.burst) : '') +
       stat('ink', 'Guns, per volley', hasWeapons && next.alpha ? fmt(next.alpha) : '-', hasWeapons && next.alpha ? versus(now.alpha, next.alpha) : '') +
       stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') +
       '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
-      (hasWeapons ? '<div class="slots">' + loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' +
+      (weaponLines ? '<div class="slots">' + weaponLines + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' : '') +
+      miningHTML +
       compTiles +
       '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
       shoppingHTML(ctx) +
@@ -1145,6 +1217,9 @@
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
       '<li><b>Same, but sturdier or harder to detect:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
       '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
+      (lo.mining && lo.mining.length ? '<li><b>Mining lasers:</b> Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki\'s two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.</li>' +
+        '<li><b>Mining modules:</b> they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.</li>' +
+        '<li><b>Instability, resistance, window:</b> lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.</li>' : '') +
       '<li><b>S4, S5:</b> the size of a slot.</li>' +
       '<li><b>Sustained:</b> damage per second averaged over a minute of firing. <b>Burst:</b> damage per second while firing flat out.</li>' +
       '<li><b>Energy and ballistic:</b> energy guns fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
@@ -1635,8 +1710,11 @@
     state.weapons = result.guns;
     if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
     if (Array.isArray(result.components) && result.components.length) state.components = result.components;
+    const gotMining = !!(result.mining && result.mining.lasers && result.mining.lasers.length);
+    if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; }
+    if (Array.isArray(result.ores) && result.ores.length) state.ores = result.ores;
     // What could not be fetched, in plain words, for the status line.
-    ui.missilesError = [Array.isArray(result.missiles) && result.missiles.length ? '' : 'missiles', Array.isArray(result.components) && result.components.length ? '' : 'components'].filter(Boolean).join(' and ');
+    ui.missilesError = [Array.isArray(result.missiles) && result.missiles.length ? '' : 'missiles', Array.isArray(result.components) && result.components.length ? '' : 'components', gotMining ? '' : 'mining parts'].filter(Boolean).join(' and ');
     state.weaponsVersion = result.version || '';
     save();
     return true;
@@ -1953,8 +2031,19 @@
     if (info.loadouts) {
       state.loadouts = info.loadouts;
       if (Array.isArray(info.weapons)) state.weapons = info.weapons;
-      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; state.components = info.weapons.components || []; }
-      for (const id of Object.keys(info.loadouts)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
+      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; state.components = info.weapons.components || []; state.lasers = info.weapons.lasers || []; state.modules = info.weapons.modules || []; state.ores = info.weapons.ores || []; }
+      state.ores = (info.weapons && info.weapons.ores) || [];
+      for (const id of Object.keys(info.loadouts).filter((k) => (info.loadouts[k].mining || []).length)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; state.ore = ''; ui.open.clear(); render(); await shot('M-' + id);
+        const laser = () => document.querySelector('.slot .line[data-action]');
+        laser().click(); await shot('M-' + id + '-laser-open');
+        state.ore = 'Quantainium (Raw)'; render(); await shot('M-' + id + '-quantainium');
+        state.ore = 'Borase (Ore)'; render(); const fitB = document.querySelector('.reco button'); if (fitB) fitB.click(); await shot('M-' + id + '-borase-fitted');
+        const all = document.querySelector('.fold-btn'); if (all) { all.click(); await shot('M-' + id + '-all-lasers'); }
+        ui.open.clear(); render(); const mod = document.querySelector('.slot.sub .line'); if (mod) { mod.click(); const allM = document.querySelector('.fold-btn'); if (allM) allM.click(); const fitM = document.querySelector('.slot.open table .btn.try'); if (fitM) fitM.click(); await shot('M-' + id + '-module'); window.scrollTo(0, document.body.scrollHeight); await shot('M-' + id + '-to-buy'); }
+        state.ore = ''; ui.open.clear(); state.builds = {}; window.scrollTo(0, 0);
+      }
+      for (const id of Object.keys(info.loadouts).filter((k) => !(info.loadouts[k].mining || []).length)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
         const lines = () => [...document.querySelectorAll('.slot .line[data-action]')];
         if (lines().length) {
           const hereBefore = state.currentLocationID;

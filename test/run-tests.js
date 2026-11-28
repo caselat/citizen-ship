@@ -1339,4 +1339,110 @@ test('answer key: the M80 refitted for most damage matches Erkul with the same f
   assert.deepStrictEqual([fitting(4), fitting(5)], [11, 9]);
 });
 
+// ---- Mining ----
+const MINING_PARTS = { guns: loadouts.GUNS, missiles: loadouts.MISSILES, components: loadouts.COMPONENTS, lasers: loadouts.LASERS, modules: loadouts.MODULES };
+const laserRow = (ship, picks) => loadout.evaluate(ship, MINING_PARTS, picks || {}).rows.find((r) => r.kind === 'laser');
+
+test('mining: the lasers that fit match Erkul for the Prospector, Golem and MOLE', () => {
+  // Erkul, 29 Nov 2026: Prospector 7 lasers, Golem those 7 plus its own Pitman, MOLE 6 at size 2.
+  const names = (ship) => laserRow(ship).candidates.map((p) => p.name.replace(' Mining Laser', '') + ' ' + p.mining.power);
+  assert.deepStrictEqual(names(loadouts.PROSPECTOR), ['Helix I 3900', 'Klein-S1 3120', 'Lancet MH1 3120', 'Hofstede-S1 2600', 'Impact I 2600', 'Arbor MH1 2340', 'Arbor MH1 1850']);
+  assert.deepStrictEqual(names(loadouts.GOLEM), names(loadouts.PROSPECTOR)); // the Pitman is the stock laser, listed by the screen on top of these
+  assert.deepStrictEqual(names(loadouts.MOLE), ['Helix II 4930', 'Klein-S2 4350', 'Lancet MH2 4350', 'Hofstede-S2 4060', 'Impact II 4060', 'Arbor MH2 2900']);
+  assert.strictEqual(laserRow(loadouts.MOLE).count, 3);
+});
+
+test('mining: a laser made for one ship is never offered to another', () => {
+  const pitman = loadouts.LASERS.find((p) => p.name === 'Pitman Mining Laser');
+  const port = { editable: true, minSize: 1, maxSize: 1, tags: ['miningMount'] };
+  assert.strictEqual(loadout.laserFits(port, pitman), false);
+  assert.strictEqual(loadout.laserFits(port, loadouts.LASERS.find((p) => p.name === 'Helix I Mining Laser')), true);
+  assert.strictEqual(loadout.laserFits(Object.assign({}, port, { editable: false }), loadouts.LASERS.find((p) => p.name === 'Helix I Mining Laser')), false);
+});
+
+test('mining: each recommendation follows its one rule', () => {
+  const slot = (ship) => loadout.slotsOf(ship, MINING_PARTS).slots.find((s) => s.kind === 'laser');
+  const pick = (ship, rule) => { const p = loadout.laserChoice(slot(ship), rule); return p ? p.name : null; };
+  assert.strictEqual(pick(loadouts.PROSPECTOR, 'power'), 'Helix I Mining Laser');
+  assert.strictEqual(pick(loadouts.PROSPECTOR, 'control'), null); // the stock Arbor is already the steadiest
+  assert.strictEqual(pick(loadouts.PROSPECTOR, 'soften'), 'Klein-S1 Mining Laser');
+  assert.strictEqual(pick(loadouts.GOLEM, 'power'), null); // the Pitman matches the Helix I at 3,900
+  assert.strictEqual(pick(loadouts.GOLEM, 'control'), 'Arbor MH1 Mining Laser');
+  assert.strictEqual(pick(loadouts.MOLE, 'power'), 'Helix II Mining Laser');
+});
+
+test('mining: the rule for an ore comes from its two wiki figures', () => {
+  const rule = (name) => loadout.oreRule(loadouts.ORES.find((o) => o.name === name), loadouts.ORES);
+  assert.strictEqual(rule('Quantainium (Raw)'), 'control'); // instability 1000
+  assert.strictEqual(rule('Borase (Ore)'), 'soften'); // steady, resistance 0.3
+  assert.strictEqual(rule('Raw Ice'), 'power'); // steady, resistance -0.5
+  assert.strictEqual(rule('Copper (Ore)'), 'power');
+  assert.strictEqual(loadout.oreRule(null, loadouts.ORES), 'power');
+});
+
+test('mining: module slots follow the laser that is fitted', () => {
+  const modules = (ship, picks) => loadout.evaluate(ship, MINING_PARTS, picks || {}).rows.filter((r) => r.kind === 'module');
+  assert.strictEqual(modules(loadouts.PROSPECTOR).length, 1); // Arbor MH1: 1 slot
+  assert.strictEqual(modules(loadouts.MOLE).length, 2); // Arbor MH2: 2 slots, each row standing for 3 lasers
+  assert.strictEqual(modules(loadouts.MOLE)[0].count, 3);
+  const key = laserRow(loadouts.PROSPECTOR).key;
+  const helix = loadouts.LASERS.find((p) => p.name === 'Helix I Mining Laser');
+  const klein = loadouts.LASERS.find((p) => p.name === 'Klein-S1 Mining Laser');
+  const brandt = loadouts.MODULES.find((p) => p.name === 'Brandt Module');
+  assert.strictEqual(modules(loadouts.PROSPECTOR, { [key]: helix.uuid }).length, 2);
+  // A module planned for a slot the new laser does not have is dropped, from the rows and from the shopping list.
+  const picks = { [key]: klein.uuid, [key + '#module1']: brandt.uuid };
+  assert.strictEqual(modules(loadouts.PROSPECTOR, picks).length, 0);
+  const r = loadout.evaluate(loadouts.PROSPECTOR, MINING_PARTS, picks);
+  assert.strictEqual(r.cost, klein.price.price);
+  // With the slot there, the module is bought once per laser.
+  assert.strictEqual(loadout.evaluate(loadouts.MOLE, MINING_PARTS, { [laserRow(loadouts.MOLE).key + '#module1']: brandt.uuid }).cost, 3 * brandt.price.price);
+});
+
+test('mining: the two lasers named Arbor MH1 are told apart, and the stock one is not a change', () => {
+  const key = laserRow(loadouts.PROSPECTOR).key;
+  const [stock, weak] = [loadouts.LASERS.find((p) => p.uuid === '8bfc261a'), loadouts.LASERS.find((p) => p.uuid === '5b5d11f8')];
+  assert.strictEqual(laserRow(loadouts.PROSPECTOR, { [key]: stock.uuid }).choice, null);
+  assert.strictEqual(laserRow(loadouts.PROSPECTOR, { [key]: weak.uuid }).choice.uuid, weak.uuid);
+  // An unsold twin of the stock laser (same name, same power) is the same laser.
+  assert.strictEqual(loadout.sameLaser(stock, loadouts.LASERS.find((p) => p.uuid === '7a5a7439')), true);
+});
+
+test('mining: a ship without a mining laser gets no mining rows, and mining parts change no weapon figure', () => {
+  for (const ship of [loadouts.M80, loadouts.HULL_C, loadouts.C2]) {
+    const withParts = loadout.evaluate(ship, MINING_PARTS, {});
+    assert.strictEqual(withParts.rows.filter((r) => r.kind === 'laser' || r.kind === 'module').length, 0);
+    assert.deepStrictEqual(withParts.now, loadout.evaluate(ship, { guns: loadouts.GUNS, missiles: loadouts.MISSILES, components: loadouts.COMPONENTS }, {}).now);
+  }
+  const p = loadout.evaluate(loadouts.PROSPECTOR, MINING_PARTS, { [laserRow(loadouts.PROSPECTOR).key]: loadouts.LASERS.find((x) => x.name === 'Helix I Mining Laser').uuid });
+  assert.strictEqual(p.next.sustained, p.now.sustained);
+});
+
+test('mining: wiki records map to the figures the screen shows', () => {
+  const laser = loadout.mapItem({ uuid: 'x', name: 'Helix I Mining Laser', type: 'WeaponMining', size: 1, mining_laser: { laser_power: { min: 780, max: 3900 }, module_slots: 2, extraction_throughput: 1850, optimal_range: 15, maximum_range: 45, modifier_map: { resistance: -30, optimal_charge_window_size: -40 } } });
+  assert.deepStrictEqual([laser.mining.kind, laser.mining.power, laser.mining.slots, laser.mining.mods.resistance, laser.mining.mods.instability, laser.mining.mods.window], ['laser', 3900, 2, -30, 0, -40]);
+  const noSlots = loadout.mapItem({ uuid: 'y', name: 'Klein-S1', type: 'WeaponMining', size: 1, mining_laser: { laser_power: { min: 468, max: 3120 }, module_slots: null, modifier_map: [] } });
+  assert.strictEqual(noSlots.mining.slots, 0);
+  const cat = loadout.miningCatalogue([], [{ uuid: 'a', name: 'Mining Modules', type: 'MiningModifier', mining_modifier: { type: 'Passive', modifier_map: [] } }, { uuid: 'b', name: 'Rime Module', type: 'MiningModifier', mining_modifier: { type: 'Active', charges: 10, duration: 20, modifier_map: { resistance: -24.8 } } }]);
+  assert.deepStrictEqual(cat.modules.map((m) => [m.name, m.mining.active, m.mining.mods.resistance]), [['Rime Module', true, -24.8]]);
+  const ores = loadout.mapOres([{ name: 'Gold (Ore)', has_ship_mineables: true, resistance: 0.5, instability: 550, tier: 'rare', systems: [{ name: 'Stanton System' }, 'Pyro'] }, { name: 'Gold', has_ship_mineables: false }]);
+  assert.deepStrictEqual(ores, [{ name: 'Gold (Ore)', tier: 'rare', resistance: 0.5, instability: 550, systems: ['Stanton', 'Pyro'] }]);
+});
+
+test('mining: the laser is found in a ship record wherever it sits, and a utility turret laser is left alone', () => {
+  // The Golem's mining ports as its live record lists them (29 Nov 2026): a locked gimbal, the laser under it, two module slots under that.
+  const types = (type) => [{ type, sub_types: ['Gun'] }];
+  const golem = { name: 'Golem', mounting_positions: [], ports: [{ port_id: 'loadout.48', editable: false, sizes: { min: 1, max: 1 }, compatible_types: [{ type: 'ToolArm' }], equipped_item: { uuid: 'arm', name: 'Mining Arm', type: 'ToolArm', size: 1 }, ports: [
+    { port_id: 'loadout.48.loadout.0', editable: false, sizes: { min: 1, max: 1 }, compatible_types: types('WeaponMining'), required_tags: ['miningMount'], equipped_item: { uuid: '2c7b13dc', name: 'mount_gimbal_mining_golem', type: 'UtilityTurret', size: 1 }, ports: [
+      { port_id: 'loadout.48.loadout.0.loadout.0', editable: true, sizes: { min: 1, max: 1 }, compatible_types: types('WeaponMining'), required_tags: ['miningMount'], equipped_item: { uuid: '5a704f96', name: 'Pitman Mining Laser', type: 'WeaponMining', size: 1 }, ports: [
+        { port_id: 'loadout.48.loadout.0.loadout.0.loadout.0', editable: true, sizes: { min: 1, max: 1 }, compatible_types: types('MiningModifier'), required_tags: ['miningConsumable'], equipped_item: null }] }] }] },
+    // A ROC-style port: the laser sits in a port that takes utility turrets, not mining lasers.
+    { port_id: 'loadout.9', editable: true, sizes: { min: 0, max: 0 }, compatible_types: [{ type: 'UtilityTurret', sub_types: ['GunTurret'] }], equipped_item: { uuid: 'roc', name: 'Arbor MHV Mining Laser', type: 'WeaponMining', size: 0 } }] };
+  const lo = loadout.mapLoadout(golem);
+  assert.deepStrictEqual(lo.mining.map((m) => [m.id, m.uuid, m.slot.editable, m.slot.minSize, m.slot.tags.join()]), [['loadout.48.loadout.0.loadout.0', '5a704f96', true, 1, 'miningMount']]);
+  const row = loadout.evaluate(lo, MINING_PARTS, {}).rows.find((r) => r.kind === 'laser');
+  assert.strictEqual(row.fitted.name, 'Pitman Mining Laser');
+  assert.strictEqual(row.candidates.length, 7);
+});
+
 console.log('\n' + passed + ' passed');

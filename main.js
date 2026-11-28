@@ -323,7 +323,25 @@ ipcMain.handle('weapons:sync', async () => {
     } catch (error) {
       componentsError = String((error && error.message) || error);
     }
-    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, components, componentsError, version: (all[0] && all[0].version) || '' };
+    // Mining: lasers, modules, and the ores ships can mine. Two item requests and the commodity list.
+    let mining = null;
+    let ores = null;
+    let miningError = '';
+    try {
+      mining = loadoutCore.miningCatalogue(await itemsOfClass('Ship.Mining.Gun'), await itemsOfClass('Mining.Module'));
+      const commodities = [];
+      for (let page = 1; page <= 10; page++) {
+        const body = await getJSON(COMMODITIES_URL + '?page[size]=200&page[number]=' + page);
+        const data = Array.isArray(body && body.data) ? body.data : [];
+        commodities.push(...data);
+        const last = body && body.meta && body.meta.last_page;
+        if (!data.length || (last && page >= last)) break;
+      }
+      ores = loadoutCore.mapOres(commodities);
+    } catch (error) {
+      miningError = String((error && error.message) || error);
+    }
+    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, components, componentsError, mining, ores, miningError, version: (all[0] && all[0].version) || '' };
   } catch (error) {
     return { ok: false, guns: [], missiles: null, error: String((error && error.message) || error) };
   }

@@ -114,6 +114,15 @@
       }
     }
     components.sort((a, b) => COMPONENT_ORDER.indexOf(a.kind) - COMPONENT_ORDER.indexOf(b.kind));
+    // Mining lasers, wherever they sit: on an arm (Prospector, Golem) or in a turret (MOLE). Only a port that
+    // itself takes mining lasers counts; the ROC's laser sits in a utility turret port and is left alone.
+    const mining = [];
+    for (const port of ports.values()) {
+      const it = port.equipped_item;
+      if (it && it.type === 'WeaponMining' && list(port.compatible_types).some((t) => t && t.type === 'WeaponMining')) {
+        mining.push({ id: text(port.port_id), uuid: text(it.uuid), name: text(it.name), size: num(it.size), slot: mapSlot(port) });
+      }
+    }
     const itemIDs = [...new Set(mounts.flatMap((m) => m.items.map((i) => i.uuid)).filter(Boolean))];
     return {
       known: true,
@@ -128,6 +137,7 @@
       shield: shield ? { hp: num(shield.hp), regen: num(shield.regeneration), faceType: text(shield.face_type) } : null,
       mounts,
       components,
+      mining,
       itemIDs,
     };
   }
@@ -184,6 +194,33 @@
     return { kind, speed: num(jump.drive_speed), spool: num(jump.spool_up_time), cooldown: num(jump.cooldown_time), fuel: num(q.quantum_fuel_requirement), time10Gm: num(q.travel_time_10gm && q.travel_time_10gm.seconds) };
   }
 
+  // A mining laser's or module's figures, from its item record.
+  //   laser:  mining_laser.laser_power.max / .min, extraction_throughput, module_slots, optimal_range, maximum_range
+  //   module: mining_modifier.type ("Active" / "Passive"), charges, duration
+  //   both:   modifier_map, percentages: resistance, laser_instability, optimal_charge_window_size,
+  //           optimal_charge_rate, inert_materials, and for modules shatter_damage and overcharge_rate.
+  // A modifier the record leaves out is 0, as Erkul shows it. A module's single "power_modifier" is not read:
+  // the record does not say whether it changes laser power or extraction, and Erkul lists those separately.
+  function miningFigures(it) {
+    const mods = (map) => {
+      const m = map && !Array.isArray(map) ? map : {};
+      const v = (key) => (typeof m[key] === 'number' ? m[key] : 0);
+      return { resistance: v('resistance'), instability: v('laser_instability'), window: v('optimal_charge_window_size'), chargeRate: v('optimal_charge_rate'), inert: v('inert_materials'), shatter: v('shatter_damage'), overcharge: v('overcharge_rate') };
+    };
+    if (it && it.type === 'WeaponMining' && it.mining_laser) {
+      const l = it.mining_laser;
+      const power = l.laser_power || {};
+      return { kind: 'laser', power: num(power.max != null ? power.max : power.maximum), powerMin: num(power.min != null ? power.min : power.minimum), extract: num(l.extraction_throughput), slots: num(l.module_slots) || 0,
+        optimalRange: num(l.optimal_range), maxRange: num(l.maximum_range), mods: mods(l.modifier_map) };
+    }
+    if (it && it.type === 'MiningModifier' && it.mining_modifier) {
+      const m = it.mining_modifier;
+      const map = m.modifier_map && !Array.isArray(m.modifier_map) ? m.modifier_map : {};
+      return { kind: 'module', active: m.type === 'Active', charges: num(m.charges), duration: num(m.duration), blank: !Object.keys(map).length, mods: mods(map) };
+    }
+    return null;
+  }
+
   // One weapon, missile or component in detail.
   function mapItem(item) {
     const it = item || {};
@@ -208,6 +245,7 @@
       gun: null,
       missile: null,
       comp: componentFigures(it),
+      mining: miningFigures(it),
       // How the part itself holds up, where the record says: its own hit points, the distortion it takes before
       // shutting down, and how visible it makes the ship (durability.health, distortion.maximum, emission.em_max / ir).
       body: { health: num(it.durability && it.durability.health), distortion: num(it.distortion && it.distortion.maximum), em: num(it.emission && it.emission.em_max), ir: num(it.emission && it.emission.ir) },
@@ -366,6 +404,70 @@
     return main > 0 || (main === 0 && (a.comp.regen || 0) > ((b && b.comp && b.comp.regen) || 0));
   };
 
+  // Mining lasers and modules, from GET /api/items?filter[classification]=Ship.Mining.Gun and =Mining.Module.
+  // Every record is kept by its own id: two lasers share the name "Arbor MH1" with different figures,
+  // and Erkul lists both. Modules with no modifiers at all (placeholders) are dropped.
+  function miningCatalogue(laserItems, moduleItems) {
+    const tidy = (raw) => { const p = mapItem(raw); p.description = ''; return p; };
+    const lasers = list(laserItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'laser' && p.mining.power > 0);
+    const modules = list(moduleItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'module' && !p.mining.blank);
+    lasers.sort((a, b) => a.size - b.size || (b.mining.power || 0) - (a.mining.power || 0) || a.name.localeCompare(b.name));
+    modules.sort((a, b) => a.name.localeCompare(b.name));
+    return { lasers, modules };
+  }
+
+  // The ores a ship can mine, from GET /api/commodities: records with has_ship_mineables, each with the wiki's
+  // own resistance and instability figures and the systems it is found in.
+  function mapOres(commodities) {
+    return list(commodities).filter((c) => c && c.has_ship_mineables && typeof c.name === 'string')
+      .map((c) => ({ name: c.name.trim(), tier: text(c.tier), resistance: num(c.resistance), instability: num(c.instability), systems: list(c.systems).map((sys) => text(sys && sys.name ? sys.name : sys).replace(/ System$/, '')).filter(Boolean) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // A mining laser fits a port when the port is editable, the size matches, and the port carries every tag
+  // the laser requires. Every laser requires "miningMount"; the Golem's Pitman also requires "DRAK_Golem",
+  // which no port carries, so it is only ever a ship's own stock laser. (Erkul's lists for the Prospector,
+  // Golem and MOLE are exactly this.)
+  // The same laser: the same record, or the same name with the same power. (Two records are both
+  // "Arbor MH1 Mining Laser" with different power; a ship's stock laser can also be an unsold twin of a sold one.)
+  const sameLaser = (a, b) => !!a && !!b && (a.uuid === b.uuid || (a.name === b.name && !!a.mining && !!b.mining && a.mining.power === b.mining.power));
+  const laserSlotOpen = (slot) => !!(slot && slot.editable && slot.minSize != null && slot.maxSize != null);
+  const laserFits = (slot, part) => laserSlotOpen(slot) && !!part && !!part.mining && part.mining.kind === 'laser' && part.size >= slot.minSize && part.size <= slot.maxSize && list(part.tags).every((tag) => list(slot.tags).includes(tag));
+
+  // The three ways a laser is recommended, each one rule:
+  //   power:   the highest laser power.
+  //   control: the lowest instability; between equals, the widest optimal window.
+  //   soften:  the lowest resistance; between equals, the highest power.
+  const LASER_ORDER = {
+    power: (a, b) => (b.mining.power || 0) - (a.mining.power || 0),
+    control: (a, b) => a.mining.mods.instability - b.mining.mods.instability || b.mining.mods.window - a.mining.mods.window || (b.mining.power || 0) - (a.mining.power || 0),
+    soften: (a, b) => a.mining.mods.resistance - b.mining.mods.resistance || (b.mining.power || 0) - (a.mining.power || 0),
+  };
+  // Which rule suits an ore. These are the app's own rules of thumb, built only from the wiki's two figures
+  // for the ore, and no formula is applied to the laser's numbers:
+  //   an ore whose instability is above the middle of all ship-mined ores -> control
+  //   otherwise an ore with resistance above zero                        -> soften
+  //   otherwise                                                          -> power
+  function oreRule(ore, ores) {
+    if (!ore) return 'power';
+    const all = list(ores).map((o) => o.instability).filter((v) => typeof v === 'number').sort((a, b) => a - b);
+    const middle = all.length ? (all[Math.floor((all.length - 1) / 2)] + all[Math.ceil((all.length - 1) / 2)]) / 2 : 0;
+    if ((ore.instability || 0) > middle) return 'control';
+    if ((ore.resistance || 0) > 0) return 'soften';
+    return 'power';
+  }
+  // The laser one rule would fit in a slot: a part from slot.candidates, or null when the fitted laser is
+  // already as good or better by that rule.
+  function laserChoice(slot, rule) {
+    const order = LASER_ORDER[rule] || LASER_ORDER.power;
+    if (!slot || slot.kind !== 'laser' || !slot.open) return null;
+    const best = slot.candidates.slice().sort((a, b) => order(a, b) || a.name.localeCompare(b.name))[0];
+    if (!best) return null;
+    const fitted = slot.fitted && slot.fitted.mining ? slot.fitted : null;
+    if (fitted && (sameLaser(best, fitted) || order(best, fitted) >= 0)) return null;
+    return best;
+  }
+
   // A missile fits a slot when the slot is editable and untagged, the missile is
   // not made for one ship, its size is inside the slot's range, and it is a kind
   // the slot lists. A loadout saved before slots listed their kinds falls back to
@@ -399,7 +501,7 @@
   const bySustained = (a, b) => (b.gun.sustained60 || 0) - (a.gun.sustained60 || 0) || a.name.localeCompare(b.name);
 
   const byDamage = (a, b) => (b.missile.damage || 0) - (a.missile.damage || 0) || a.name.localeCompare(b.name);
-  const asParts = (parts) => (Array.isArray(parts) ? { guns: parts, missiles: [], components: [] } : { guns: list(parts && parts.guns), missiles: list(parts && parts.missiles), components: list(parts && parts.components) });
+  const asParts = (parts) => (Array.isArray(parts) ? { guns: parts, missiles: [], components: [], lasers: [], modules: [] } : { guns: list(parts && parts.guns), missiles: list(parts && parts.missiles), components: list(parts && parts.components), lasers: list(parts && parts.lasers), modules: list(parts && parts.modules) });
 
   // The ship's changeable parts: one entry per kind of gun or missile in each
   // group of identical weapon positions, in the order groupMounts() lists them.
@@ -413,7 +515,7 @@
     const soldOnly = !options || options.soldOnly !== false;
     const out = { slots: [], needsRefresh: false };
     if (!loadout || !loadout.known) return out;
-    const { guns, missiles, components } = asParts(parts);
+    const { guns, missiles, components, lasers } = asParts(parts);
     const index = (catalogue) => ({ byID: new Map(catalogue.map((g) => [g.uuid, g])), byName: new Map(catalogue.map((g) => [g.name, g])) });
     const known = { gun: index(guns), missile: index(missiles) };
     for (const group of groupMounts(loadout.mounts)) {
@@ -442,6 +544,19 @@
                 const why = !slot ? 'Press Refresh.' : !open ? 'Locked.' : !candidates.length ? 'Nothing else fits.' : '';
         out.slots.push(Object.assign(entry, { open, candidates, why }));
       }
+    }
+    // Mining lasers: identical ones in identical ports are one entry.
+    const heads = new Map();
+    for (const l of list(loadout.mining)) {
+      const key = [l.uuid || l.name, slotSignature(l.slot)].join('|');
+      if (!heads.has(key)) heads.set(key, { key: l.id + '|' + (l.uuid || l.name), mountID: l.id, kind: 'laser', count: 0, item: l, fitted: lasers.find((p) => p.uuid === l.uuid) || null, slot: l.slot || null });
+      heads.get(key).count += 1;
+    }
+    for (const entry of heads.values()) {
+      const open = laserSlotOpen(entry.slot);
+      const candidates = open ? lasers.filter((p) => laserFits(entry.slot, p) && (!soldOnly || p.price)).sort((a, b) => LASER_ORDER.power(a, b) || a.name.localeCompare(b.name)) : [];
+      const others = candidates.filter((p) => !sameLaser(p, entry.fitted || entry.item));
+      out.slots.push(Object.assign(entry, { open, candidates, why: !entry.slot ? 'Press Refresh.' : !open ? 'Locked.' : !others.length ? 'Nothing else fits.' : '' }));
     }
     // Components: identical ones in identical slots are one entry.
     const groups = new Map();
@@ -624,7 +739,7 @@
     const { guns, missiles, components } = asParts(parts);
     const zero = () => ({ alpha: 0, burst: 0, sustained: 0, missiles: 0 });
     const out = { rows: [], now: zero(), next: zero(), cost: 0, cheapestCost: 0, unpriced: [], shopping: [], priceOf: {}, buyRule: 'cheapest', unranked: false, locked: 0, needsRefresh: false,
-      staleOffers: guns.concat(missiles, components).some((g) => g.price && !Array.isArray(g.offers)),
+      staleOffers: guns.concat(missiles, components, asParts(parts).lasers, asParts(parts).modules).some((g) => g.price && !Array.isArray(g.offers)),
       shields: { stock: 0, build: 0 } };
     const found = slotsOf(loadout, parts, options);
     out.needsRefresh = found.needsRefresh;
@@ -637,12 +752,18 @@
       sum.missiles += count * ((m ? m.damage : payload.missileDamage) || 0);
     };
     const wanted = [];
-    for (const s of found.slots) {
+    const { modules } = asParts(parts);
+    const soldOnly = !options || options.soldOnly !== false;
+    const moduleChoices = modules.filter((p) => !soldOnly || p.price);
+    const take = (s) => {
       const picked = picks && picks[s.key];
       let choice = picked ? s.candidates.find((g) => g.uuid === picked) || null : null;
-      if (choice && (choice.uuid === s.item.uuid || choice.name === s.item.name)) choice = null; // already fitted
+      // Already fitted. Parts that share a name (two lasers are both "Arbor MH1") are told apart by id.
+      if (choice && (s.kind === 'laser' ? sameLaser(choice, s.fitted || s.item) : choice.uuid === s.item.uuid || choice.name === s.item.name)) choice = null;
       if (!s.open) out.locked += s.count;
-      if (MAIN_FIGURE[s.kind]) {
+      if (s.kind === 'laser' || s.kind === 'module') {
+        // Mining parts have no damage figures to add up.
+      } else if (MAIN_FIGURE[s.kind]) {
         // Components are not weapons. Shield health is added up on its own, for the caller to compare with the ship's figure.
         if (s.kind === 'shield') {
           out.shields.stock += s.count * ((s.fitted && s.fitted.comp && s.fitted.comp.hp) || 0);
@@ -652,11 +773,25 @@
         add(out.now, s.fitted, s.item, s.count);
         add(out.next, choice || s.fitted, s.item, s.count);
       }
-      out.rows.push({ key: s.key, mountID: s.mountID, kind: s.kind, count: s.count, fittedName: s.item.name, fitted: s.fitted, item: s.item, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why });
       // A part you have confirmed as fitted is yours already: it counts in the figures but is not on the shopping list.
       const owned = !!choice && !!options && !!options.owned && options.owned[s.key] === choice.uuid;
-      out.rows[out.rows.length - 1].owned = owned;
+      const row = { key: s.key, mountID: s.mountID, kind: s.kind, count: s.count, fittedName: s.item.name, fitted: s.fitted, item: s.item, slot: s.slot, open: s.open, choice, candidates: s.candidates, why: s.why, owned };
+      if (s.laserKey) row.laserKey = s.laserKey;
+      out.rows.push(row);
       if (choice && !owned) wanted.push({ gun: choice, count: s.count });
+      return row;
+    };
+    for (const s of found.slots) {
+      const row = take(s);
+      if (s.kind !== 'laser') continue;
+      // Module slots belong to the laser, not the ship: the count is the fitted laser's own, so it changes
+      // with the laser. Slots start empty. A pick for a slot the laser does not have is simply not used.
+      const head = row.choice || row.fitted;
+      const slots = head && head.mining ? head.mining.slots : 0;
+      for (let i = 0; i < slots; i++) {
+        take({ key: s.key + '#module' + (i + 1), laserKey: s.key, mountID: s.mountID, kind: 'module', count: s.count, item: { uuid: '', name: 'Empty', empty: true }, fitted: null,
+          slot: { editable: true, minSize: 1, maxSize: 1, takesGuns: false, takes: ['MiningModifier.Gun'], tags: ['miningConsumable'] }, open: true, candidates: moduleChoices, why: moduleChoices.length ? '' : 'Press Refresh.' });
+      }
     }
     const bought = shop(wanted, options);
     Object.assign(out, { cost: bought.cost, cheapestCost: bought.cheapestCost, unpriced: bought.unpriced, shopping: bought.visits, priceOf: bought.priceOf, buyRule: bought.rule, unranked: bought.unranked });
@@ -706,7 +841,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, picksFor, shop, evaluate, recommend };
+  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;
