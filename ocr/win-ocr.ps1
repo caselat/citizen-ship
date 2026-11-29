@@ -1,7 +1,7 @@
 # Reads text from an image with the text recognition built into Windows 10/11
 # and prints JSON: [{ text, x, y, w, h }] with positions 0..1 from the top-left.
 # Must run in Windows PowerShell 5.1 (powershell.exe), not PowerShell 7.
-# NOTE: written on a Mac and not yet run on a real Windows PC.
+# Run on a real Windows PC on 28 Nov 2026 (the version that read the picture as it was).
 param([Parameter(Mandatory = $true)][string]$Path)
 
 $ErrorActionPreference = 'Stop'
@@ -23,13 +23,38 @@ function Await($operation, [Type]$resultType) {
     $task.Result
 }
 
-$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Path)) ([Windows.Storage.StorageFile])
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) { throw 'No Windows text recognition language is installed.' }
+
+# Read at twice the size: on a real contract screen (28 Nov 2026) that read every objective and every
+# "Levski" right, where the picture as it was dropped a load and misread names. Kept within the largest
+# picture Windows will read. Positions are fractions of the picture, so they come out the same.
+$readPath = $Path
+try {
+    Add-Type -AssemblyName System.Drawing
+    $source = [System.Drawing.Bitmap]::FromFile($Path)
+    $max = [Windows.Media.Ocr.OcrEngine]::MaxImageDimension
+    $scale = [Math]::Min(2.0, $max / [double][Math]::Max($source.Width, $source.Height))
+    if ($scale -gt 1.0) {
+        $w = [int]($source.Width * $scale); $h = [int]($source.Height * $scale)
+        $big = New-Object System.Drawing.Bitmap $w, $h
+        $g = [System.Drawing.Graphics]::FromImage($big)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.DrawImage($source, 0, 0, $w, $h)
+        $g.Dispose()
+        $readPath = [System.IO.Path]::Combine([System.IO.Path]::GetDirectoryName($Path), 'screenshot-2x.png')
+        $big.Save($readPath, [System.Drawing.Imaging.ImageFormat]::Png)
+        $big.Dispose()
+    }
+    $source.Dispose()
+} catch {
+    $readPath = $Path # the picture as it is still reads, only less well
+}
+
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($readPath)) ([Windows.Storage.StorageFile])
 $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
 $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-
-$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if ($null -eq $engine) { throw 'No Windows text recognition language is installed.' }
 
 $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 

@@ -1536,4 +1536,17 @@ test('a city spaceport named in a contract is the landing zone on that planet', 
   assert.strictEqual(L.matchLocation('NB Int. on microTech', places), null);
 });
 
+test('a real Windows read of a contract: bullets on their own line, "Contracted Bv", containers up to 8 SCU', () => {
+  // Windows text recognition on Casey's PC, 28 Nov 2026, the screenshot read at twice its size.
+  const read = require('./fixtures/windows-read-ling-family.json');
+  const d = parser.parse(read.lines);
+  assert.strictEqual(d.title, 'Ling Family Rookie Cargo Haul - Medium Scale');
+  assert.strictEqual(d.faction, 'Ling Family Hauling');
+  assert.strictEqual(d.containerSize, '8');
+  assert.strictEqual(Number(d.quantity), 42);
+  assert.deepStrictEqual(d.lines.map((l) => [l.qty, l.cargo, l.from]), [[24, 'Distilled Spirits', 'Levski.'], [12, 'Party Favors', 'Levski.'], [3, 'Audio-Visual Equipment', 'Levski.'], [3, 'Souvenirs', 'Levski.']]);
+  // The reward figure is not in what Windows read, so it is asked for, not guessed.
+  assert.ok(d.warnings.some((w) => /Reward not found/.test(w)));
+});
+
 console.log('\n' + passed + ' passed');

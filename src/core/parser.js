@@ -200,7 +200,8 @@
     }
     if (!draft.credits) warnings.push('Reward not found. Enter credits yourself.');
 
-    const contractor = valueForLabel('contracted by', lines);
+    // "Contracted Bv": Windows reads the y as a v.
+    const contractor = valueForLabel('contracted by', lines) || valueForLabel('contracted bv', lines);
     if (contractor) draft.faction = contractor.trim();
 
     // Objectives, e.g. "Deliver 0/6 SCU of Ship Ammunition to August..."
@@ -228,6 +229,9 @@
         for (const line of lines) {
           const inColumn = line !== heading && line.x >= heading.x - 0.01 && line.y > heading.y;
           if (!inColumn) { if (!columnOnly) out.push(line); continue; }
+          // A bullet read on a line of its own ("O", seen with Windows on 28 Nov) is not words. Glued onto the
+          // objective above, it turned "Levski." into "Levski. O".
+          if (/^\W*[oO0]?\W*$/.test(line.text)) continue;
           if (startsObjective(line.text)) { open = Object.assign({}, line, { lastY: line.y }); out.push(open); continue; }
           const near = open && line.y - open.lastY < Math.max(0.045, (line.h || 0.02) * 2.5);
           if (near) { open.text += ' ' + line.text.trim(); open.lastY = line.y; continue; }
@@ -456,7 +460,9 @@
     if (!draft.origin) warnings.push('Pick up not found.');
     if (!draft.destination) warnings.push('Drop off not found.');
 
-    const cs = details.match(/(\d+)\s*SCU\s+cargo\s+containers/i) || details.match(/containers\s+(\d+)\s*SCU/i) || details.match(/(\d+)\s*SCU\s+or\s+smaller/i);
+    const cs = details.match(/(\d+)\s*SCU\s+cargo\s+containers/i) || details.match(/containers\s+(\d+)\s*SCU/i) || details.match(/(\d+)\s*SCU\s+or\s+smaller/i) ||
+      // "handling cargo containers up to 8 SCU" (a real contract, 28 Nov 2026)
+      details.match(/containers\s+up\s+to\s+(\d+)\s*SCU/i);
     if (cs) draft.containerSize = cs[1];
     else warnings.push('Container size not found. Enter it if the contract states one.');
 
