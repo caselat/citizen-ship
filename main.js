@@ -11,6 +11,8 @@ const POSITIONS_URL = 'https://api.star-citizen.wiki/api/locations/positions';
 const LOCATIONS_URL = 'https://api.star-citizen.wiki/api/locations';
 const MISSIONS_URL = 'https://api.star-citizen.wiki/api/missions';
 const COMMODITIES_URL = 'https://api.star-citizen.wiki/api/commodities';
+const ITEMS_URL = 'https://api.star-citizen.wiki/api/items';
+const loadoutCore = require('./src/core/loadout.js');
 // Station facilities worth knowing for hauling. Labels are the API's own
 // (see reference/locations-filters.json, "amenity").
 const AMENITIES = ['Loading Dock', 'Docking', 'Hangar (XL)', 'Hangar (L)', 'Landing Pad (XL)', 'Landing Pad (L)'];
@@ -86,9 +88,11 @@ function statePath() {
 }
 
 function createWindow() {
+  // Self-test only: HC_SELFTEST_SIZE=1100x900 checks a layout at another window size.
+  const [testWidth, testHeight] = SELFTEST_DIR && /^\d+x\d+$/.test(process.env.HC_SELFTEST_SIZE || '') ? process.env.HC_SELFTEST_SIZE.split('x').map(Number) : [];
   win = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    width: testWidth || 1280,
+    height: testHeight || 820,
     minWidth: 1000,
     minHeight: 650,
     title: 'Citizen Ship',
@@ -249,6 +253,106 @@ ipcMain.handle('commodities:sync', async () => {
     return { ok: true, names: [...names].sort((a, b) => a.localeCompare(b)) };
   } catch (error) {
     return { ok: false, names: [], error: String((error && error.message) || error) };
+  }
+});
+
+// One ship's loadout: its weapon positions and what is fitted, then each
+// distinct weapon and missile in detail. Both routes are in the API
+// specification (GET /api/vehicles/{uuid}, GET /api/items/{uuid}) and the
+// field names were confirmed on live records (see src/core/loadout.js).
+// A ship costs one request plus one per distinct item, so it is fetched on
+// demand for the ship you pick, not for the whole catalogue.
+ipcMain.handle('loadout:sync', async (_event, uuid) => {
+  try {
+    const body = await getJSON(VEHICLES_URL + '/' + encodeURIComponent(uuid));
+    const loadout = loadoutCore.mapLoadout(body && body.data);
+    loadout.items = {};
+    loadout.missingItems = [];
+    for (const id of loadout.itemIDs || []) {
+      try {
+        const item = await getJSON(ITEMS_URL + '/' + encodeURIComponent(id));
+        loadout.items[id] = loadoutCore.mapItem(item && item.data);
+        loadout.items[id].description = loadout.items[id].description.slice(0, 500);
+      } catch (error) {
+        loadout.missingItems.push(id); // shown as "details not available", never guessed
+      }
+    }
+    loadout.syncedAt = new Date().toISOString();
+    return { ok: true, loadout };
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) };
+  }
+});
+
+// Every ship gun, for recommending what to fit. One documented, paged route
+// (GET /api/items with filter[classification]); the list records carry the
+// damage figures and shop prices, confirmed live on 28 Nov 2026 (168 guns).
+// Every item of one classification, all pages. The filter and paging parameters
+// are the ones the gun list already uses; "Ship.Missile.Missile" is the
+// classification the wiki's own missile records carry.
+// Items by one filter: "classification" for most parts, "type" for salvage parts.
+async function itemsOfClass(value, filter = 'classification') {
+  const all = [];
+  for (let page = 1; page <= 20; page++) {
+    const body = await getJSON(ITEMS_URL + '?filter[' + filter + ']=' + value + '&page[size]=200&page[number]=' + page);
+    const data = Array.isArray(body && body.data) ? body.data : [];
+    all.push(...data);
+    const last = body && body.meta && body.meta.last_page;
+    if (!data.length || (last && page >= last)) break;
+  }
+  return all;
+}
+
+ipcMain.handle('weapons:sync', async () => {
+  try {
+    const all = await itemsOfClass('Ship.Weapon.Gun');
+    // Missiles are a second request. If it fails, the guns are still returned.
+    let missiles = null;
+    let missilesError = '';
+    try {
+      missiles = loadoutCore.missileCatalogue(await itemsOfClass('Ship.Missile.Missile'));
+    } catch (error) {
+      missilesError = String((error && error.message) || error);
+    }
+    // Components are four more requests, one per kind, using the classification each kind's own records carry.
+    let components = null;
+    let componentsError = '';
+    try {
+      const raw = [];
+      for (const classification of ['Ship.Shield', 'Ship.PowerPlant.Power', 'Ship.Cooler', 'Ship.QuantumDrive']) raw.push(...(await itemsOfClass(classification)));
+      components = loadoutCore.componentCatalogue(raw);
+    } catch (error) {
+      componentsError = String((error && error.message) || error);
+    }
+    // Mining: lasers, modules, and the ores ships can mine. Two item requests and the commodity list.
+    let mining = null;
+    let ores = null;
+    let miningError = '';
+    try {
+      mining = loadoutCore.miningCatalogue(await itemsOfClass('Ship.Mining.Gun'), await itemsOfClass('Mining.Module'));
+      const commodities = [];
+      for (let page = 1; page <= 10; page++) {
+        const body = await getJSON(COMMODITIES_URL + '?page[size]=200&page[number]=' + page);
+        const data = Array.isArray(body && body.data) ? body.data : [];
+        commodities.push(...data);
+        const last = body && body.meta && body.meta.last_page;
+        if (!data.length || (last && page >= last)) break;
+      }
+      ores = loadoutCore.mapOres(commodities);
+    } catch (error) {
+      miningError = String((error && error.message) || error);
+    }
+    // Salvage: heads and the modules they hold.
+    let salvage = null;
+    let salvageError = '';
+    try {
+      salvage = loadoutCore.salvageCatalogue(await itemsOfClass('SalvageHead', 'type'), await itemsOfClass('SalvageModifier', 'type'));
+    } catch (error) {
+      salvageError = String((error && error.message) || error);
+    }
+    return { ok: true, guns: loadoutCore.gunCatalogue(all), missiles, missilesError, components, componentsError, mining, ores, miningError, salvage, salvageError, version: (all[0] && all[0].version) || '' };
+  } catch (error) {
+    return { ok: false, guns: [], missiles: null, error: String((error && error.message) || error) };
   }
 });
 
@@ -431,7 +535,11 @@ ipcMain.handle('selftest:info', () => {
   const vehicles = fs.existsSync(vehiclesPath) ? JSON.parse(fs.readFileSync(vehiclesPath, 'utf8')).map(slim) : null;
   const locationsPath = path.join(SELFTEST_DIR, 'locations.json');
   const locations = fs.existsSync(locationsPath) ? JSON.parse(fs.readFileSync(locationsPath, 'utf8')) : null;
-  return { image: fs.existsSync(imagePath), vehicles, locations };
+  const loadoutsPath = path.join(SELFTEST_DIR, 'loadouts.json');
+  const loadouts = fs.existsSync(loadoutsPath) ? JSON.parse(fs.readFileSync(loadoutsPath, 'utf8')) : null;
+  const weaponsPath = path.join(SELFTEST_DIR, 'weapons.json');
+  const weapons = fs.existsSync(weaponsPath) ? JSON.parse(fs.readFileSync(weaponsPath, 'utf8')) : null;
+  return { image: fs.existsSync(imagePath), vehicles, locations, loadouts, weapons };
 });
 ipcMain.handle('selftest:ocr', () => readContractImage(nativeImage.createFromPath(path.join(SELFTEST_DIR, 'input.png'))));
 ipcMain.handle('selftest:shot', async (_event, name) => {

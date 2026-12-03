@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="cover" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f8fff"/><stop offset="0.55" stop-color="#0572ea"/><stop offset="1" stop-color="#0457c4"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0a63cf"/><stop offset="1" stop-color="#033f95"/>
+    </linearGradient>
+    <linearGradient id="pages" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#d9d3c4"/><stop offset="0.35" stop-color="#fbf8f0"/><stop offset="1" stop-color="#e6e0d2"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fdd96f"/><stop offset="0.5" stop-color="#f7b41b"/><stop offset="1" stop-color="#d48f0c"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.34"/><stop offset="0.08" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.6">
+      <stop offset="0" stop-color="#5fb4ff" stop-opacity="0.45"/><stop offset="1" stop-color="#5fb4ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5"/></filter>
+    <clipPath id="pageClip"><rect x="84" y="80" width="852" height="864" rx="236"/></clipPath>
+  </defs>
+  <g transform="translate(512 512) scale(0.9196) translate(-512 -512)">
+  <!-- back cover -->
+  <rect x="96" y="64" width="864" height="896" rx="250" fill="url(#back)"/>
+  <!-- pages -->
+  <g clip-path="url(#pageClip)">
+    <rect x="84" y="80" width="852" height="864" fill="url(#pages)"/>
+    <rect x="860" y="80" width="76" height="864" fill="url(#pages)"/>
+    <g stroke="#bdb6a5" stroke-width="2" opacity="0.75">
+      <path d="M906 80V944M914 80V944M922 80V944M930 80V944"/>
+    </g>
+  </g>
+  <!-- shadow the cover casts on the pages -->
+  <rect x="72" y="64" width="836" height="896" rx="250" fill="#00214f" opacity="0.45" filter="url(#soft)" clip-path="url(#pageClip)"/>
+  <!-- front cover -->
+  <rect x="64" y="64" width="836" height="896" rx="250" fill="url(#cover)"/>
+  <rect x="64" y="64" width="836" height="896" rx="250" fill="url(#glow)"/>
+  <rect x="64" y="64" width="836" height="896" rx="250" fill="url(#sheen)"/>
+  <rect x="66" y="66" width="832" height="892" rx="248" fill="none" stroke="#7cc0ff" stroke-opacity="0.55" stroke-width="3"/>
+  <!-- planet and ring: soft shadow, then gold -->
+  <g transform="translate(482 470)">
+    <g fill="none" stroke="#002a66" stroke-opacity="0.45" filter="url(#lift)" transform="translate(0 8)">
+      <circle r="136" stroke-width="40"/><ellipse rx="268" ry="92" stroke-width="36" transform="rotate(-21)"/>
+    </g>
+    <g fill="none" stroke="url(#gold)">
+      <circle r="136" stroke-width="40"/><ellipse rx="268" ry="92" stroke-width="36" transform="rotate(-21)"/>
+    </g>
+  </g>
+  <!-- e-passport mark -->
+  <g transform="translate(482 778)" fill="none" stroke="url(#gold)" stroke-width="13">
+    <rect x="-58" y="-38" width="116" height="76" rx="9"/><circle r="17"/>
+  </g>
+  </g>
+</svg>

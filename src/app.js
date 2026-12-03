@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { scoring, catalogue, parser, locations, planner, missions, glyphs } = window.HC;
+  const { scoring, catalogue, parser, locations, planner, missions, glyphs, loadout } = window.HC;
   const api = window.hc;
 
   const STATUSES = ['available', 'accepted', 'traveling', 'docked', 'loading', 'inTransit', 'unloading', 'completed', 'abandoned'];
@@ -36,7 +36,23 @@
     // Hauling mission records from the API, used to look up reputation by title.
     missions: [],
     commodities: [], // cargo names from the wiki API, for the job form's type-ahead
-    // Ships that cannot land with cargo (your tick on the Fleet tab): { shipID: true/false }
+    // Weapon loadouts fetched for single ships: { shipID: loadout } (see core/loadout.js).
+    loadouts: {},
+    // Every ship gun worth recommending, from the wiki (see core/loadout.js gunCatalogue).
+    weapons: [],
+    weaponsVersion: '',
+    missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
+    components: [], // every shield, power plant, cooler and quantum drive (see core/loadout.js componentCatalogue)
+    lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
+    modules: [],
+    heads: [], // every salvage head, and below it every module a head holds (see core/loadout.js salvageCatalogue)
+    scrapers: [],
+    ores: [], // the ores a ship can mine, with the wiki's resistance and instability for each
+    ore: '', // the ore you are after, for the mining laser recommendation ('' = no ore chosen)
+    // Builds you are trying on the Loadout tab: { shipID: { goal, picks: { slot key: gun id, '' = stock } } }
+    builds: {},
+    buyFrom: 'cheapest', // 'cheapest' | 'nearest': which shops the shopping list uses
+    // Ships that cannot land with cargo (your tick in Settings, under Fleet): { shipID: true/false }
     externalOnlyOverrides: {},
     // Planner settings. Stop times are the player's own numbers, 0 = not counted.
     minutesExternalStop: 0, // a stop at an external freight elevator
@@ -44,11 +60,12 @@
     planStyle: 'balanced', // 'best' | 'balanced' | 'everything'
     defaultStatus: 'available', // status given to newly read contracts
     ground: 'light', // 'light' | 'dark'
+    colours: {}, // your own colours, by what they mean: { money: '#f7b41b', ... }. Empty means the built-in palette.
     // The run in progress: a frozen copy of the plan with a tick box per action.
     run: null,
   };
 
-  const ui = { tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
+  const ui = { loadoutShipID: '', loadoutBusy: false, soldOnly: true, tab: 'plan', motion: 'tab', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
 
   // ---- Helpers ---------------------------------------------------------------
 
@@ -82,7 +99,16 @@
 
   function setStatus(message) {
     ui.status = message;
-    $('#status').textContent = message;
+    showStatus();
+  }
+  // The corner message fades in when its words change.
+  function showStatus() {
+    const el = $('#status');
+    if (el.textContent === ui.status) return;
+    el.textContent = ui.status;
+    el.classList.remove('changed');
+    void el.offsetWidth; // lets the fade start again
+    el.classList.add('changed');
   }
 
   // Ships that cannot land with cargo and so need external freight elevators.
@@ -164,7 +190,7 @@
     const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'station';
     let id = slug;
     for (let n = 2; state.stations.some((s) => s.id === id); n++) id = slug + '-' + n;
-    state.stations.push({ id, name: raw, hasExternalCargo: null, riskLevel: 0, notes: 'Not matched to a known location, so travel time is unknown.' });
+    state.stations.push({ id, name: raw, hasExternalCargo: null, riskLevel: 0, notes: 'Not matched to a known location, travel time unknown.' });
     return id;
   }
 
@@ -268,13 +294,13 @@
 
   // Why a contract has no travel time, in plain words. '' when it has one.
   function missingDistanceReason(contract) {
-    if (!state.locations.length) return 'No position data yet. Click Sync Data on the Fleet tab while online.';
+    if (!state.locations.length) return 'No position data yet. Press Sync now in Settings while online.';
     const unmatched = scoring.routeStopIDs(contract)
       .map((id) => state.stations.find((s) => s.id === id))
       .filter((s) => !s || !s.locationID)
       .map((s) => (s ? s.name : 'unknown'));
     if (unmatched.length) return 'No known location matches: ' + [...new Set(unmatched)].join(', ') + '. Edit the contract to correct the name.';
-    if (scoring.routeStopIDs(contract).length < 2) return 'Needs a pick up and a drop off.';
+    if (scoring.routeStopIDs(contract).length < 2) return 'Needs pick up and a drop off.';
     return 'No position or jump route is known between these locations.';
   }
 
@@ -332,8 +358,8 @@
   // A tile with a small label and one large figure.
   function stat(colour, label, figure, sub, extra) {
     return (
-      '<div class="tile stat ' + colour + (colour ? ' on-colour' : '') + '"><div class="label">' + label + '</div><div><div class="numeral">' + figure + '</div>' +
-      (sub ? '<div class="sub">' + sub + '</div>' : '') + (extra || '') + '</div></div>'
+      '<div class="tile stat ' + colour + (colour ? ' on-colour' : '') + '"><div class="label">' + label + '</div><div><div class="numeral" data-m="n:' + esc(label) + '">' + figure + '</div>' +
+      (sub ? '<div class="sub" data-m="s:' + esc(label) + '">' + sub + '</div>' : '') + (extra || '') + '</div></div>'
     );
   }
 
@@ -358,9 +384,9 @@
     const live = state.contracts.filter((c) => !FINISHED.has(c.status));
     let ships = activeShips().filter((s) => s.cargoCapacity > 0 && s.isSpaceship !== false && (!s.productionStatus || s.productionStatus === 'flight-ready')).map(withShipFlags);
     if (state.selectedShipID !== 'auto') ships = ships.filter((s) => s.id === state.selectedShipID);
-    if (!live.length) return { empty: 'No active contracts. Add offers from the Queue tab first.' };
-    if (!ships.length) return { empty: 'No cargo ship to plan with. Sync data and tick your ships on the Fleet tab.' };
-    if (ships.length > MAX_PLAN_SHIPS) return { empty: 'Planning compares up to ' + MAX_PLAN_SHIPS + ' ships. Tick the ships you own on the Fleet tab, or pick one ship above.' };
+    if (!live.length) return { empty: 'No active contracts.' };
+    if (!ships.length) return { empty: 'No cargo ship to plan with. Sync data and tick your ships in Settings, under Fleet.' };
+    if (ships.length > MAX_PLAN_SHIPS) return { empty: 'Planning compares up to ' + MAX_PLAN_SHIPS + ' ships. Tick the ships you own in Settings, under Fleet, or pick one ship above.' };
     const start = state.currentLocationID !== 'auto' && stationHasPosition(state.currentLocationID) ? state.currentLocationID : null;
     const stationByID = (id) => state.stations.find((st) => st.id === id);
     const plans = planner.plan({
@@ -501,7 +527,7 @@
     const opt = (value, label, selected) => '<option value="' + esc(value) + '"' + (selected ? ' selected' : '') + '>' + esc(label) + '</option>';
     const atID = path ? station.locationID : '';
 
-    let html = '<label>I am in<select data-here="system">' + opt('', 'Not set', !here.system) +
+    let html = '<label>System<select data-here="system">' + opt('', 'Not set', !here.system) +
       locations.systemsOf(state.locations).map((s) => opt(s, systemLabel(s), s === here.system)).join('') + '</select></label>';
     if (!here.system) return html;
 
@@ -553,7 +579,7 @@
       '<label>Ship<select data-bind="selectedShipID">' + options(shipOptions, state.selectedShipID) + '</select></label>' +
       herePicker() +
       '</div>' +
-      '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune the plan</summary><div class="filters" style="margin-top:8px">' +
+      '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune</summary><div class="filters" style="margin-top:8px">' +
       '<label>How picky<select data-bind="planStyle">' +
       options([['best', 'Only the best rate'], ['balanced', 'Balanced'], ['everything', 'Everything that fits']], state.planStyle) + '</select></label>' +
       '<label>My minutes at an external elevator<input type="number" min="0" max="120" data-bind="minutesExternalStop" value="' + esc(state.minutesExternalStop) + '"></label>' +
@@ -568,13 +594,12 @@
     }
     const stillHere = hereStale()
       ? '<div class="tile outline" style="margin-bottom:12px"><div class="row" style="gap:12px;align-items:center"><span>Are you still at <strong>' + esc(stationName(state.currentLocationID)) + '</strong>?</span>' +
-        '<button class="btn small light" data-action="here-yes">Yes, still here</button><button class="btn small" data-action="here-no">No, I have moved</button></div></div>'
+        '<button class="btn small light" data-action="here-yes">Yes</button><button class="btn small" data-action="here-no">No</button></div></div>'
       : '';
 
     const built = buildPlans();
     if (built.empty) {
-      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>Nothing to plan yet</strong>' + esc(built.empty) +
-        '<div class="row" style="margin-top:16px"><button class="btn light" data-action="tab" data-id="jobs">Go to Jobs</button></div></div></div>';
+      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>Nothing to plan yet</strong>' + esc(built.empty) + '</div></div>';
     }
 
     const best = built.plans[0];
@@ -591,7 +616,7 @@
 
     if (!best.ok) {
       return controls + stillHere + '<div class="bento"><div class="tile red hero span-2 on-colour"><div class="label">No workable plan</div><p class="headline" style="font-size:44px">' + esc(best.reason) + '</p><div></div></div>' +
-        '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div></div>';
+        '<div class="tile span-2"><h2>Ignored</h2>' + leftOut(best) + '</div></div>';
     }
 
     const timed = (Number(state.minutesExternalStop) || 0) + (Number(state.minutesHangarStop) || 0) > 0;
@@ -678,7 +703,7 @@
         ).join('') + '</tbody></table><p class="muted small">Ranked by value per minute. Fuel is shown for comparison and is not priced in.</p></div></details>'
       : '';
 
-    const headline = best.acceptIDs.length ? 'Take ' + best.acceptIDs.length + ' of ' + offerCount + ' offers' : kept.length === 1 ? 'Fly your accepted job' : 'Fly your ' + kept.length + ' accepted jobs';
+    const headline = best.acceptIDs.length ? 'Take ' + best.acceptIDs.length + ' of ' + offerCount + ' offers' : kept.length === 1 ? 'Take your accepted job' : 'Take your ' + kept.length + ' accepted jobs';
 
     return (
       controls + stillHere +
@@ -690,27 +715,35 @@
       stat('yellow', 'Reward', short(best.credits) + '<small>aUEC</small>', timed && best.creditsPerHour != null ? short(best.creditsPerHour) + ' per hour at your stop times' : '') +
       stat('pink', 'Reputation', '+' + short(best.rep), '') +
       stat('olive', 'Quantum travel', esc(time), esc(scoring.formatDistance(best.distance)) + ', ' + best.steps.length + ' stops' + (best.stopMinutes ? ', plus ' + esc(scoring.formatMinutes(best.stopMinutes)) + ' at stops' : '')) +
-      stat('', 'Fullest the hold gets', fmt(best.peakLoad) + '<small>of ' + fmt(best.ship.cargoCapacity) + ' SCU</small>', '',
+      stat('', 'Cargo capacity', fmt(best.peakLoad) + '<small>of ' + fmt(best.ship.cargoCapacity) + ' SCU</small>', '',
         '<div class="bar"><div style="width:' + Math.min(100, Math.round((best.peakLoad / Math.max(1, best.ship.cargoCapacity)) * 100)) + '%"></div></div>') +
       '<div class="tile ink span-4"><div class="row"><h2>Route</h2><span class="muted small push">Hold after each stop. One bar is one box. The widest row is ' + fmt(widest) + ' of ' + fmt(best.ship.cargoCapacity) + ' SCU.</span></div>' + mixups.map((m) => '<div class="warn">' + esc(m) + '</div>').join('') + '<div class="stops">' + stops + '</div>' +
       '</div>' +
       '<div class="tile fog span-2 on-colour"><h2>' + (best.acceptIDs.length ? 'Take these' : 'Your jobs') + '</h2><ul class="list">' +
       best.acceptIDs.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits) })).join('') +
       kept.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits), note: best.acceptIDs.length ? 'Already accepted' : '' })).join('') + '</ul></div>' +
-      '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div>' +
+      '<div class="tile span-2"><h2>Ignored</h2>' + leftOut(best) + '</div>' +
       '</div>' + compare
     );
   }
 
   // ---- Jobs: every contract you have added ------------------------------------------------
 
-  function viewJobs(scored) {
+  // Deliveries: add jobs at the top, the plan (or the run in progress) next, then the list of jobs.
+  function viewDeliveries(scored) {
+    const jobs = viewJobs(scored, true);
+    if (!scored.length) return jobs.bar + jobs.body; // nothing to plan until there is a job
+    return jobs.bar + viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body;
+  }
+
+  function viewJobs(scored, parts) {
+    const together = (top, body) => (parts ? { bar: top, body } : top + body);
     const bar =
       '<div class="row" style="margin-bottom:10px"><button class="btn light" data-action="paste">Paste screenshot</button>' +
-      '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Add by hand</button>' +
+      '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Manual</button>' +
       (scored.length ? '<button class="btn quiet push" data-action="clear-contracts">Clear all</button>' : '') + '</div>';
     if (!scored.length) {
-      return bar + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>';
+      return together(bar, '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>');
     }
 
     const cards = scored
@@ -751,7 +784,7 @@
         if (open) {
           const top = r.shipScores.slice(0, 8);
           html +=
-            '<div class="why full"><strong>' + esc(r.chosen.shipName) + ', score ' + r.chosen.score.toFixed(1) + '</strong>' + reasonsList(r.chosen.reasons) +
+            '<div class="why full' + (ui.motion === c.id ? ' enter' : '') + '"><strong>' + esc(r.chosen.shipName) + ', score ' + r.chosen.score.toFixed(1) + '</strong>' + reasonsList(r.chosen.reasons) +
             (rep.source === 'entered' || !rep.rep ? '' : '<p class="small muted">Rep is ' + esc(rep.label) + '.</p>') +
             '<table style="margin-top:8px"><tbody>' +
             top.map((sh) =>
@@ -762,7 +795,7 @@
         return html + '</div>';
       })
       .join('');
-    return bar + '<div class="stack">' + cards + '</div>';
+    return together(bar, '<div class="stack">' + cards + '</div>');
   }
 
   // ---- Fleet --------------------------------------------------------------------------------
@@ -774,9 +807,9 @@
     const ships = state.ships.filter((s) => (!ui.ownedOnly || owned.has(s.id)) && (!query || s.name.toLowerCase().includes(query)));
     if (!ships.length) return '<div class="empty">' + (state.ships.length ? 'No ships match.' : 'No ships yet. Choose Sync now in Settings while online.') + '</div>';
     return (
-      '<table><thead><tr><th>Mine</th><th>Ship</th><th class="num">Cargo SCU</th><th class="num">Largest box</th></tr></thead><tbody>' +
+      '<table class="fleet">' + cols([10, 54, 18, 18]) + '<thead><tr><th>Owned</th><th>Ship</th><th class="num">Cargo SCU</th><th class="num">Largest box</th></tr></thead><tbody>' +
       ships.map((s) =>
-        '<tr><td><input type="checkbox" aria-label="Mine: ' + esc(s.name) + '" data-own="' + esc(s.id) + '"' + (owned.has(s.id) ? ' checked' : '') + '></td>' +
+        '<tr><td><input type="checkbox" aria-label="Owned: ' + esc(s.name) + '" data-own="' + esc(s.id) + '"' + (owned.has(s.id) ? ' checked' : '') + '></td>' +
         '<td>' + esc(s.name) + (fresh.has(s.id) ? '<span class="chip green">New</span>' : '') + (s.notes ? '<div class="muted small">' + esc(s.notes) + '</div>' : '') + '</td>' +
         '<td class="num">' + fmt(s.cargoCapacity) + '</td><td class="num">' + (s.maxContainerSCU == null ? 'n/a' : esc(s.maxContainerSCU) + ' SCU') + '</td>' +
         '</tr>'
@@ -798,15 +831,505 @@
       '<div class="bento">' + tiles + '</div>' +
       '<div class="tile section"><div class="row"><h2>All ships</h2>' +
       '<input type="search" id="fleet-search" placeholder="Search" value="' + esc(ui.fleetSearch) + '" style="width:220px;margin-left:10px">' +
-      '<label class="inline small"><input type="checkbox" id="owned-only"' + (ui.ownedOnly ? ' checked' : '') + '> Mine only</label>' +
+      '<label class="inline small"><input type="checkbox" id="owned-only"' + (ui.ownedOnly ? ' checked' : '') + '> Owned only</label>' +
       '<span class="muted small push">' + state.ships.length + ' ships</span></div>' +
       '<div class="fleet-list" id="fleet-list">' + fleetRows() + '</div>' +
       '</div>'
     );
   }
 
+  // ---- Loadout: a ship's weapons, what they do and where to buy them ------------------
+  //
+  // Everything shown comes from a loadout record fetched for that ship (see
+  // core/loadout.js). Damage figures are the wiki's own. A missing value is
+  // shown as "not known", never filled in.
+
+  const DAMAGE_COLOURS = { energy: '#01adff', physical: '#f7b41b', distortion: '#9a6be0', thermal: '#ff7c00', biochemical: '#00b57e', stun: '#ff7aac' };
+  const damageColour = (type) => DAMAGE_COLOURS[type] || '#d2d2d2';
+  const known = (value, unit) => (value == null ? '-' : fmt(value) + (unit || ''));
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  const capital = (word) => String(word).replace(/^./, (c) => c.toUpperCase());
+  // What the wiki's labels mean in plain words. These explain the label; the label itself is data.
+  const MOUNT_WORDS = { Gimbal: 'Gimbal mount, which swivels to help you aim', Rack: 'Missile rack', Turret: 'Turret, which rotates to follow a target' };
+  const MOUNT_UNIT = { Rack: 'rack', Turret: 'turret' };
+  const OPERATOR_WORDS = { Pilot: 'fired by the pilot', InTurret: 'fired by a gunner sitting in it', Crew: 'fired by a crew member' };
+  const SIGNAL_WORDS = { Electromagnetic: 'electromagnetic signature', Infrared: 'heat (infrared signature)', CrossSection: 'cross-section signature' };
+
+  function loadoutShips() {
+    const owned = new Set(state.ownedShipIDs);
+    const saved = (s) => (state.loadouts[s.id] ? ' (saved)' : '');
+    const mine = state.ships.filter((s) => owned.has(s.id));
+    const rest = state.ships.filter((s) => !owned.has(s.id));
+    const group = (label, ships) => (ships.length ? '<optgroup label="' + label + '">' + ships.map((s) =>
+      '<option value="' + esc(s.id) + '"' + (s.id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(s.name) + saved(s) + '</option>').join('') + '</optgroup>' : '');
+    // A saved loadout whose ship is no longer in the catalogue is still offered.
+    const orphans = Object.keys(state.loadouts).filter((id) => !state.ships.some((s) => s.id === id));
+    return '<option value="">Choose a ship</option>' + group('My ships', mine) + group('All ships', rest) +
+      orphans.map((id) => '<option value="' + esc(id) + '"' + (id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(state.loadouts[id].shipName || id) + ' (saved)</option>').join('');
+  }
+
+  // ---- The build: what is in each slot. Stock unless you fit something else. ---------
+
+  const ammoText = (g) => (g.rounds != null ? fmt(g.rounds) + ' rounds' : g.capacitor && g.capacitor.shots != null ? 'None needed' : 'not known');
+  const SIGNAL_SHORT = { Electromagnetic: 'Electromagnetic', Infrared: 'Heat', CrossSection: 'Cross-section' };
+  const sizeText = (slot) => (slot && slot.maxSize != null ? (slot.minSize === slot.maxSize ? 'S' + slot.maxSize : 'S' + slot.minSize + '-' + slot.maxSize) : 'S?');
+  const cols = (widths) => '<colgroup>' + widths.map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
+  const versus = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from stock' : 'Stock');
+
+  // A build saved by the earlier goal-based version (it has a goal) starts again at stock.
+  // picks: the part you chose for a slot. equipped: the picks you have confirmed are bought and fitted.
+  const buildFor = (shipID) => { const saved = state.builds[shipID]; const ok = saved && saved.goal === undefined; return { picks: (ok && saved.picks) || {}, equipped: (ok && saved.equipped) || {} }; };
+  // The location id of where you are, when it has a starmap position.
+  function hereLocationID() {
+    if (!hereKnown()) return null;
+    const station = state.stations.find((st) => st.id === state.currentLocationID);
+    return station ? station.locationID : null;
+  }
+  // "You are here", "228 km", "24 Gm" or "1 jump away".
+  const whereText = (v, hereID) => (v.placeID && v.placeID === hereID ? 'You are here' : v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e8 ? fmt(v.distance / 1000) + ' km' : scoring.formatDistance(v.distance));
+
+  // Everything the Loadout tab needs about the build, worked out once per draw.
+  // Every slot holds its stock part unless you have fitted another one.
+  function buildContext(lo) {
+    const ctx = { ready: false, needsRefresh: false, rowsByKey: new Map() };
+    if (!state.weapons.length || !lo || !lo.known) return ctx;
+    const hereID = hereLocationID();
+    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules, heads: state.heads, scrapers: state.scrapers };
+    const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, state.jumps) : null;
+    const build = buildFor(ui.loadoutShipID);
+    const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo, owned: build.equipped };
+    const picks = build.picks;
+    const r = loadout.evaluate(lo, parts, picks, options_);
+    if (r.needsRefresh) { ctx.needsRefresh = true; return ctx; }
+    r.rows.forEach((row) => ctx.rowsByKey.set(row.key, row));
+    return Object.assign(ctx, { ready: true, r, hereID, distanceTo, changed: r.rows.filter((row) => row.choice).length, toBuy: r.rows.filter((row) => row.choice && !row.owned).length });
+  }
+
+  // How each kind of part is shown: the figure on its line, its facts when opened, and its row in "all that fit".
+  const fact = (label, value) => '<div><div class="col-label">' + label + '</div><div>' + value + '</div></div>';
+  const td = (value, cls) => '<td' + (cls === undefined ? ' class="num"' : cls ? ' class="' + cls + '"' : '') + '>' + value + '</td>';
+  const mms = (speed) => (speed == null ? '-' : fmt(speed / 1e6) + ' Mm/s');
+  const KIND_SPEC = {
+    gun: { plural: 'guns', figure: (p, n) => '<b>' + fmt(p.gun.sustained60 * n) + '</b> sustained', does: (p) => fmt(p.gun.sustained60) + ' sustained each',
+      facts: (p) => fact('Sustained, each', known(p.gun.sustained60)) + fact('Burst, each', known(p.gun.burst)) + fact('Per shot', known(p.gun.alpha)) + fact('Range', known(p.gun.range, ' m')) + fact('Shot speed', known(p.gun.speed, ' m/s')) + fact('Ammunition', ammoText(p.gun)),
+      about: (p) => [p.maker, p.gun.typeLabel, p.gun.damageType ? capital(p.gun.damageType) + ' damage' : ''],
+      head: '<th>Gun</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Range, m</th><th>Ammunition</th>', widths: [32, 11, 10, 10, 10, 13, 8, 6],
+      cells: (p) => td(known(p.gun.sustained60)) + td(known(p.gun.burst)) + td(known(p.gun.alpha)) + td(known(p.gun.range)) + td(ammoText(p.gun), '') },
+    missile: { plural: 'missiles', figure: (p, n) => '<b>' + short(p.missile.damage * n) + '</b> damage', does: (p) => fmt(p.missile.damage) + ' damage each',
+      facts: (p) => fact('Damage, each', known(p.missile.damage)) + fact('Homes on', esc(SIGNAL_SHORT[p.missile.signal] || p.missile.signal || '-')) + fact('Lock time', known(p.missile.lockTime, ' s')) + fact('Lock range', known(p.missile.lockRangeMax, ' m')) + fact('Speed', known(p.missile.speed, ' m/s')),
+      about: (p) => [p.maker],
+      head: '<th>Missile</th><th class="num">Damage</th><th>Homes on</th><th class="num">Lock time</th><th class="num">Speed</th>', widths: [36, 12, 18, 11, 11, 6, 6],
+      cells: (p) => td(known(p.missile.damage)) + td(esc(SIGNAL_SHORT[p.missile.signal] || p.missile.signal || '-'), '') + td(known(p.missile.lockTime, ' s')) + td(known(p.missile.speed, ' m/s')) },
+    shield: { plural: 'shields', title: 'Shield', figure: (p, n) => '<b>' + short(p.comp.hp) + '</b> shield' + (n > 1 ? ' each' : ''), does: (p) => short(p.comp.hp) + ' shield, regains ' + fmt(p.comp.regen) + ' a second',
+      facts: (p) => fact('Shield health', known(p.comp.hp)) + fact('Regains', known(p.comp.regen, ' a second')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Shield</th><th class="num">Health</th><th class="num">Regains</th><th>Class</th><th>Grade</th>', widths: [34, 13, 13, 16, 8, 9, 7],
+      cells: (p) => td(known(p.comp.hp)) + td(known(p.comp.regen)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    power: { plural: 'power plants', title: 'Power plant', figure: (p, n) => '<b>' + known(p.comp.power) + '</b> power' + (n > 1 ? ' each' : ''), does: (p) => known(p.comp.power) + ' power',
+      facts: (p) => fact('Power', known(p.comp.power)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Power plant</th><th class="num">Power</th><th>Class</th><th>Grade</th>', widths: [40, 14, 20, 10, 9, 7],
+      cells: (p) => td(known(p.comp.power)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    cooler: { plural: 'coolers', title: 'Cooler', figure: (p, n) => '<b>' + known(p.comp.cooling) + '</b> cooling' + (n > 1 ? ' each' : ''), does: (p) => known(p.comp.cooling) + ' cooling',
+      facts: (p) => fact('Cooling', known(p.comp.cooling)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Cooler</th><th class="num">Cooling</th><th>Class</th><th>Grade</th>', widths: [40, 14, 20, 10, 9, 7],
+      cells: (p) => td(known(p.comp.cooling)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    quantum: { plural: 'quantum drives', title: 'Quantum drive', figure: (p) => '<b>' + fmt(p.comp.speed / 1e6) + '</b> Mm/s', does: (p) => mms(p.comp.speed),
+      facts: (p) => fact('Speed', mms(p.comp.speed)) + fact('10 Gm takes', known(p.comp.time10Gm, ' s')) + fact('Spool up', known(p.comp.spool, ' s')) + fact('Cooldown', known(p.comp.cooldown, ' s')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Quantum drive</th><th class="num">Mm/s</th><th class="num">10 Gm, s</th><th class="num">Spool, s</th><th>Class</th>', widths: [32, 11, 12, 11, 18, 9, 7],
+      cells: (p) => td(fmt(p.comp.speed / 1e6)) + td(known(p.comp.time10Gm)) + td(known(p.comp.spool)) + td(esc(p.partClass || '-'), '') },
+  };
+  // Mining figures are percentages the laser or module adds or takes away. 0 shows as a dash.
+  const pct = (v) => (v == null || v === 0 ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%');
+  const MOD_WORDS = [['Resistance', 'resistance'], ['Instability', 'instability'], ['Window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge', 'overcharge']];
+  // A module's two biggest changes, in words.
+  const moduleEffect = (p) => MOD_WORDS.filter(([, key]) => p.mining.mods[key]).sort((a, b) => Math.abs(p.mining.mods[b[1]]) - Math.abs(p.mining.mods[a[1]])).slice(0, 2).map(([label, key]) => label + ' ' + pct(p.mining.mods[key])).join(', ');
+  const oreLabel = (name) => String(name || '').replace(/ \((Ore|Raw|R)\)$/, '').replace(/^Raw /, '');
+  KIND_SPEC.laser = { plural: 'mining lasers', title: 'Mining laser', figure: (p) => '<b>' + fmt(p.mining.power) + '</b> power', does: (p) => [fmt(p.mining.power) + ' power', p.mining.mods.instability ? 'instability ' + pct(p.mining.mods.instability) : '', p.mining.mods.resistance ? 'resistance ' + pct(p.mining.mods.resistance) : '', p.mining.slots ? p.mining.slots + ' module slot' + (p.mining.slots > 1 ? 's' : '') : 'no module slots'].filter(Boolean).join(', '),
+    facts: (p) => fact('Laser power', known(p.mining.power)) + fact('Extraction', known(p.mining.extract)) + fact('Instability', pct(p.mining.mods.instability)) + fact('Resistance', pct(p.mining.mods.resistance)) + fact('Optimal window', pct(p.mining.mods.window)) +
+      fact('Charge rate', pct(p.mining.mods.chargeRate)) + fact('Waste rock', pct(p.mining.mods.inert)) + fact('Module slots', fmt(p.mining.slots)) + fact('Best range', known(p.mining.optimalRange, ' m')),
+    about: (p) => [p.maker],
+    head: '<th>Laser</th><th class="num">Power</th><th class="num">Extraction</th><th class="num">Instability</th><th class="num">Resistance</th><th class="num">Window</th><th class="num">Slots</th>', widths: [28, 9, 11, 11, 11, 9, 7, 8, 6],
+    cells: (p) => td(known(p.mining.power)) + td(known(p.mining.extract)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.window)) + td(fmt(p.mining.slots)) };
+  KIND_SPEC.module = { plural: 'modules', title: 'Module', figure: (p) => moduleEffect(p), does: (p) => moduleEffect(p),
+    facts: (p) => fact('Kind', p.mining.active ? 'Active, you switch it on' : 'Passive, always on') + (p.mining.active ? fact('Uses', known(p.mining.charges)) + fact('Lasts', known(p.mining.duration, ' s')) : '') +
+      [['Resistance', 'resistance'], ['Instability', 'instability'], ['Optimal window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge rate', 'overcharge']].filter(([, key]) => p.mining.mods[key]).map(([label, key]) => fact(label, pct(p.mining.mods[key]))).join(''),
+    about: (p) => [p.maker],
+    head: '<th>Module</th><th>Kind</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Waste rock</th>', widths: [24, 10, 11, 11, 10, 11, 10, 7, 6],
+    cells: (p) => td(p.mining.active ? 'Active' : 'Passive', '') + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.inert)) };
+  // Salvage. A scraper has three figures, each a multiplier on the ship's own beam. They are shown as they are.
+  const times = (v) => (v == null ? '-' : '×' + (Math.round(v * 100) / 100));
+  const kept = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
+  KIND_SPEC.head = { plural: 'salvage heads', title: 'Salvage head', figure: (p) => (p.salvage.range ? '<b>' + fmt(p.salvage.range) + '</b> m reach' : ''), does: () => '',
+    facts: (p) => fact('Reach', known(p.salvage.range, ' m')), about: (p) => [p.maker], head: '<th>Head</th><th class="num">Reach</th>', widths: [60, 20, 12, 8], cells: (p) => td(known(p.salvage.range, ' m')) };
+  KIND_SPEC.scraper = { plural: 'modules', title: 'Scraper', figure: (p) => (p.salvage.tractor ? 'Tractor beam' : 'Beam <b>' + times(p.salvage.radius) + '</b> keeps <b>' + kept(p.salvage.efficiency) + '</b>'),
+    does: (p) => (p.salvage.tractor ? 'a tractor beam in place of a scraper' : 'beam ' + times(p.salvage.radius) + ', keeps ' + kept(p.salvage.efficiency)),
+    facts: (p) => (p.salvage.tractor ? fact('Kind', 'Tractor beam, for moving things') : fact('Beam width', times(p.salvage.radius)) + fact('Material kept', kept(p.salvage.efficiency)) + fact('Speed figure', times(p.salvage.speed))),
+    about: (p) => [p.maker === 'Unknown' ? '' : p.maker],
+    head: '<th>Module</th><th class="num">Beam width</th><th class="num">Material kept</th><th class="num">Speed figure</th>', widths: [38, 16, 16, 16, 8, 6],
+    cells: (p) => td(times(p.salvage.radius)) + td(kept(p.salvage.efficiency)) + td(times(p.salvage.speed)) };
+  const hasFigures = (kind, p) => !!p && (kind === 'gun' ? !!p.gun : kind === 'missile' ? !!p.missile : kind === 'head' || kind === 'scraper' ? !!p.salvage && p.salvage.kind === kind : kind === 'laser' || kind === 'module' ? !!p.mining && p.mining.kind === kind : !!p.comp && p.comp.kind === kind);
+
+  // One line: size, what is in the slot, what it does. Click it for the rest.
+  function slotShell(o) {
+    const isOpen = !o.still && ui.open.has(o.openKey);
+    const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span><span class="type">' + (o.type || '') + (o.who ? '<small>' + o.who + '</small>' : '') + '</span>' +
+      '<span class="what' + (o.quiet ? ' muted' : '') + '"' + (o.openKey ? ' data-m="w:' + esc(o.openKey) + '"' : '') + '>' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
+      '<span class="does"' + (o.openKey ? ' data-m="d:' + esc(o.openKey) + '"' : '') + '>' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
+    return '<div class="slot' + (isOpen ? ' open' : '') + (o.indent ? ' sub' : '') + '">' + line + (isOpen ? '<div class="more' + (ui.motion === o.openKey ? ' enter' : '') + '">' + o.detail() + '</div>' : '') + '</div>';
+  }
+
+  // Who fires a weapon, in one word, from the operators the ship record lists.
+  const WHO_WORDS = { Pilot: 'Pilot', InTurret: 'Gunner', Crew: 'Crew' };
+  const WHO_FIRES = (operators) => [...new Set((operators || []).map((o) => WHO_WORDS[o] || o))].join(' or ');
+
+  // A weapon position.
+  function slotLine(group, lo, ctx) {
+    const m = group.mount;
+    const first = m.items[0];
+    if (!first) {
+      if (loadout.unusable(m)) return ''; // a position the game does not let you fill
+      const emptyRow = ctx.ready ? ctx.rowsByKey.get(m.id + '|empty') : null;
+      const size = sizeText({ minSize: m.minSize, maxSize: m.maxSize });
+      if (!emptyRow) return slotShell({ still: true, quiet: true, size, type: 'Weapon', what: 'Empty' });
+      const chosen = emptyRow.choice;
+      return slotShell({ openKey: 'part:' + m.id, size, type: 'Gun', who: WHO_FIRES(m.operators), quiet: !chosen, what: chosen ? emptyRow.count + ' × ' + esc(chosen.name) : 'Empty', state: chosen ? (emptyRow.owned ? 'equipped' : 'planned') : '',
+        figure: chosen ? KIND_SPEC.gun.figure(chosen, emptyRow.count) : '', detail: () => slotDetail({ kind: 'gun', row: emptyRow, part: chosen, stockPart: null, count: emptyRow.count, where: 'Nothing fitted' }, ctx) });
+    }
+    const isMissile = first.missileDamage != null || /^Missile/.test(first.kind);
+    const isGun = !isMissile && (first.burst != null || first.alpha != null);
+    const count = group.count * m.items.length;
+    const held = first.slot && first.slot.maxSize != null ? first.slot : { minSize: first.size != null ? first.size : m.minSize, maxSize: first.size != null ? first.size : m.maxSize };
+    // A mining laser on its arm is drawn in the Mining group, not here.
+    if (!isGun && !isMissile && lo.mining && lo.mining.length && m.items.some((i) => /^WeaponMining/.test(i.kind))) return '';
+    // Salvage heads are drawn in the Salvage group. The game's unnamed salvage fixtures are not parts at all.
+    if (!isGun && !isMissile && m.items.some((i) => /^Salvage/.test(i.kind)) && (lo.salvage && lo.salvage.length || m.items.every((i) => !i.name || /PLACEHOLDER/.test(i.name)))) return '';
+    if (!isGun && !isMissile) return slotShell({ still: true, size: sizeText(held), type: /mining/i.test(first.kind) ? 'Mining tool' : /salvage/i.test(first.kind) ? 'Salvage tool' : /tractor/i.test(first.kind) ? 'Tractor beam' : 'Tool', what: count + ' × ' + esc(first.name), note: 'Not covered yet' });
+    const kind = isGun ? 'gun' : 'missile';
+    const spec = KIND_SPEC[kind];
+    const row = ctx.ready ? ctx.rowsByKey.get(m.id + '|' + (first.uuid || first.name)) : null;
+    const stockPart = (row && row.fitted) || (lo.items && lo.items[first.uuid]) || null;
+    const part = (row && row.choice) || stockPart;
+    const n = row ? row.count : count;
+    const others = [...new Set(m.items.map((i) => i.name))].filter((name) => name !== first.name); // a position that mixes parts, if the data ever has one
+    // With no item record, the figures the ship record gives for the position still show.
+    const fallback = isGun ? (first.sustained == null ? '' : '<b>' + fmt(first.sustained * n) + '</b> sustained') : first.missileDamage == null ? '' : '<b>' + short(first.missileDamage * n) + '</b> damage';
+    const unit = MOUNT_UNIT[m.mountType] || 'position';
+    const mountLine = [MOUNT_WORDS[m.mountType] || esc(m.mountType || 'Mount'), m.items.length > 1 ? m.items.length + ' per ' + unit : '', group.count > 1 ? group.count + ' ' + unit + 's' : '',
+      m.operators.length ? m.operators.map((o) => OPERATOR_WORDS[o] || esc(o)).join(' or ') : ''].filter(Boolean).join(', ');
+    return slotShell({ openKey: 'part:' + m.id, size: sizeText(held), type: isGun ? 'Gun' : 'Missile', what: n + ' × ' + esc(part ? part.name : first.name) + (others.length ? ' + ' + esc(others.join(' + ')) : ''), who: WHO_FIRES(m.operators), state: row && row.choice ? (row.owned ? 'equipped' : 'planned') : 'stock',
+      note: row && !row.open ? 'Locked' : '', figure: hasFigures(kind, part) ? spec.figure(part, n) : fallback,
+      detail: () => slotDetail({ kind, row, part, stockPart, count: n, where: mountLine, missing: isMissile && !state.missiles.length }, ctx) });
+  }
+
+  // A shield, power plant, cooler or quantum drive.
+  function componentLine(row) {
+    const spec = KIND_SPEC[row.kind];
+    const part = row.choice || row.fitted;
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, what: (row.count > 1 ? row.count + ' × ' : '') + esc(part ? part.name : row.fittedName), state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock',
+      note: !row.open ? 'Locked' : '', figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: row.item.empty && !part ? 'Nothing fitted' : spec.title }, buildCtx) });
+  }
+  let buildCtx = null; // the build being drawn, for componentLine's detail
+
+  // A salvage head, or one of the modules it holds.
+  function salvageLine(row) {
+    const isModule = row.kind === 'scraper';
+    const part = row.choice || row.fitted;
+    const spec = KIND_SPEC[row.kind];
+    const type = isModule ? (part && part.salvage && part.salvage.tractor ? 'Tractor' : part ? 'Scraper' : 'Module') : spec.title;
+    const name = part ? part.name : row.fittedName;
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type, quiet: !!row.item.empty && !row.choice, indent: isModule,
+      what: (row.count > 1 ? row.count + ' × ' : '') + esc(name), state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock',
+      figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? 'Sits in the salvage head' : (row.count > 1 ? row.count + ' heads, each with the same modules' : 'Salvage head') }, buildCtx) });
+  }
+
+  // A mining laser, or one of its module slots.
+  function miningLine(row) {
+    const spec = KIND_SPEC[row.kind];
+    const part = row.choice || row.fitted;
+    const isModule = row.kind === 'module';
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, indent: isModule,
+      what: part ? (row.count > 1 ? row.count + ' × ' : '') + esc(part.name) : row.count > 1 ? row.count + ' × empty' : 'Empty',
+      state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock', note: !row.open ? 'Locked' : '',
+      figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) + (!isModule && row.choice && hasFigures('laser', row.fitted) && row.fitted.mining.power !== part.mining.power ? ' <span class="was">was ' + fmt(row.fitted.mining.power) + '</span>' : '') : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? (part ? 'Mining module' : 'Nothing fitted') : 'Mining laser' }, buildCtx) });
+  }
+
+  // The opened slot: the part's figures, the recommended part, where to buy, and every part that fits.
+  function slotDetail(d, ctx) {
+    const { kind, row, part, stockPart, count } = d;
+    const spec = KIND_SPEC[kind];
+    const about = (hasFigures(kind, part) ? '<div class="facts-row">' + spec.facts(part) + '</div>' : '') +
+      '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>';
+    if (!ctx.ready || !row) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
+    if (!row.open) return about + (kind === 'head' ? '<p class="muted small">No other head is sold, so this one stays.</p>' : '');
+    if (d.missing) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
+
+    const fit = (uuid) => ' data-action="build-pick" data-id="' + esc(row.key + '@@' + uuid) + '"';
+    // Two lasers share the name "Arbor MH1", so lasers are told apart by id alone.
+    const isStock = (p) => (kind === 'laser' ? loadout.sameLaser(p, row.fitted || row.item) : p.name === row.fittedName || p.uuid === (row.fitted && row.fitted.uuid));
+    const isInstalled = (p) => (row.choice ? p.uuid === row.choice.uuid : isStock(p));
+    const listed = (row.candidates.some(isStock) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates)).filter((p) => hasFigures(kind, p));
+    const wasEmpty = !!row.item.empty;
+    if (listed.length < (wasEmpty ? 1 : 2)) return about + '<p class="muted small">' + (wasEmpty ? 'Nothing fits.' : 'Nothing else fits.') + '</p>';
+
+    // Recommended. For guns, also the best of the other kind (energy or ballistic).
+    const recos = [];
+    const add = (goalID, label) => {
+      const pick = loadout.goalChoice(row, goalID);
+      // No pick for the main recommendation means the stock part is already the best that fits.
+      const target = pick || (goalID === 'sustained' ? stockPart : null);
+      if (!target || !hasFigures(kind, target) || recos.some((x) => x.part.uuid === target.uuid)) return;
+      recos.push({ part: target, label, stock: !pick });
+    };
+    // A recommended component can do more and still be more fragile than the stock one. Say so.
+    const weaker = (x) => {
+      const a = (x.part.body || {}).health;
+      const b = ((stockPart || {}).body || {}).health;
+      return !x.stock && KIND_SPEC[kind].title && !['laser', 'scraper'].includes(kind) && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
+    };
+    if (kind === 'laser') {
+      // One rule each. With an ore chosen, the first row follows the rule that suits that ore.
+      const ore = state.ores.find((o) => o.name === state.ore) || null;
+      const put = (rule, label) => {
+        const pick = loadout.laserChoice(row, rule);
+        const target = pick || stockPart;
+        if (!target || !hasFigures(kind, target)) return;
+        const same = recos.find((x) => x.part.uuid === target.uuid);
+        if (same) { if (!same.label.includes(label)) same.label += ', ' + label.toLowerCase(); return; }
+        recos.push({ part: target, label, stock: !pick });
+      };
+      if (ore) { const rule = loadout.oreRule(ore, state.ores); put(rule, 'For ' + esc(oreLabel(ore.name))); }
+      put('power', 'Most power');
+      put('control', 'Easiest to control');
+    } else if (kind === 'scraper') {
+      // One figure each. Nothing is recommended in place of the tractor module.
+      for (const [rule, label] of [['wide', 'Widest beam'], ['clean', 'Wastes least']]) {
+        const fittedNow = stockPart && stockPart.salvage && !stockPart.salvage.tractor ? stockPart : null;
+        const pick = loadout.scraperChoice(row, rule);
+        const target = pick || fittedNow;
+        if (!target) continue;
+        const same = recos.find((x) => x.part.uuid === target.uuid);
+        if (same) { same.label += ', ' + label.toLowerCase(); continue; }
+        recos.push({ part: target, label, stock: !pick });
+      }
+    } else if (kind !== 'module' && kind !== 'head') {
+      add('sustained', 'Recommended');
+      if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
+    }
+    const recoHTML = recos.map((x) => '<div class="reco"><span class="col-label">' + x.label + '</span>' +
+      (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
+      '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + weaker(x) + '</span></div>').join('') +
+      // The same on the main figure, dearer, with something extra: said in full so the choice is yours.
+      (() => {
+        const alt = recos.length && KIND_SPEC[kind].title && !['laser', 'module', 'head', 'scraper'].includes(kind) ? loadout.alternativeFor(row, recos[0].part) : null;
+        if (!alt) return '';
+        const sturdier = alt.sturdier;
+        return '<div class="reco"><span class="col-label">' + (sturdier ? 'Same, but sturdier' : 'Same, but harder to detect') + '</span>' +
+          (isInstalled(alt.part) ? '<span class="fitted">' + esc(alt.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn back"' + fit(isStock(alt.part) ? '' : alt.part.uuid) + '>Fit ' + esc(alt.part.name) + '</button>') +
+          '<span class="muted small">' + (alt.part.grade ? 'Grade ' + esc(alt.part.grade) + '. ' : '') + alt.why.map(esc).join('. ') + '.' + (alt.extra > 0 ? ' ' + short(alt.extra) + ' more.' : '') + '</span></div>';
+      })();
+
+    // A part that is not the stock one is planned until you confirm it is fitted. Planned parts show where to buy.
+    let buy = '';
+    const putBack = wasEmpty ? 'Leave it empty' : 'Put the stock ' + esc(row.fittedName) + ' back';
+    if (row.choice && row.owned) {
+      buy = '<div class="buy"><div class="row" style="gap:10px"><span class="mark done" style="margin:0">Equipped</span><span class="muted small">Bought and fitted. Not on the shopping list.</span></div>' +
+        '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn back" data-action="build-unequip" data-id="' + esc(row.key) + '">Not fitted yet</button><button class="btn small-btn back"' + fit('') + '>' + putBack + '</button></div></div>';
+    } else if (row.choice) {
+      const want = [{ gun: row.choice, count }];
+      const cheap = loadout.shop(want, { buy: 'cheapest', distanceTo: ctx.distanceTo }).visits[0];
+      const near = ctx.distanceTo ? loadout.shop(want, { buy: 'nearest', distanceTo: ctx.distanceTo }) : null;
+      const close = near && near.rule === 'nearest' ? near.visits[0] : null;
+      const shopLine = (label, v) => '<div class="shop"><span class="col-label">' + label + '</span><span><b>' + esc(v.place) + '</b>' + (v.system ? ', ' + esc(v.system) : '') + '</span><span>' + whereText(v, ctx.hereID) + '</span><span class="num">' + short(v.items[0].priceEach) + (count > 1 ? ' each' : '') + '</span><span class="num">' + (count > 1 ? '<b>' + short(v.subtotal) + '</b> for ' + count : '') + '</span></div>';
+      const stale = !Array.isArray(row.choice.offers);
+      buy = '<div class="buy">' + (!cheap ? '<p class="muted small">Not sold in shops.</p>'
+        // The closest shop at the cheapest price is the only line needed.
+        : close && close.items[0].priceEach === cheap.items[0].priceEach ? shopLine('Cheapest and closest', close)
+          : shopLine('Cheapest', cheap) + (close ? shopLine('Closest', close)
+            : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh.' : !state.locations.length ? 'Sync in Settings first.' : 'Choose where you are.') + '</span></div>')) +
+        '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn fit" data-action="build-equip" data-id="' + esc(row.key) + '">I have fitted it</button><button class="btn small-btn back"' + fit('') + '>' + putBack + '</button></div></div>';
+    }
+
+    // Everything that fits, one level further down.
+    const allKey = 'all:' + row.key;
+    const allOpen = ui.open.has(allKey);
+    let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' All ' + listed.length + ' ' + spec.plural + ' that fit</button>';
+    if (allOpen) {
+      const body = listed.map((p) => '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + esc(p.name) + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
+        '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>').join('');
+      all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
+    }
+    return about + (recoHTML ? '<div class="recos">' + recoHTML + '</div>' : '') + buy + all;
+  }
+
+  // What to buy for the whole build, shown only when something is not stock.
+  function shoppingHTML(ctx) {
+    if (!ctx.ready || !ctx.toBuy) return '';
+    const r = ctx.r;
+    const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
+    const stops = r.shopping.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td><td><div class="clip">' + i.count + ' × ' + esc(i.name) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
+    const fellBack = state.buyFrom === 'nearest' && r.buyRule !== 'nearest';
+    const note = fellBack ? (r.staleOffers ? 'Press Refresh at the top to find the closest shops. Showing the cheapest.' : !state.locations.length ? 'Sync in Settings to get the starmap. Showing the cheapest.' : 'Choose where you are at the top to find the closest shops. Showing the cheapest.')
+      : state.buyFrom === 'nearest' && r.cost > r.cheapestCost ? short(r.cost - r.cheapestCost) + ' more than the cheapest shops.' : '';
+    return '<div class="tile fog on-colour span-4" data-m-new="buy"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+      (stops ? '<div class="scroll-x"><table class="shops">' + cols([30, 14, 34, 10, 12]) + '<tbody>' + stops + '<tr class="sum"><td colspan="4">Total</td><td class="num"><b>' + short(r.cost) + '</b></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
+      (r.unpriced.length ? '<p class="small note">No shop price for: ' + esc(r.unpriced.join(', ')) + '.</p>' : '') + (note ? '<p class="small note">' + note + '</p>' : '') +
+      '<div class="row" style="margin-top:12px;gap:8px"><button class="btn small-btn solid" data-action="build-equip-all">I have fitted all of these</button><button class="btn small-btn" data-action="build-reset">Put everything back to stock</button></div></div>';
+  }
+
+  function viewLoadout() {
+    const ship = state.ships.find((s) => s.id === ui.loadoutShipID);
+    const lo = ui.loadoutShipID ? state.loadouts[ui.loadoutShipID] : null;
+    const name = (ship && ship.name) || (lo && lo.shipName) || '';
+    const controls =
+      '<div class="filters steady"><label>Ship<select data-loadout-ship>' + loadoutShips() + '</select></label>' +
+      '<button class="btn light" data-action="loadout-sync"' + (!ui.loadoutShipID || ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : lo ? 'Refresh' : 'Get loadout') + '</button>' +
+      (lo && lo.known ? herePicker() : '') + '</div>';
+    if (!ui.loadoutShipID) {
+      return controls + '<div class="tile outline"><div class="empty"><strong>Choose a ship</strong>See what is in every weapon slot, what else fits and where to buy it.' +
+        (state.ships.length ? '' : ' Sync in Settings first to get the list of ships.') + '</div></div>';
+    }
+    if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>Nothing saved for the ' + esc(name) + ' yet.</strong>Press Get loadout.</div></div>';
+    if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>No weapon data for this ship.</strong></div></div>';
+
+    const ctx = buildContext(lo);
+    buildCtx = ctx;
+    const t = lo.totals || {};
+    const stockGuns = ['alpha', 'burst', 'sustained'].reduce((sum, f) => Object.assign(sum, { [f]: ((t.pilot && t.pilot[f]) || 0) + ((t.turret && t.turret[f]) || 0) }), {});
+    const now = ctx.ready ? ctx.r.now : { sustained: stockGuns.sustained, burst: stockGuns.burst, alpha: stockGuns.alpha, missiles: t.missileDamage || 0 };
+    const next = ctx.ready ? ctx.r.next : now;
+    // The app's own cross-check goes to the developer console, not the screen.
+    loadout.check(lo).forEach((line) => console.warn('Loadout check, ' + name + ': ' + line));
+    const hasWeapons = lo.mounts.length > 0;
+    const weaponLines = hasWeapons ? loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') : '';
+    // A mining ship with no guns shows no empty weapons block.
+    const showWeapons = !!weaponLines || !((lo.mining && lo.mining.length) || (lo.salvage && lo.salvage.length));
+    // Component figures, from the parts fitted. Shields and cooling add up across parts (Erkul shows the same
+    // totals on the M80 and the Hull C). Power does not add up to a ship's own figure, so it is shown per plant.
+    const compTiles = (() => {
+      if (!ctx.ready) return '';
+      const t = loadout.componentTotals(ctx.r.rows);
+      const sub = (pair) => (pair.build == null ? '' : pair.stock == null ? '' : !pair.stock ? (pair.build ? 'Was empty' : '') : versus(pair.stock, pair.build));
+      const value = (pair, show) => (pair.build == null ? '-' : show(pair.build));
+      // A shield swap can leave the health the same and change how fast it comes back. Only the change is said:
+      // a ship does not regain at the sum of its shields.
+      const faster = t.regen.stock && t.regen.build != null ? Math.round((t.regen.build / t.regen.stock - 1) * 100) : 0;
+      const shieldSub = t.shield.build != null && t.shield.build === t.shield.stock && faster ? 'Regains ' + Math.abs(faster) + '% ' + (faster > 0 ? 'faster' : 'slower') + ' than stock' : sub(t.shield);
+      return stat('ink', 'Shields', value(t.shield, short), shieldSub) +
+        stat('ink', 'Power, per plant', value(t.power, fmt), sub(t.power)) +
+        stat('ink', 'Cooling', value(t.cooling, fmt), sub(t.cooling)) +
+        stat('ink', 'Quantum speed', t.speed.build == null ? '-' : fmt(t.speed.build / 1e6) + '<small>Mm/s</small>', sub(t.speed));
+    })();
+    const componentRows = ctx.ready ? ctx.r.rows.filter((row) => loadout.MAIN_FIGURE[row.kind]) : [];
+    const componentsHTML = lo.components === undefined || (ctx.ready && !state.components.length) || !ctx.ready
+      ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see components.</p>'
+      : componentRows.length ? '<div class="slots">' + componentRows.map(componentLine).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No component data for this ship.</p>';
+    // Mining: only on a ship with a mining laser. Lasers, and under each its own module slots.
+    const miningHTML = (() => {
+      if (!lo.mining || !lo.mining.length) return '';
+      const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'laser' || row.kind === 'module') : [];
+      const ore = state.ores.find((o) => o.name === state.ore) || null;
+      const picker = state.ores.length ? '<label class="push ore">Mining for<select data-bind="ore">' + options([['', 'Anything']].concat(state.ores.map((o) => [o.name, oreLabel(o.name)])), ore ? ore.name : '') + '</select></label>' : '';
+      // The ore in plain words, from the wiki's two figures for it.
+      const rule = ore ? loadout.oreRule(ore, state.ores) : '';
+      const oreLine = ore ? '<p class="muted small" style="margin:8px 0 0">' + esc(oreLabel(ore.name)) + ': ' +
+        (rule === 'control' ? 'unstable rock, so a steady laser helps most.' : rule === 'soften' ? 'hard rock, so a laser that softens it helps most.' : 'soft, steady rock, so raw power helps most.') +
+        (ore.systems.length ? ' Found in ' + esc(ore.systems.join(', ')) + '.' : '') + '</p>' : '';
+      const body = !ctx.ready || !state.lasers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see mining parts.</p>' : '<div class="slots">' + rows.map(miningLine).join('') + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2>' + picker + '</div>' + oreLine + body + '</div>';
+    })();
+    // Salvage: only on a ship with a salvage head. Each head, and under it the modules it holds.
+    const salvageHTML = (() => {
+      if (!lo.salvage || !lo.salvage.length) return '';
+      const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'head' || row.kind === 'scraper') : [];
+      const body = !ctx.ready || !state.scrapers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see salvage parts.</p>' : '<div class="slots">' + rows.map(salvageLine).join('') + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' salvage</h2></div>' + body + '</div>';
+    })();
+    return (
+      controls +
+      '<div class="bento">' +
+      (showWeapons ?
+      stat('ink', 'Guns, sustained per second', hasWeapons ? fmt(next.sustained) : '-', hasWeapons ? versus(now.sustained, next.sustained) : '') +
+      stat('ink', 'Guns, burst per second', hasWeapons ? fmt(next.burst) : '-', hasWeapons ? versus(now.burst, next.burst) : '') +
+      stat('ink', 'Guns, per volley', hasWeapons && next.alpha ? fmt(next.alpha) : '-', hasWeapons && next.alpha ? versus(now.alpha, next.alpha) : '') +
+      stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') +
+      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
+      (weaponLines ? '<div class="slots">' + weaponLines + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' : '') +
+      miningHTML +
+      salvageHTML +
+      compTiles +
+      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
+      shoppingHTML(ctx) +
+      '<div class="tile outline span-4"><details class="fold"><summary>Notes and what the words mean</summary><ul class="reasons" style="max-width:86ch">' +
+      '<li><b>Pilot, Gunner, Crew:</b> who fires a weapon. A gunner sits in the turret; crew fire it from a station.</li>' +
+      '<li><b>Stock, Planned and Equipped:</b> Stock is the part the ship is sold with. A part you choose is Planned and goes on the shopping list. Press "I have fitted it" once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
+      '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
+      '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
+      '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
+      '<li><b>Same, but sturdier or harder to detect:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
+      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
+      (lo.mining && lo.mining.length ? '<li><b>Mining lasers:</b> Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki\'s two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.</li>' +
+        '<li><b>Mining modules:</b> they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.</li>' +
+        '<li><b>Instability, resistance, window:</b> lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.</li>' : '') +
+      (lo.salvage && lo.salvage.length ? '<li><b>Salvage modules:</b> each head holds scraper modules, and often a tractor module. Beam width is how much hull one pass covers. Material kept is how much of the scraped hull you keep. Widest beam and Wastes least each go by that one figure. The speed figure is the game\'s own number and is shown as it is: a narrow beam has a high one and still takes longer to clear a hull, so nothing is ranked by it.</li>' +
+        '<li><b>Salvage figures:</b> these are the module\'s own. Each ship scales them, so compare modules on one ship, not across ships.</li>' +
+        '<li><b>Salvage heads:</b> no other head is sold, so the head stays as it is.</li>' : '') +
+      '<li><b>S4, S5:</b> the size of a slot. S1-2 is a slot that takes either size.</li>' +
+      '<li><b>Sustained:</b> damage per second averaged over a minute of firing. <b>Burst:</b> damage per second while firing flat out.</li>' +
+      '<li><b>Energy and ballistic:</b> energy guns fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
+      '<li><b>Homes on:</b> what a missile tracks to find its target.</li>' +
+      '<li><b>Class and grade:</b> the game\'s own labels for a part. Grade A is the highest.</li>' +
+      '<li><b>Component figures:</b> shields and cooling are the fitted parts added up. Power is shown per plant, because a ship\'s usable power is not the plants added together.</li>' +
+      '<li><b>Data:</b> figures, prices and shops are from api.star-citizen.wiki' + (lo.version ? ', game data ' + esc(lo.version) : '') + '. Prices are UEX listings copied by the wiki.</li></ul></details></div>' +
+      '</div>'
+    );
+  }
+
+  // Each colour has one meaning across the app. `token` is its name in styles.css,
+  // `tiles` the blocks filled with it, whose text must stay readable on it.
+  const COLOUR_ROLES = [
+    { id: 'plan', label: 'The plan and stock parts', token: '--lilac', tiles: '.tile.lilac, .mark.stock', normal: '#017eff' },
+    { id: 'money', label: 'Money and cost', token: '--yellow', tiles: '.tile.yellow, .mark.mine', normal: '#f7b41b' },
+    { id: 'rep', label: 'Reputation', token: '--pink', tiles: '.tile.pink', normal: '#ff7aac' },
+    { id: 'travel', label: 'Travel', token: '--olive', tiles: '.tile.olive', normal: '#01adff' },
+    { id: 'next', label: 'The next thing to do', token: '--orange', tiles: '.tile.red', normal: '#ff7c00' },
+    { id: 'done', label: 'Done and ticks', token: '--green', tiles: '.tile.green, .chip.green, .mark.done', normal: '#00b57e' },
+    { id: 'lists', label: 'Your lists and what to buy', token: '--fog', tiles: '.tile.fog', normal: '#c89d70' },
+    { id: 'warn', label: 'Warning chips', token: '--red', tiles: '.chip.red', normal: '#ee1c25' },
+    { id: 'offer', label: 'Offer chip', token: '--purple', tiles: '.chip.lilac', normal: '#5f3a97' },
+  ];
+  const isHex = (value) => /^#[0-9a-f]{6}$/i.test(String(value || ''));
+  // Is black or white text easier to read on this colour? (WCAG relative luminance.)
+  function inkOn(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#0a0a0a' : '#f8f8f8';
+  }
+  function applyColours(colours) {
+    const root = document.documentElement;
+    if (!root || !root.style || typeof root.style.setProperty !== 'function' || !document.head) return; // no real page (the smoke check)
+    let css = '';
+    for (const role of COLOUR_ROLES) {
+      const chosen = colours && isHex(colours[role.id]) ? colours[role.id] : '';
+      if (!chosen) { root.style.removeProperty(role.token); continue; }
+      root.style.setProperty(role.token, chosen);
+      // Text, quiet text and rules on that block follow whichever of black or white reads better.
+      const ink = inkOn(chosen);
+      const tint = ink === '#0a0a0a' ? '10, 10, 10' : '248, 248, 248';
+      css += role.tiles + ' { color: ' + ink + '; --ink: ' + ink + '; --paper: ' + (ink === '#0a0a0a' ? '#f8f8f8' : '#0a0a0a') + '; --dim: rgba(' + tint + ', .74); --rule: rgba(' + tint + ', .3); }\n';
+    }
+    let sheet = document.getElementById('your-colours');
+    if (!sheet) { sheet = document.createElement('style'); sheet.id = 'your-colours'; document.head.appendChild(sheet); }
+    sheet.textContent = css;
+  }
   function applyAppearance() {
     document.documentElement.dataset.ground = state.ground === 'dark' ? 'dark' : 'light';
+    applyColours(state.colours);
   }
 
   function viewSettings() {
@@ -825,14 +1348,21 @@
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
       '<div class="tile"><h2>Start over</h2><p class="muted small">Clearing keeps your synced ships and ticks.</p>' +
       '<div class="row"><button class="btn" data-action="clear-contracts">Clear jobs</button><button class="btn" data-action="clear-all">Clear jobs and stations</button></div></div>' +
-      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label></div></div>' +
+      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label></div>' +
+      '<h3 class="group on-plain">Colours</h3><div class="colours">' + COLOUR_ROLES.map((role) => {
+        const mine = isHex(state.colours[role.id]);
+        // The Reset button sits outside the label: inside it, a click would also reopen the picker and save the old colour back.
+        return '<div class="colour"><label><input type="color" data-colour="' + role.id + '" value="' + (mine ? state.colours[role.id] : role.normal) + '"><span>' + role.label + '</span></label>' +
+          (mine ? '<button class="btn quiet" data-action="colour-reset" data-id="' + role.id + '">Reset</button>' : '') + '</div>';
+      }).join('') + '</div>' +
+      (Object.keys(state.colours).length ? '<div class="row" style="margin-top:12px"><button class="btn small-btn" data-action="colour-reset">Reset all colours</button></div>' : '') + '</div>' +
       '<div class="tile span-4"><h2>Demo job</h2><p class="muted small" style="max-width:70ch">Adds one made-up accepted job that uses every part of the hold picture: seven cargo types, each box size from 1 to 32 SCU, one load with no box size, two pick ups and two drop offs. It uses real stations from your synced list so it can be planned.</p>' +
       '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
       (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Jobs and Plan tabs into the checks/reports folder in the project. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
         '<div class="row"><button class="btn" data-action="debug-report"' + (ui.debugBusy ? ' disabled' : '') + '>' + (ui.debugBusy ? 'Saving' : 'Save debug report') + '</button></div></div>' : '') +
-      '<div class="tile outline span-4">' +
-      '<p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>' +
-      '</div>'
+      '</div>' +
+      '<h2 class="part-title">Fleet</h2>' + viewFleet() +
+      '<div class="tile outline" style="margin-top:3px"><p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>'
     );
   }
 
@@ -840,12 +1370,29 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', state.run ? 'Run' : 'Plan'], ['jobs', 'Jobs'], ['fleet', 'Fleet'], ['settings', 'Settings']];
+    const tabs = [['plan', 'Deliveries'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
-    $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewPlan, jobs: viewJobs, fleet: viewFleet, settings: viewSettings };
-    $('#view').innerHTML = views[ui.tab](scored);
-    $('#status').textContent = ui.status;
+    $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
+    const views = { plan: viewDeliveries, loadout: viewLoadout, settings: viewSettings };
+    // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
+    // What changed is found by comparing the watched pieces (data-m) before and after the redraw.
+    const view = $('#view');
+    const scene = ui.tab + '|' + (ui.tab === 'loadout' ? ui.loadoutShipID : state.run ? 'run' : '');
+    const before = new Map();
+    const hadNew = new Set();
+    if (view.dataset.scene === scene) {
+      view.querySelectorAll('[data-m]').forEach((el) => before.set(el.dataset.m, el.textContent));
+      view.querySelectorAll('[data-m-new]').forEach((el) => hadNew.add(el.dataset.mNew));
+    }
+    const sameScene = view.dataset.scene === scene;
+    view.innerHTML = (ui.motion === 'tab' ? '<div class="enter-view">' : '<div>') + views[ui.tab](scored) + '</div>';
+    if (sameScene && ui.motion !== 'tab') {
+      view.querySelectorAll('[data-m]').forEach((el) => { if (before.has(el.dataset.m) && before.get(el.dataset.m) !== el.textContent) el.classList.add('changed'); });
+      view.querySelectorAll('[data-m-new]').forEach((el) => { if (!hadNew.has(el.dataset.mNew)) el.classList.add('enter'); });
+    }
+    view.dataset.scene = scene;
+    ui.motion = '';
+    showStatus();
   }
 
   // ---- Contract draft dialog ---------------------------------------------------
@@ -1066,7 +1613,7 @@
       setStatus('Job added');
     }
     closeDraft();
-    ui.tab = 'jobs';
+    ui.tab = 'plan';
     save();
     render();
   }
@@ -1144,7 +1691,7 @@
         added++;
       }
       save();
-      ui.tab = 'jobs';
+      ui.tab = 'plan';
       const readers = [...new Set(result.results.filter((one) => one.ok).map((one) => one.engine))].join(' and ');
       setStatus('Added ' + added + ' of ' + result.results.length + ' screenshots as offers' + (readers ? ', read with ' + readers : '') + '.' +
         (result.notRead ? ' ' + result.notRead + ' more were not read: 20 at a time is the limit.' : '') + (finishedJobs ? ' ' + finishedJobs + ' already delivered, not added.' : '') + (notContracts ? ' ' + notContracts + ' not a contract, not added.' : '') + ' Check the fields on each card.');
@@ -1232,12 +1779,31 @@
 
   // ---- Events ------------------------------------------------------------------------
 
+  // Fetches the gun list. Returns true when it was saved.
+  async function fetchWeapons() {
+    const result = await api.syncWeapons();
+    if (!result || !result.ok || !result.guns.length) return false;
+    state.weapons = result.guns;
+    if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
+    if (Array.isArray(result.components) && result.components.length) state.components = result.components;
+    const gotMining = !!(result.mining && result.mining.lasers && result.mining.lasers.length);
+    if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; }
+    if (Array.isArray(result.ores) && result.ores.length) state.ores = result.ores;
+    const gotSalvage = !!(result.salvage && result.salvage.scrapers && result.salvage.scrapers.length);
+    if (gotSalvage) { state.heads = result.salvage.heads || []; state.scrapers = result.salvage.scrapers; }
+    // What could not be fetched, in plain words, for the status line.
+    ui.missilesError = [Array.isArray(result.missiles) && result.missiles.length ? '' : 'missiles', Array.isArray(result.components) && result.components.length ? '' : 'components', gotMining ? '' : 'mining parts', gotSalvage ? '' : 'salvage parts'].filter(Boolean).join(' and ');
+    state.weaponsVersion = result.version || '';
+    save();
+    return true;
+  }
+
   const actions = {
-    tab: (id) => { ui.tab = id; render(); },
+    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); },
     paste: () => readContract('clipboard'),
     'open-image': () => readContract('file'),
     'new-contract': () => openDraft({ status: state.defaultStatus, riskLevel: 0, warnings: [], rawText: '' }, {}),
-    toggle: (id) => { ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); render(); },
+    toggle: (id) => { if (ui.open.has(id)) ui.open.delete(id); else { ui.open.add(id); ui.motion = id; } render(); },
     edit: (id) => { const c = state.contracts.find((x) => x.id === id); if (c) openDraft(draftFromContract(c), { editingID: id }); },
     remove: (id) => { state.contracts = state.contracts.filter((c) => c.id !== id); pruneStations(); save(); setStatus('Job removed'); render(); },
     // Folds a look-alike job into its twin: the one with more cargo read is kept,
@@ -1268,6 +1834,7 @@
       const best = built.plans && built.plans[0];
       if (!best || !best.ok) return;
       startRun(best);
+      ui.motion = 'tab';
       save(); setStatus('Run started in the ' + best.ship.name); render();
     },
     'run-stop': (index) => {
@@ -1280,6 +1847,7 @@
     'run-end': () => {
       const progress = runProgress();
       state.run = null;
+      ui.motion = 'tab';
       save(); setStatus(progress.done === progress.total ? 'Run finished' : 'Run ended with ' + (progress.total - progress.done) + ' actions not ticked'); render();
     },
     'plan-accept': () => {
@@ -1321,6 +1889,44 @@
       save(); ui.tab = 'plan'; setStatus('Demo job added. Remove it in Settings.'); render();
     },
     'demo-remove': () => { state.contracts = state.contracts.filter((x) => !x.demo); save(); setStatus('Demo job removed'); render(); },
+    'build-pick': (arg) => {
+      const [key, uuid] = String(arg).split('@@');
+      const build = buildFor(ui.loadoutShipID);
+      if (uuid) build.picks[key] = uuid; else delete build.picks[key]; // no part means back to stock
+      delete build.equipped[key]; // a new choice is planned until you confirm it
+      state.builds[ui.loadoutShipID] = build;
+      save(); render();
+    },
+    'build-equip': (key) => { const build = buildFor(ui.loadoutShipID); if (build.picks[key]) build.equipped[key] = build.picks[key]; state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
+    'build-unequip': (key) => { const build = buildFor(ui.loadoutShipID); delete build.equipped[key]; state.builds[ui.loadoutShipID] = build; save(); render(); },
+    'build-equip-all': () => { const build = buildFor(ui.loadoutShipID); build.equipped = Object.assign({}, build.picks); state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
+    'colour-reset': (id) => { if (id) delete state.colours[id]; else state.colours = {}; save(); render(); },
+    'build-reset': () => { delete state.builds[ui.loadoutShipID]; save(); render(); },
+    'buy-from': (id) => { state.buyFrom = id === 'nearest' ? 'nearest' : 'cheapest'; save(); render(); },
+    'weapons-sync': async () => {
+      if (ui.loadoutBusy) return;
+      ui.loadoutBusy = true; setStatus('Getting guns and missiles from the wiki'); render();
+      const ok = await fetchWeapons();
+      ui.loadoutBusy = false;
+      setStatus(!ok ? "Couldn't reach the wiki. Check your connection." : ui.missilesError ? 'Parts saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Parts saved for offline use');
+      render();
+    },
+    'loadout-sync': async () => {
+      const id = ui.loadoutShipID;
+      if (!id || ui.loadoutBusy) return;
+      ui.loadoutBusy = true; setStatus('Getting the loadout from the wiki'); render();
+      const result = await api.syncLoadout(id);
+      await fetchWeapons(); // Refresh also brings the latest guns, missiles and shop prices
+      ui.loadoutBusy = false;
+      if (result && result.ok) {
+        state.loadouts[id] = result.loadout;
+        save();
+        setStatus(!result.loadout.known ? 'No weapon data for this ship' : ui.missilesError ? 'Loadout saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Loadout saved for offline use');
+      } else {
+        setStatus("Couldn't reach the wiki. Check your connection.");
+      }
+      render();
+    },
     'draft-cancel': closeDraft,
     'draft-save': saveDraft,
     'draft-row-add': () => { ui.draft.rows.push({ cargo: '', qty: '', from: '', to: '', fromID: '', toID: '' }); showRows(); },
@@ -1345,13 +1951,34 @@
     if (target && actions[target.dataset.action]) actions[target.dataset.action](target.dataset.id);
   });
 
+  // Dragging in the colour picker previews the colour live. Letting go saves it.
+  document.addEventListener('input', (event) => {
+    const el = event.target;
+    if (el.dataset && el.dataset.colour && isHex(el.value)) applyColours(Object.assign({}, state.colours, { [el.dataset.colour]: el.value }));
+  });
+
   document.addEventListener('change', (event) => {
     const el = event.target;
+    if (el.dataset.colour) {
+      if (isHex(el.value)) state.colours[el.dataset.colour] = el.value.toLowerCase();
+      save(); render();
+      return;
+    }
     if (el.dataset.bind) {
       state[el.dataset.bind] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value;
       save(); render();
     } else if (el.dataset.field && ui.draft) {
       draftRowEdited(el, true);
+    } else if (el.dataset.ui) {
+      ui[el.dataset.ui] = el.value;
+      render();
+    } else if (el.dataset.uiCheck) {
+      ui[el.dataset.uiCheck] = el.checked;
+      render();
+    } else if (el.dataset.loadoutShip !== undefined) {
+      ui.loadoutShipID = el.value;
+      ui.motion = 'tab';
+      render();
     } else if (el.dataset.here) {
       pickHere(el.dataset.here, el.value);
       save(); render();
@@ -1375,7 +2002,7 @@
 
   document.addEventListener('toggle', (event) => {
     const key = event.target && event.target.dataset && event.target.dataset.fold;
-    if (key) ui[key] = event.target.open;
+    if (key) { ui[key] = event.target.open; if (event.target.open) event.target.classList.add('enter'); }
   }, true);
 
   document.addEventListener('input', (event) => {
@@ -1480,8 +2107,56 @@
   // ---- Start ---------------------------------------------------------------------------
 
   async function selfTest(info) {
+    document.documentElement.classList.add('still'); // pictures are taken of the finished screen, not mid-move
     const shot = async (name) => { await new Promise((r) => setTimeout(r, 300)); await api.selfTestShot(name); };
     if (info.vehicles) applyVehicles(info.vehicles);
+    if (info.loadouts) {
+      state.loadouts = info.loadouts;
+      if (Array.isArray(info.weapons)) state.weapons = info.weapons;
+      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; state.components = info.weapons.components || []; state.lasers = info.weapons.lasers || []; state.modules = info.weapons.modules || []; state.ores = info.weapons.ores || []; state.heads = info.weapons.heads || []; state.scrapers = info.weapons.scrapers || []; }
+      state.ores = (info.weapons && info.weapons.ores) || [];
+      for (const id of Object.keys(info.loadouts).filter((k) => (info.loadouts[k].mining || []).length)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; state.ore = ''; ui.open.clear(); render(); await shot('M-' + id);
+        const laser = () => document.querySelector('.slot .line[data-action]');
+        laser().click(); await shot('M-' + id + '-laser-open');
+        state.ore = 'Quantainium (Raw)'; render(); await shot('M-' + id + '-quantainium');
+        state.ore = 'Borase (Ore)'; render(); const fitB = document.querySelector('.reco button'); if (fitB) fitB.click(); await shot('M-' + id + '-borase-fitted');
+        const all = document.querySelector('.fold-btn'); if (all) { all.click(); await shot('M-' + id + '-all-lasers'); }
+        ui.open.clear(); render(); const mod = document.querySelector('.slot.sub .line'); if (mod) { mod.click(); const allM = document.querySelector('.fold-btn'); if (allM) allM.click(); const fitM = document.querySelector('.slot.open table .btn.try'); if (fitM) fitM.click(); await shot('M-' + id + '-module'); window.scrollTo(0, document.body.scrollHeight); await shot('M-' + id + '-to-buy'); }
+        state.ore = ''; ui.open.clear(); state.builds = {}; window.scrollTo(0, 0);
+      }
+      for (const id of Object.keys(info.loadouts).filter((k) => (info.loadouts[k].salvage || []).length)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; ui.open.clear(); render(); await shot('S-' + id); window.scrollTo(0, 420); await shot('S-' + id + '-lower');
+        const mods = () => [...document.querySelectorAll('.slot.sub .line')];
+        const last = mods().pop(); if (last) { last.click(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 200); await shot('S-' + id + '-module-open');
+          const fitS = document.querySelector('.slot.open .reco button'); if (fitS) { fitS.click(); await shot('S-' + id + '-module-fitted'); }
+          const allS = document.querySelector('.slot.open .fold-btn'); if (allS) { allS.click(); await shot('S-' + id + '-all-modules'); } }
+        ui.open.clear(); render(); const head = [...document.querySelectorAll('.slot .line[data-action]')].find((l) => /Salvage head/.test(l.textContent)); if (head) { head.click(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 200); await shot('S-' + id + '-head-open'); }
+        ui.open.clear(); state.builds = {}; window.scrollTo(0, 0);
+      }
+      for (const id of Object.keys(info.loadouts).filter((k) => !(info.loadouts[k].mining || []).length && !(info.loadouts[k].salvage || []).length)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
+        const lines = () => [...document.querySelectorAll('.slot .line[data-action]')];
+        if (lines().length) {
+          const hereBefore = state.currentLocationID;
+          const at = (name) => { const l = state.locations.find((x) => x.name === name); if (l) pickHere('place', 'loc:' + l.id); return !!l; };
+          at('Area18'); render(); window.scrollTo(0, 0); await shot('L-' + id + '-closed');
+          lines().forEach((l) => ui.open.add(l.dataset.id)); render(); await shot('L-' + id + '-every-row-open'); ui.open.clear(); render();
+          at('Orison'); lines()[0].click(); const fitFirst = document.querySelector('.reco button'); if (fitFirst) { fitFirst.click(); await shot('L-' + id + '-same-price'); document.querySelector('.buy .back').click(); }
+          at('Area18'); render(); await shot('L-' + id + '-open-stock');
+          const reco = [...document.querySelectorAll('.reco button')]; if (reco[1]) { reco[1].click(); await shot('L-' + id + '-fitted-energy'); }
+          const all = document.querySelector('.fold-btn'); if (all) { all.click(); await shot('L-' + id + '-all-that-fit'); document.querySelector('.fold-btn').click(); }
+          lines()[0].click();
+          if (lines()[1]) { lines()[1].click(); const r2 = document.querySelector('.reco button'); if (r2) r2.click(); await shot('L-' + id + '-missile'); lines()[1].click(); }
+          const comp = lines().filter((l) => /\|/.test(l.dataset.id));
+          const powerLine = comp.find((l) => /Power plant/.test(l.textContent)); if (powerLine) { ui.open.add(powerLine.dataset.id); render(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.offsetTop + el.closest('.tile').offsetTop - 200); await shot('L-' + id + '-power-open'); ui.open.clear(); render(); }
+          if (comp.length) { window.scrollTo(0, 330); await shot('L-' + id + '-components'); const shieldLine = comp[0].dataset.id; ui.open.add(shieldLine); render(); const fitShield = document.querySelector('.slot.open .reco button'); if (fitShield) fitShield.click(); const iHave = document.querySelector('.slot.open [data-action="build-equip"]'); if (iHave) iHave.click();
+            const q = lines().filter((l) => /\|/.test(l.dataset.id)).pop(); ui.open.add(q.dataset.id); render(); const fitQ = [...document.querySelectorAll('.slot.open .reco button')].pop(); if (fitQ) fitQ.click(); const openSlots = document.querySelectorAll('.slot.open'); if (openSlots[0]) window.scrollTo(0, openSlots[0].offsetTop + openSlots[0].closest('.tile').offsetTop - 130); await shot('L-' + id + '-components-open'); window.scrollTo(0, 0); await shot('L-' + id + '-top-after-shield'); ui.open.clear(); render(); }
+          state.buyFrom = 'nearest'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('L-' + id + '-to-buy-closest');
+          const was = state.ground; state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; render(); window.scrollTo(0, 0); await shot('L-' + id + '-dark'); state.ground = was; document.documentElement.dataset.ground = was;
+          state.buyFrom = 'cheapest'; ui.open.clear(); state.builds = {}; state.currentLocationID = hereBefore; ui.here = { system: '', bodyID: null };
+        }
+        window.scrollTo(0, 0); }
+    }
     if (info.locations) { state.locations = info.locations.locations; state.jumps = info.locations.jumps; rematchStations(); }
     ui.tab = 'plan'; render(); await shot('1-plan');
     if (state.locations.some((l) => l.id === 'P1')) {
@@ -1493,10 +2168,28 @@
     window.scrollTo(0, document.body.scrollHeight); await shot('2-plan-lower'); window.scrollTo(0, 0);
     state.contracts.forEach((c) => { if (c.status !== 'available') c.status = 'completed'; }); actions['demo-add']();
     const routeTile = document.querySelector('.tile.ink'); if (routeTile) { window.scrollTo(0, routeTile.offsetTop - 70); await shot('2b-route'); window.scrollTo(0, 0); }
-    ui.tab = 'jobs'; render(); await shot('3-jobs');
-    if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); await shot('4-jobs-why'); ui.open.clear(); }
-    ui.tab = 'fleet'; render(); await shot('5-fleet');
+    ui.tab = 'plan'; render(); { const t = [...document.querySelectorAll('h2.part-title')].find((h) => h.textContent === 'Jobs'); if (t) { t.scrollIntoView(); window.scrollBy(0, -70); } } await shot('3-jobs');
+    if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); { const t = [...document.querySelectorAll('h2.part-title')].find((h) => h.textContent === 'Jobs'); if (t) { t.scrollIntoView(); window.scrollBy(0, -70); } } await shot('4-jobs-why'); ui.open.clear(); }
     ui.tab = 'settings'; render(); await shot('7-settings');
+    { const title = document.querySelector('h2.part-title'); if (title) { title.scrollIntoView(); window.scrollBy(0, -70); await shot('7g-fleet-in-settings'); { const first = document.querySelector('[data-own]'); if (first) first.click(); const pos = () => [...document.querySelectorAll('table.fleet th')].map((th) => Math.round(th.getBoundingClientRect().left)).join(','); const before = pos(); const only = document.getElementById('owned-only'); only.click(); const after = pos(); setStatus('Self-test: fleet columns before ' + before + ' / owned only ' + after); document.querySelector('h2.part-title').scrollIntoView(); window.scrollBy(0, -70); await shot('7i-fleet-owned-only'); document.getElementById('owned-only').click(); const again = document.querySelector('[data-own]'); if (again && !again.checked) again.click(); }
+      const box = document.getElementById('fleet-search'); if (box) { box.value = 'huge'; box.dispatchEvent(new Event('input', { bubbles: true })); await shot('7h-fleet-search'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); } window.scrollTo(0, 0); } }
+    window.scrollTo(0, 260); await shot('7a-settings-colours');
+    state.colours = { plan: '#1d1a5c', money: '#b7ff3c', lists: '#2f4f4f' }; render(); window.scrollTo(0, 260); await shot('7b-settings-my-colours'); ui.tab = 'plan'; render(); window.scrollTo(0, 0); await shot('7c-plan-my-colours');
+    ui.tab = 'plan'; render(); await shot('7d-jobs-my-colours');
+    state.colours = {}; ui.tab = 'settings'; render();
+    // The picker itself: dragging previews, letting go saves.
+    const swatch = document.querySelector('[data-colour="next"]');
+    if (swatch) {
+      swatch.value = '#3a0d0d'; swatch.dispatchEvent(new Event('input', { bubbles: true }));
+      const live = getComputedStyle(document.documentElement).getPropertyValue('--orange').trim();
+      swatch.dispatchEvent(new Event('change', { bubbles: true }));
+      setStatus('Self-test: picker live = ' + live + ', saved = ' + state.colours.next); await shot('7e-picker');
+      const resetOne = document.querySelector('[data-action="colour-reset"][data-id="next"]'); if (resetOne) resetOne.click();
+      const afterOne = JSON.stringify(state.colours); state.colours = { next: '#3a0d0d', money: '#111111' }; render();
+      const resetAll = document.querySelector('[data-action="colour-reset"]:not([data-id])'); if (resetAll) resetAll.click();
+      setStatus('Self-test: reset one = ' + afterOne + ', reset all = ' + JSON.stringify(state.colours) + ', --orange now = "' + getComputedStyle(document.documentElement).getPropertyValue('--orange').trim() + '"'); await shot('7f-reset');
+      state.colours = { next: '#3a0d0d', lists: '#2f4f4f', money: '#40105a' };
+    }
     if (info.image) { await readContract('selftest'); await shot('8-draft'); closeDraft(); }
     else if (state.contracts[0]) {
       // Opening a job saved by an older version and saving it unchanged must not change the plan.
@@ -1509,13 +2202,14 @@
         'Deliver 0/3 SCU of Waste to TEST Gamm', 'Collect Scrap from TEST Alpha Station.', 'Deliver 0/2 SCU of Scrap to Mystery Depot.'];
       const draft = parser.parse(text.map((t, i) => ({ text: t, x: 0.6, y: 0.1 + i * 0.03, w: 0.3, h: 0.02 })));
       tidyDraftLocations(draft); openDraft(draft, { engine: 'self-test text', seconds: 0.1 }); await shot('8b-draft-rows'); closeDraft();
-      const mine = state.contracts.length; openDraft(draft, {}); saveDraft(); setStatus('Self-test: saved rows = ' + JSON.stringify((state.contracts[mine] || {}).lines)); ui.tab = 'jobs'; render(); await shot('8c-saved');
+      const mine = state.contracts.length; openDraft(draft, {}); saveDraft(); setStatus('Self-test: saved rows = ' + JSON.stringify((state.contracts[mine] || {}).lines)); ui.tab = 'plan'; render(); await shot('8c-saved');
     }
     ui.tab = 'plan'; actions['run-start']();
     if (state.run) { actions['run-stop']('0'); if (state.run.steps[1]) state.run.steps[1].actions[0].done = true; syncRunProgress(); render(); }
     await shot('9-run');
     if (state.run) { state.run.steps.forEach((st) => st.actions.forEach((a) => { a.done = true; })); syncRunProgress(); render(); }
     await shot('10-run-complete');
+    if (Object.keys(state.loadouts).length) { const id = Object.keys(state.loadouts)[0]; ui.loadoutShipID = id; ui.tab = 'loadout'; const slots0 = loadout.slotsOf(state.loadouts[id], { guns: state.weapons, missiles: state.missiles, components: state.components }).slots.filter((x) => x.candidates.length > 1); state.builds[id] = { picks: Object.fromEntries(slots0.slice(0, 3).map((x) => [x.key, x.candidates.find((c) => c.name !== x.item.name).uuid])) }; render(); window.scrollTo(0, document.body.scrollHeight); await shot('11-loadout-my-colours'); state.ground = 'dark'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('12-loadout-my-colours-dark'); }
     await api.selfTestDone();
   }
 

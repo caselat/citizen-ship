@@ -4,13 +4,12 @@
 #
 #   bash scripts/make-launcher.sh "Citizen Ship"
 #
-# The launcher is small. It starts the app from this project folder, so the
-# project must stay at ~/HaulerCopilotWeb (or re-run this after moving it,
-# passing the new folder as the second argument).
+# The launcher is small. It starts the app from the project folder this script
+# is in. If you move or rename that folder, run this again.
 set -e
 NAME="${1:-Citizen Ship}"
-PROJECT_DIR="${2:-\$HOME/HaulerCopilotWeb}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT_DIR="${2:-$HERE}"
 APP="$HERE/$NAME.app"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -41,7 +40,7 @@ cat > "$APP/Contents/MacOS/launcher" <<LAUNCH
 PROJECT="$PROJECT_DIR"
 ELECTRON="\$PROJECT/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
 if [ ! -x "\$ELECTRON" ]; then
-  osascript -e 'display dialog "Citizen Ship could not find its files. The project folder must be at ~/HaulerCopilotWeb with npm install already run." buttons {"OK"} default button 1 with icon caution'
+  osascript -e 'display dialog "Citizen Ship could not find its files. Run npm install in the project folder, then run scripts/make-launcher.sh again." buttons {"OK"} default button 1 with icon caution'
   exit 1
 fi
 mkdir -p "\$HOME/Library/Logs"

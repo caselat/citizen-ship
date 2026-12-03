@@ -113,6 +113,17 @@
       return { location: contained[0].p.location, how: 'exact' };
     }
 
+    // 1b. A city spaceport. Contracts name it ("NB Int. Spaceport on microTech"), but the location list has
+    //     only the city ("New Babbage"). Read as: the one landing zone on the planet or moon the text names.
+    const port = words.indexOf('spaceport');
+    if (port >= 0) {
+      const named = prepared.filter((p) => ['planet', 'moon'].includes(String(p.location.type || '').toLowerCase()) && indexOfRun(words, p.words) > port);
+      if (named.length === 1) {
+        const zones = prepared.filter((p) => p.location.parentID === named[0].location.id && String(p.location.type || '').toLowerCase().replace(/[^a-z]/g, '') === 'landingzone');
+        if (zones.length === 1) return { location: zones[0].location, how: 'spaceport' };
+      }
+    }
+
     // 2. Most of the real name's words appear, allowing one misread letter
     //    per word ("Ounlow" for "Dunlow") and any word order.
     let best = [];
