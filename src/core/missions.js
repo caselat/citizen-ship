@@ -3,13 +3,16 @@
 // The contract screen does not show reputation, so it is looked up:
 //   1. From wiki API mission records with the same title, when every record
 //      with that title agrees on the amount.
-//   2. Otherwise, for Red Wind Linehaul contracts, from the rank word in the
-//      title ("Rookie Hauler Needed ..."). Within one rank every contract pays
-//      the same reputation, however complex it is.
+//   2. Otherwise, for the hauling companies (Red Wind Linehaul, Ling Family
+//      Hauling, Covalex Shipping), from the rank word in the title ("Rookie
+//      Hauler Needed ...", "Ling Family Rookie Cargo Haul ..."). Within one rank
+//      every contract pays the same reputation, however complex it is.
 //
-// The rank table is from a player guide for Alpha 4.10.2, not from game data:
-// Rookie, Member, Experienced and Senior were stated outright. Junior and
-// Master are worked out from totals the guide gives. Treat them as estimates.
+// The rank table is from a player guide for Alpha 4.10.2, written for Red Wind,
+// not from game data: Rookie, Member, Experienced and Senior were stated
+// outright. Junior and Master are worked out from totals the guide gives.
+// Treat them as estimates. Casey's call (28 Nov 2026): all three hauling
+// companies pay the same per rank. Not yet checked in game for Ling or Covalex.
 // Pure logic, no window or network. Covered by test/run-tests.js.
 (function (root) {
   'use strict';
@@ -22,6 +25,9 @@
     { name: 'Senior', rep: 2000, stated: true },
     { name: 'Master', rep: 4000, stated: false },
   ];
+
+  // The companies that use the hauling rank table.
+  const HAULING_COMPANIES = /red\s*wind|ling\s*family|covalex/i;
 
   const normalise = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -50,8 +56,8 @@
     if (contract.rep > 0) return { rep: contract.rep, source: 'entered', label: 'entered by you' };
     const entry = index && index.get(normalise(contract.title));
     if (entry && entry.reps.size === 1) return { rep: [...entry.reps][0], source: 'api', label: 'from the wiki API' };
-    const redWind = /red\s*wind/i.test((contract.faction || '') + ' ' + (contract.title || ''));
-    const rank = redWind ? rankFromTitle(contract.title) : null;
+    const hauling = HAULING_COMPANIES.test((contract.faction || '') + ' ' + (contract.title || ''));
+    const rank = hauling ? rankFromTitle(contract.title) : null;
     if (rank) return { rep: rank.rep, source: 'rank', label: rank.name + ' rank, from a player guide' + (rank.stated ? '' : ' (estimate)') };
     return { rep: 0, source: 'none', label: 'unknown' };
   }

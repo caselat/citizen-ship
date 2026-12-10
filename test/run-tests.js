@@ -8,6 +8,11 @@ const planner = require('../src/core/planner.js');
 const missions = require('../src/core/missions.js');
 const glyphs = require('../src/core/glyphs.js');
 const loadout = require('../src/core/loadout.js');
+const gamelog = require('../src/core/gamelog.js');
+const cargoGridData = require('../src/core/cargogrids-data.js');
+const cargoGrids = require('../src/core/cargogrids.js');
+const holdView = require('../src/core/holdview.js');
+const routeMap = require('../src/core/routemap.js');
 const loadouts = require('./fixtures/loadouts.js');
 
 let passed = 0;
@@ -435,6 +440,29 @@ test('a ship that cannot carry an accepted contract is ruled out', () => {
   assert.strictEqual(p.ok, false);
   assert.ok(p.reason.startsWith('Cannot carry a contract you already accepted'));
 });
+test('an offer that cannot be loaded cleanly with the others is left out, and says why', () => {
+  // A stand-in for the hold layout: any run carrying both 'x' and 'y' cannot be loaded cleanly.
+  const loadCheck = (_ship, plan) => { const ids = new Set(plan.lines.map((l) => l.contractID)); return !(ids.has('x') && ids.has('y')); };
+  const p = planner.planForShip(planInput([K('x', 'A', 'B', 40, 50000), K('y', 'A', 'B', 40, 40000)], { loadCheck }));
+  assert.deepStrictEqual(p.contractIDs, ['x']);
+  assert.strictEqual(p.skipped.find((s) => s.contractID === 'y').reason, 'Does not fit with the others without moving cargo mid-route.');
+});
+test('accepted jobs that cannot be loaded cleanly name the one to abandon', () => {
+  const loadCheck = (_ship, plan) => { const ids = new Set(plan.lines.map((l) => l.contractID)); return !(ids.has('x') && ids.has('y')); };
+  const p = planner.planForShip(planInput([K('x', 'A', 'B', 40, 50000, { title: 'Big Haul' }), K('y', 'A', 'B', 40, 9000, { title: 'Small Haul' })], { mandatoryIDs: ['x', 'y'], loadCheck }));
+  assert.strictEqual(p.ok, false);
+  assert.strictEqual(p.abandonID, 'y');
+  assert.ok(p.reason.includes('Abandon Small Haul and the rest fit.'));
+});
+test('a ship that cannot load the run cleanly loses to one that can', () => {
+  const small = Object.assign({}, hauler, { id: 'small', name: 'Small' });
+  const big = Object.assign({}, hauler, { id: 'big', name: 'Big' });
+  const loadCheck = (ship, plan) => ship.id !== 'small' || plan.lines.length < 2;
+  const plans = planner.plan(Object.assign(planInput([K('x', 'A', 'B', 40, 50000), K('y', 'A', 'B', 40, 50000)], { loadCheck }), { ships: [small, big] }));
+  assert.strictEqual(plans[0].ship.id, 'big');
+  assert.strictEqual(plans[0].contractIDs.length, 2);
+  assert.strictEqual(plans[1].contractIDs.length, 1);
+});
 test('a contract with an unmatched location is left out, not guessed', () => {
   const p = planner.planForShip(planInput([K('lost', 'A', 'Nowhere', 10, 99999), K('ok', 'A', 'B', 10, 1000)]));
   assert.deepStrictEqual(p.contractIDs, ['ok']);
@@ -500,6 +528,11 @@ test('rep is read from the rank word in a Red Wind title', () => {
   assert.strictEqual(r.rep, 200);
   assert.strictEqual(r.source, 'rank');
   assert.strictEqual(missions.repFor({ title: 'Senior Hauler Needed', faction: 'Red Wind Linehaul' }, null).rep, 2000);
+});
+test('the same rank table is used for Ling Family and Covalex contracts', () => {
+  assert.strictEqual(missions.repFor({ title: 'Ling Family Rookie Cargo Haul - Medium Scale', faction: 'Ling Family Hauling' }, null).rep, 200);
+  assert.strictEqual(missions.repFor({ title: 'Ling Family Rookie Cargo Haul - Small Scale', faction: 'Ling Family Hauling' }, null).source, 'rank');
+  assert.strictEqual(missions.repFor({ title: 'Experienced Cargo Haul', faction: 'Covalex Shipping' }, null).rep, 1000);
 });
 test('rank values are not applied to other contractors', () => {
   assert.strictEqual(missions.repFor({ title: 'Junior Courier Wanted', faction: 'Someone Else' }, null).source, 'none');
@@ -1547,6 +1580,518 @@ test('a real Windows read of a contract: bullets on their own line, "Contracted 
   assert.deepStrictEqual(d.lines.map((l) => [l.qty, l.cargo, l.from]), [[24, 'Distilled Spirits', 'Levski.'], [12, 'Party Favors', 'Levski.'], [3, 'Audio-Visual Equipment', 'Levski.'], [3, 'Souvenirs', 'Levski.']]);
   // The reward figure is not in what Windows read, so it is asked for, not guessed.
   assert.ok(d.warnings.some((w) => /Reward not found/.test(w)));
+});
+
+test('a reward read from a close-up of its row is used, with the comma read as a full stop', () => {
+  // When the whole screen misses the figure, win-ocr.ps1 reads the row to the right of
+  // "Reward" on its own and adds what it found on that row. Texts are real Windows reads
+  // of the close-ups, 28 Nov 2026: "194.500" (Medium Scale) and "n 194.500" (sign read as n).
+  const read = require('./fixtures/windows-read-ling-family.json');
+  const label = read.lines.find((l) => /^\W*reward\b/i.test(l.text));
+  for (const text of ['194.500', 'n 194.500']) {
+    const lines = read.lines.concat([{ text, x: 0.75, y: label.y, w: 0.21, h: label.h }]);
+    const d = parser.parse(lines);
+    assert.strictEqual(d.credits, '194500');
+    assert.ok(!d.warnings.some((w) => /Reward/.test(w)), text);
+  }
+});
+
+// --- Game.log ------------------------------------------------------------------------
+// Real lines from Casey's Game.log (game 4.10.201, 28 Nov 2026; Contract Complete and
+// EndMission lines from older sessions), cut to the parts that matter.
+const LOG = [
+  '<2026-11-29T03:43:08.666Z> [Notice] <RequestLocationInventory> Player[caselat] requested inventory for Location[Nyx_Levski] [Team_CoreGameplayFeatures][Inventory]',
+  '<2026-11-28T23:29:49.453Z> [Notice] <CLocalMissionPhaseMarker::CreateMarker> Creating objective marker: missionId [957a3638-a1a7-4c38-bf77-d33aa9302afd], generator name [LingFamilyHauling_Hauling], contract [HaulCargo_AToB_Interstellar_Medium_DistSpri_PartyFav_ElecEq_Souv], contractDefinitionId[44e71db6-73d6-4ca6-83b3-b83496306b00], objectiveId [dropoff_1f934d6b-bc1b-48ee-b574-4ed09af4aa4c_0]',
+  '<2026-11-28T23:29:49.453Z> [Notice] <CLocalMissionPhaseMarker::CreateMarker> Creating objective marker: missionId [957a3638-a1a7-4c38-bf77-d33aa9302afd], generator name [LingFamilyHauling_Hauling], contract [HaulCargo_AToB_Interstellar_Medium_DistSpri_PartyFav_ElecEq_Souv], contractDefinitionId[44e71db6-73d6-4ca6-83b3-b83496306b00], objectiveId [pickup_1f934d6b-bc1b-48ee-b574-4ed09af4aa4c_0]',
+  '<2026-11-28T23:29:49.462Z> [Notice] <SHUDEvent_OnNotification> Added notification "Contract Accepted:  Ling Family Rookie Cargo Haul - Medium Scale: " [4] to queue. New queue size: 1, MissionId: [957a3638-a1a7-4c38-bf77-d33aa9302afd], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]',
+  '<2026-11-28T23:29:49.462Z>    "Contract Accepted:  Ling Family Rookie Cargo Haul - Medium Scale: " [4]',
+  '<2026-11-28T23:29:49.462Z> [Notice] <SHUDEvent_OnNotification> Added notification "New Objective: Deliver 0/24 SCU of Distilled Spirits to Stanton System: " [5] to queue. New queue size: 2, MissionId: [957a3638-a1a7-4c38-bf77-d33aa9302afd], ObjectiveId: [dropoff_1f934d6b-bc1b-48ee-b574-4ed09af4aa4c_0] [Team_CoreGameplayFeatures][Missions][Comms]',
+  '<2026-11-29T03:43:08.665Z> [Notice] <SHUDEvent_OnNotification> Added notification "Entered Monitored Space: " [0] to queue. New queue size: 1, MissionId: [00000000-0000-0000-0000-000000000000], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]',
+  '<2026-10-10T05:36:28.693Z> [Notice] <EndMission> Ending mission for player. MissionId[38f24a0f-78d9-49d0-807a-a532cfc4cd03] Player[caselat] PlayerId[6654947852278] CompletionType[Complete] Reason[Mission Ended] [Team_MissionFeatures][Missions]',
+  '<2026-10-10T05:36:28.696Z> [Notice] <SHUDEvent_OnNotification> Added notification "Contract Complete: NEW RETRIEVAL RUN AVAILABLE: " [9] to queue. New queue size: 1, MissionId: [38f24a0f-78d9-49d0-807a-a532cfc4cd03], ObjectiveId: [] [Team_CoreGameplayFeatures][Missions][Comms]',
+  '<2026-06-15T03:02:42.498Z> [Notice] <EndMission> Ending mission for player. MissionId[c467993a-f57b-4c2f-ab16-571380bc52f8] Player[caselat] PlayerId[6654947852278] CompletionType[Fail] Reason[Mission Ended] [Team_MissionFeatures][Missions]',
+  '<2026-06-15T03:02:40.000Z> [Notice] <EndMission> Ending mission for player. MissionId[16752a5e-ee39-4f08-9224-f339c15a8c17] Player[caselat] PlayerId[6654947852278] CompletionType[Abandon] Reason[Player left] [Team_MissionFeatures][Missions]',
+];
+
+test('Game.log: where you are, accepted contracts, objectives and endings are read', () => {
+  const events = gamelog.parseLines(LOG);
+  assert.deepStrictEqual(events.map((e) => e.type), ['location', 'contractInfo', 'accepted', 'objective', 'ended', 'ended', 'ended', 'ended']);
+  assert.strictEqual(events[0].code, 'Nyx_Levski');
+  assert.strictEqual(events[1].company, 'Ling Family Hauling');
+  assert.deepStrictEqual(events[2], { type: 'accepted', missionId: '957a3638-a1a7-4c38-bf77-d33aa9302afd', title: 'Ling Family Rookie Cargo Haul - Medium Scale', time: '2026-11-28T23:29:49.462Z' });
+  assert.strictEqual(events[3].text, 'Deliver 0/24 SCU of Distilled Spirits to Stanton System');
+  assert.deepStrictEqual(events.slice(4).map((e) => e.result), ['complete', 'complete', 'failed', 'abandoned']);
+  assert.strictEqual(events[5].title, 'NEW RETRIEVAL RUN AVAILABLE');
+});
+
+test('Game.log: the contract name gives its shape', () => {
+  assert.deepStrictEqual(gamelog.contractShape('HaulCargo_AToB_Interstellar_Medium_DistSpri_PartyFav_ElecEq_Souv'), { pickups: 1, dropoffs: 1, interstellar: true });
+  assert.deepStrictEqual(gamelog.contractShape('HaulCargo_Multi2ToSingle_Interstellar_Medium_Souv'), { pickups: 2, dropoffs: 1, interstellar: true });
+  assert.strictEqual(gamelog.contractShape('FTL_RecoverItem_Space_Stanton_Intro'), null);
+});
+
+test('Game.log: location codes become names the location list can match', () => {
+  const cases = {
+    Nyx_Levski: { text: 'Levski', system: 'Nyx' },
+    Stanton1_Lorville: { text: 'Lorville', system: 'Stanton' },
+    RR_HUR_L1: { text: 'HUR-L1', system: 'Stanton' },
+    RR_HUR_LEO: { text: 'Everus Harbor', system: 'Stanton' },
+    RR_JP_NyxPyro: { text: 'Pyro Gateway', system: 'Nyx' },
+    Stanton1a_HurdynMining_HDMSLathan: { text: 'HDMS Lathan', system: 'Stanton' },
+    Nyx_TSG_QVExtractionStation_013: { text: 'QV Extraction Station', system: 'Nyx' },
+  };
+  for (const [code, want] of Object.entries(cases)) assert.deepStrictEqual(gamelog.placeFromCode(code), want, code);
+});
+
+test('Game.log: a place is matched only when it is certain, in its own system first', () => {
+  const list = [
+    { id: 'lev', name: 'Levski', system: 'Nyx' },
+    { id: 'gg', name: 'HUR-L1 Green Glade Station', system: 'Stanton' },
+    { id: 'pg-s', name: 'Pyro Gateway', system: 'Stanton' },
+    { id: 'pg-n', name: 'Pyro Gateway', system: 'Nyx' },
+    { id: 'eh', name: 'Everus Harbor', system: 'Stanton' },
+    { id: 'l2a', name: 'HUR-L2 Faithful Dream Station', system: 'Stanton' },
+    { id: 'l2b', name: 'HUR-L2 Something Else', system: 'Stanton' },
+  ];
+  const at = (code) => { const m = gamelog.matchPlace(gamelog.placeFromCode(code), list, locations); return m && m.id; };
+  assert.strictEqual(at('Nyx_Levski'), 'lev');
+  assert.strictEqual(at('RR_HUR_L1'), 'gg');
+  assert.strictEqual(at('RR_HUR_LEO'), 'eh');
+  assert.strictEqual(at('RR_JP_NyxPyro'), 'pg-n');
+  assert.strictEqual(at('RR_JP_StantonPyro'), 'pg-s');
+  assert.strictEqual(at('RR_HUR_L2'), null); // two names start with HUR-L2: not certain
+  assert.strictEqual(at('Nyx_TSG_QVExtractionStation_013'), null); // not in the list
+});
+
+test('Game.log: only hauling, courier and delivery contracts count as delivery work', () => {
+  const yes = [
+    { generator: 'LingFamilyHauling_Hauling', contract: 'HaulCargo_AToB_Interstellar_Medium_DistSpri_PartyFav_ElecEq_Souv' },
+    { generator: 'Covalex_Hauling', contract: 'HaulCargo_AToB_Nyx_Small_Medical_Intro' },
+    { generator: 'RedWind_Delivery', contract: 'Delivery_Package_Stanton' },
+    // Real, 29 Nov 2026: a courier job and two package jobs.
+    { generator: 'FTL_Courier', contract: 'FTL_Courier_Nyx_Fluorine_Rank0' },
+    { generator: 'RedWind_RecoverItem', contract: 'RedWind_RecoverPackage_Nyx_1Box_Intro' },
+    { generator: 'FTL_RecoverItem', contract: 'FTL_RecoverItem_Space_Nyx_VeryEasy' },
+  ];
+  const no = [
+    { generator: 'FFFinale_Phase1_Generator', contract: '2025Content_FFFinale_P1_HH_EliminateSpecific_Courier_M' },
+    { generator: 'CitizensForProsperity_DefendShip', contract: 'CitizensForProsperity_DefendShip_Nyx_VeryEasy' },
+    { generator: 'BountyHuntersGuild_KIllShip', contract: 'BountyHuntersGuild_Bounty_Stanton_VeryEasy_0' },
+    null,
+  ];
+  for (const info of yes) assert.ok(gamelog.isDeliveryJob(info), JSON.stringify(info));
+  for (const info of no) assert.ok(!gamelog.isDeliveryJob(info), JSON.stringify(info));
+});
+
+test('Game.log: a title read from the screen must be the contract the log accepted', () => {
+  const logged = 'Ling Family Rookie Cargo Haul - Medium Scale';
+  assert.ok(gamelog.sameTitle('Ling Family Rookie Cargo Haul - Medium Scale', logged));
+  assert.ok(gamelog.sameTitle('Linq Family Rookie Carqo Haul - Medium Scale', logged)); // two misread letters
+  assert.ok(!gamelog.sameTitle('Ling Family Rookie Cargo Haul - Small Scale', logged)); // a different contract
+  assert.ok(!gamelog.sameTitle('', logged));
+  // No title found by the parser: a mixed-case line holding it counts, the all-capitals list does not.
+  const glued = [{ text: ': WHALE = INIT RIRR LAR Ling Family Rookie Cargo Haul - Medium Scale BE Be mis WA' }];
+  assert.ok(gamelog.titleOnScreen(glued, logged, ''));
+  assert.ok(!gamelog.titleOnScreen([{ text: 'LING FAMILY ROOKIE CARGO HAUL - MEDIUM SCALE 194k' }], logged, ''));
+  // Lines with a position: the list (left third) never counts, the title area does, in capitals too.
+  const caps = 'ENTRY LVL. COURIER NEEDED IN NYX';
+  assert.ok(gamelog.titleOnScreen([{ text: 'ENTRY LVL. COURIER NEEDED IN NYX', x: 0.36, y: 0.2 }], caps, ''));
+  assert.ok(!gamelog.titleOnScreen([{ text: 'ENTRY LVL. COURIER NEEDED IN NYX 12k', x: 0.09, y: 0.27 }], caps, ''));
+  assert.ok(!gamelog.titleOnScreen([{ text: 'Ling Family Rookie Cargo Haul - Small Scale', x: 0.36, y: 0.2 }], logged, ''));
+});
+
+test('numbers in front of SCU read with I, l or O are read as digits', () => {
+  assert.strictEqual(parser.fixScuNumbers('a ship that can hold I SCU cargo containers'), 'a ship that can hold 1 SCU cargo containers');
+  assert.strictEqual(parser.fixScuNumbers('Deliver O/I2 SCU of Party Favors'), 'Deliver 0/12 SCU of Party Favors');
+  assert.strictEqual(parser.fixScuNumbers('up to l6 SCU'), 'up to 16 SCU');
+  assert.strictEqual(parser.fixScuNumbers('Deliver 0/24 SCU of Distilled Spirits'), 'Deliver 0/24 SCU of Distilled Spirits');
+  assert.strictEqual(parser.fixScuNumbers('cargo of SCU size'), 'cargo of SCU size'); // a word, not a number
+});
+
+test('a box size whose 1 was read as I is still found', () => {
+  // Covalex intro contract, 29 Nov 2026: "a ship that can hold 1 SCU cargo containers".
+  const read = require('./fixtures/windows-read-ling-family.json');
+  const lines = read.lines.map((l) => (/containers up to 8 SCU/.test(l.text) ? Object.assign({}, l, { text: l.text.replace('handling cargo containers up to 8 SCU', 'a ship that can hold I SCU cargo containers') }) : l));
+  assert.ok(lines.some((l) => /hold I SCU/.test(l.text)), 'the test line was not swapped in');
+  assert.strictEqual(parser.parse(lines).containerSize, '1');
+});
+
+// --- Packages: courier and delivery jobs with no SCU amount ----------------------------
+test('a package fits any hold, and a ship with no hold is allowed with a note', () => {
+  const noHold = Object.assign({}, tiny, { id: 'f', name: 'Fighter', cargoCapacity: 0, maxContainerSCU: null });
+  const pkg = Object.assign({}, job, { quantity: 0, containerSize: 32, lines: [{ cargo: 'Package', qty: 0, package: true, fromStationID: 'a', toStationID: 'b' }] });
+  const r = scoring.scoreContract(pkg, ctx({ candidateShips: [noHold, tiny, huge] }));
+  const of = (id) => r.shipScores.find((x) => x.shipID === id);
+  assert.ok(of('t').eligible && of('t').reasons.includes('A package: fits any hold')); // 2 SCU hold, 32 SCU box size ignored
+  assert.ok(of('f').eligible && of('f').reasons.some((x) => /room to stand/.test(x)));
+  assert.notStrictEqual(r.chosen.shipID, 'f'); // a ship with a hold is preferred
+});
+
+test('the planner carries a package without using hold space', () => {
+  const pkg = K('p', 'A', 'B', 0, 30000, { lines: [{ cargo: 'Package', qty: 0, package: true, fromStationID: 'A', toStationID: 'B' }] });
+  const box = K('b', 'A', 'B', 100, 50000, { lines: [{ cargo: 'Goods', qty: 100, fromStationID: 'A', toStationID: 'B' }] });
+  const p = planner.planForShip(planInput([pkg, box]));
+  assert.deepStrictEqual(p.contractIDs.sort(), ['b', 'p']); // the 100 SCU hold is full and the package still fits
+});
+
+test('objectives with no SCU amount are read as a package', () => {
+  const found = parser.packageObjectives(['Deliver the Package to Levski.', 'o Collect the Package from Nyx - Castra Jump Point.', 'Deliver 0/6 SCU of Medical Supplies to Levski.']);
+  assert.deepStrictEqual(found, [{ cargo: 'Package', from: 'Nyx - Castra Jump Point', to: 'Levski' }]);
+  assert.deepStrictEqual(parser.packageObjectives(['Deliver 0/6 SCU of Medical Supplies to Levski.']), []);
+});
+
+test('Game.log: courier and package jobs are told apart from SCU hauling', () => {
+  assert.ok(gamelog.isPackageJob({ generator: 'FTL_Courier', contract: 'FTL_Courier_Nyx_Fluorine_Rank0' }));
+  assert.ok(gamelog.isPackageJob({ generator: 'RedWind_RecoverItem', contract: 'RedWind_RecoverPackage_Nyx_1Box_Intro' }));
+  assert.ok(!gamelog.isPackageJob({ generator: 'Covalex_Hauling', contract: 'HaulCargo_AToB_Nyx_Small_Medical_Intro' }));
+});
+
+test('real courier reads: a delivery with no SCU, and a retrieval with its places only in the details', () => {
+  const courier = parser.parse(require('./fixtures/windows-read-ftl-courier.json').lines);
+  assert.strictEqual(courier.lines.length, 1);
+  assert.ok(courier.lines[0].package);
+  assert.strictEqual(courier.lines[0].cargo, 'Fluorine');
+  assert.strictEqual(courier.lines[0].to, 'Nyx - Pyro Jump Point');
+  const retrieval = parser.parse(require('./fixtures/windows-read-ftl-retrieval.json').lines);
+  assert.deepStrictEqual(retrieval.lines.map((l) => [l.package, l.cargo, l.from, l.to]), [[true, 'Package', 'Glaciem Ring', 'Nyx - Pyro Jump Point']]);
+  // Red Wind's wording, from the screenshot of the same day.
+  assert.deepStrictEqual(parser.courierDetails('We need a resilient new hire to head to a location in the Glaciem Ring, recover the package abandoned by a former employee, and finish the delivery. PACKAGES TO RECOVER · 1x Medical Supplies DROP OFF LOCATION · Deliver to the freight elevator at Nyx - Castra Jump Point If you are able to handle this contract'),
+    { from: 'Glaciem Ring', to: 'Nyx - Castra Jump Point', cargo: 'Medical Supplies' });
+});
+
+test('a place name with 8 read as B is still matched', () => {
+  // Real read, 29 Nov 2026: "Riker Memorial Spaceport in ArealB" in one row, "Area18" in the other three.
+  const list = [
+    { id: 'a18', name: 'Area18', type: 'LandingZone', system: 'Stanton' },
+    { id: 'arc', name: 'ArcCorp', type: 'Planet', system: 'Stanton' },
+    { id: 'lev', name: 'Levski', type: 'LandingZone', system: 'Nyx' },
+  ];
+  for (const text of ['Riker Memorial Spaceport in ArealB', 'Riker Memorial Spaceport in Area18']) {
+    const m = locations.matchLocation(text, list);
+    assert.strictEqual(m && m.location.id, 'a18', text);
+  }
+});
+
+test('Game.log: abandoning a contract in 4.10 (PlayerLeft) and MissionEnded lines end it', () => {
+  const events = gamelog.parseLines([
+    '<2026-11-29T04:38:53.602Z> [Notice] <PlayerLeft> Received PlayerLeft push message for: mission_id 77adbdd5-707e-4e3c-b6c2-9078818ff865 - player_id 344402062420 [Team_GameServices][Missions]',
+    '<2025-10-13T23:40:13.118Z> [Notice] <MissionEnded> Received MissionEnded push message for: mission_id 9d0f7b4f-b934-45f1-8c3c-cbe8b62a05b4 - mission_state MISSION_STATE_COMPLETED [Team_GameServices][Missions]',
+    '<2025-10-13T23:40:13.118Z> [Notice] <MissionEnded> Received MissionEnded push message for: mission_id 9d0f7b4f-b934-45f1-8c3c-cbe8b62a05b5 - mission_state MISSION_STATE_FAILED [Team_GameServices][Missions]',
+  ]);
+  assert.deepStrictEqual(events.map((e) => [e.type, e.missionId.slice(0, 8), e.result]), [['ended', '77adbdd5', 'abandoned'], ['ended', '9d0f7b4f', 'complete'], ['ended', '9d0f7b4f', 'failed']]);
+});
+
+test('real reads, 29 Nov 2026: Red Wind courier wording, and the Covalex box size read as its own piece', () => {
+  const redWind = parser.parse(require('./fixtures/windows-read-redwind-courier.json').lines);
+  assert.deepStrictEqual(redWind.lines.map((l) => [l.package, l.cargo, l.from, l.to]), [[true, 'Corundum', 'Keeger Belt', 'Levski']]);
+  const covalex = parser.parse(require('./fixtures/windows-read-covalex-intro.json').lines);
+  assert.strictEqual(covalex.containerSize, '1');
+  assert.deepStrictEqual(covalex.lines.map((l) => [l.qty, l.cargo]), [[6, 'Medical Supplies']]);
+});
+
+test('a courier pick up that wraps onto a second line is read whole', () => {
+  // Real read, 29 Nov 2026: "Collect Fluorine from People's Service Station" / "Theta in the Keeger Belt."
+  const d = parser.parse(require('./fixtures/windows-read-ftl-courier-wrapped.json').lines);
+  assert.deepStrictEqual(d.lines.map((l) => [l.package, l.cargo, l.from, l.to]), [[true, 'Fluorine', "People's Service Station Theta in the Keeger Belt", "People's Service Station Alpha"]]);
+});
+
+test('a region (Keeger Belt, Glaciem Ring) stands in as a known place inside it, but a named place wins', () => {
+  const L = [
+    { id: 'a', name: "People's Service Station Alpha", type: 'Manmade', system: 'Nyx' },
+    { id: 'b', name: "People's Service Station Lambda", type: 'Manmade', system: 'Nyx' },
+    { id: 'l', name: 'Levski', type: 'Manmade', system: 'Nyx' },
+  ];
+  const m = (t) => { const r = locations.matchLocation(t, L); return r && [r.location.id, r.how]; };
+  assert.deepStrictEqual(m('Keeger Belt'), ['a', 'region']);
+  assert.deepStrictEqual(m('a wreck site in the Keeger Belt'), ['a', 'region']);
+  assert.deepStrictEqual(m('Glaciem Ring'), ['l', 'region']);
+  assert.deepStrictEqual(m("People's Service Station Lambda in the Keeger Belt"), ['b', 'exact']);
+});
+
+test('ship names from the catalogue find their cargo grid, editions included', () => {
+  const g = (name, scu) => { const r = cargoGrids.findGrid(name, cargoGridData, scu); return r && r.name; };
+  assert.strictEqual(g('C2 Hercules Starlifter'), 'Crusader C2 Hercules Starlifter');
+  assert.strictEqual(g('MISC Hull C'), 'MISC Hull C');
+  assert.strictEqual(g('Liberator'), 'Anvil Liberator'); // the 400 SCU carrier, not the Valkyrie Liberator Edition
+  assert.strictEqual(g('Caterpillar Pirate'), 'Drake Caterpillar');
+  assert.strictEqual(g('Reclaimer 2949 Best In Show Edition'), 'Aegis Reclaimer');
+  assert.strictEqual(g('600i', 44), 'Origin 600i Explorer');
+  assert.strictEqual(g('Hyun'), 'Gatac Hyūn');
+  assert.strictEqual(g('Hull D'), 'MISC Hull-D');
+  assert.strictEqual(g('UTV'), null);
+});
+
+test('loads split into the largest boxes allowed', () => {
+  assert.deepStrictEqual(cargoGrids.splitBoxes(24, 2), Array(12).fill(2));
+  assert.deepStrictEqual(cargoGrids.splitBoxes(3, 2), [2, 1]);
+  assert.deepStrictEqual(cargoGrids.splitBoxes(40, 32, [1, 2, 4, 8, 16]), [16, 16, 8]);
+  assert.deepStrictEqual(cargoGrids.splitBoxes(0, 4), []);
+});
+
+// True when a box is in front of b (between it and the exit) or on top of it.
+function inWayOf(o, b) {
+  if (o === b || o.grid !== b.grid) return false;
+  const g = b.gridRef;
+  const overX = o.x < b.x + b.w && b.x < o.x + o.w;
+  const overY = o.y < b.y + b.h && b.y < o.y + o.h;
+  const overZ = o.z < b.z + b.l && b.z < o.z + o.l;
+  if (overX && overZ && o.y >= b.y + b.h) return true;
+  if (g.axis === 'x') return overY && overZ && (g.dir > 0 ? o.x >= b.x + b.w : o.x + o.w <= b.x);
+  return overX && overY && (g.dir > 0 ? o.z >= b.z + b.l : o.z + o.l <= b.z);
+}
+// Checks a packed run: at every stop, nothing that stays aboard is in the way of a box
+// coming off, and nothing already aboard is in the way of a box going on.
+function noDigging(packed) {
+  packed.stops.forEach((st, i) => {
+    const staying = st.aboard.filter((b) => b.loadedAt < i);
+    for (const b of st.unloaded) assert.ok(!st.aboard.concat(st.unloaded).some((o) => o.leavesAt > i && o.loadedAt < i && inWayOf(o, b)), 'something in the way of unloading at stop ' + (i + 1));
+    for (const b of st.loaded) assert.ok(!staying.some((o) => inWayOf(o, b)), 'something in the way of loading at stop ' + (i + 1));
+  });
+}
+
+test('the hold is packed so no box is ever in the way of another', () => {
+  // One grid 2 wide, 1 high, 4 long, cargo leaves by the +z face.
+  const record = { name: 'Test', scu: 8, sizes: null, grids: [[0, 0, 0, 2, 1, 4, 0, 'z', 1]] };
+  const plan = { lines: [{ cargo: 'Late', qty: 4 }, { cargo: 'Early', qty: 4 }], steps: [{ load: [0, 1], unload: [] }, { load: [], unload: [1] }, { load: [], unload: [0] }] };
+  const packed = cargoGrids.pack(plan, record, () => 1);
+  const first = packed.stops[0];
+  assert.strictEqual(first.aboard.length, 8);
+  noDigging(packed);
+  assert.strictEqual(packed.stops[1].unloaded.length, 4);
+  // A pickup later in the run that comes off last gets room kept for it: here a lane
+  // of its own, so nothing is ever in its way and nothing has to be moved.
+  const later = { lines: plan.lines, steps: [{ load: [0], unload: [] }, { load: [1], unload: [] }, { load: [], unload: [0] }, { load: [], unload: [1] }] };
+  const kept = cargoGrids.pack(later, record, () => 1);
+  assert.strictEqual(kept.lost, 0);
+  noDigging(kept);
+  for (const line of [0, 1]) assert.strictEqual(new Set(kept.stops[1].aboard.filter((b) => b.line === line).map((b) => b.x)).size, 1, 'line ' + line + ' in one lane');
+});
+
+test('boxes that do not fit are reported, not drawn somewhere wrong', () => {
+  const record = { name: 'Tiny', scu: 2, sizes: null, grids: [[0, 0, 0, 1, 1, 2, 0, '', 0]] };
+  const plan = { lines: [{ cargo: 'A', qty: 4 }], steps: [{ load: [0], unload: [] }, { load: [], unload: [0] }] };
+  const packed = cargoGrids.pack(plan, record, () => 1);
+  assert.strictEqual(packed.stops[0].aboard.length, 2);
+  assert.strictEqual(packed.stops[0].offGrid.length, 2);
+  assert.strictEqual(packed.stops[1].offGrid.length, 0);
+});
+
+test('the hold drawing has one shape per box and marks the exit', () => {
+  const record = cargoGrids.findGrid('C2 Hercules Starlifter', cargoGridData);
+  const plan = { lines: [{ cargo: 'A', qty: 6 }], steps: [{ load: [0], unload: [] }, { load: [], unload: [0] }] };
+  const packed = cargoGrids.pack(plan, record, () => 2);
+  const svg = holdView.holdSVG(packed.grids, packed.stops[0], { colourOf: () => '#f7b41b' });
+  assert.strictEqual((svg.match(/class="hv-box hv-new"/g) || []).length, 3);
+  assert.ok(svg.includes('hv-exit'));
+  const after = holdView.holdSVG(packed.grids, packed.stops[1], { colourOf: () => '#f7b41b' });
+  assert.strictEqual((after.match(/class="hv-gone"/g) || []).length, 3);
+  assert.strictEqual(holdView.shade('#ffffff', 0.5), '#808080');
+});
+
+test('the route map draws a panel per system and names the jump between them', () => {
+  const locs = [
+    { id: 's1', name: 'Nyx', type: 'Star', system: 'nyx', x: 0, y: 0, z: 0 },
+    { id: 'p1', name: 'Nyx I', type: 'Planet', system: 'nyx', x: 5e9, y: 0, z: 0 },
+    { id: 'a', name: 'Levski', type: 'Manmade', system: 'nyx', x: -9e9, y: -11e9, z: 0 },
+    { id: 'j1', name: 'Nyx - Pyro Jump Point', type: 'Anomaly', system: 'nyx', x: 20e9, y: 20e9, z: 0 },
+    { id: 's2', name: 'Pyro', type: 'Star', system: 'pyro', x: 0, y: 0, z: 0 },
+    { id: 'j2', name: 'Pyro - Nyx Jump Point', type: 'Anomaly', system: 'pyro', x: 1e9, y: 1e9, z: 0 },
+    { id: 'j3', name: 'Pyro-Stanton Jump Point', type: 'Anomaly', system: 'pyro', x: 2e9, y: 2e9, z: 0 },
+    { id: 's3', name: 'Stanton', type: 'Star', system: 'stanton', x: 0, y: 0, z: 0 },
+    { id: 'p3', name: 'Crusader', type: 'Planet', system: 'stanton', x: -19e9, y: -2.6e9, z: 0 },
+    { id: 'o', name: 'Orison', type: 'LandingZone', system: 'stanton', x: -19.01e9, y: -2.61e9, z: 0 },
+    { id: 'g', name: 'Seraphim Station', type: 'Manmade', system: 'stanton', x: -18.99e9, y: -2.6e9, z: 0 },
+    { id: 'j4', name: 'Stanton-Pyro Jump Point', type: 'Anomaly', system: 'stanton', x: 3e9, y: 3e9, z: 0 },
+  ];
+  const jumps = [{ entryID: 'j1', exitID: 'j2' }, { entryID: 'j3', exitID: 'j4' }];
+  const byID = (id) => locs.find((l) => l.id === id);
+  const stops = [['Start', 'a', {}], ['1', 'o', { pick: true }], ['2', 'g', { pick: true, drop: true }]].map(([label, id, role]) => Object.assign({ label, name: byID(id).name, loc: byID(id) }, role));
+  const maps = routeMap.routeMaps(stops, locs, jumps, {});
+  // Nyx, then Pyro flown through on the way, then Stanton.
+  assert.deepStrictEqual(maps.systems, ['nyx', 'pyro', 'stanton']);
+  assert.ok(maps.svg[0].includes('To Pyro, then Stanton'));
+  assert.ok(maps.svg[1].includes('Passing through') && maps.svg[1].includes('From Nyx') && maps.svg[1].includes('To Stanton'));
+  assert.ok(maps.svg[2].includes('From Pyro'));
+  assert.ok(maps.svg[2].includes('rm-pick-stop') && maps.svg[2].includes('rm-both-stop'));
+  // Numbers only: no names drawn on the map.
+  assert.ok(!routeMap.routeMaps(stops, locs, jumps, { numbersOnly: true }).svg[2].includes('class="rm-name"'));
+  assert.strictEqual(routeMap.homePlanet(byID('o'), [byID('p3')]).name, 'Crusader');
+  assert.strictEqual(routeMap.homePlanet(byID('a'), [byID('p1')]), null);
+});
+
+test('short hops are shown in kilometres, not as 0 Gm', () => {
+  assert.strictEqual(scoring.formatDistance(81e6), '81,000 km');
+  assert.strictEqual(scoring.formatDistance(4.26e9), '4.3 Gm');
+});
+
+test('a small load sits by the exit, not at the far end of an empty hold', () => {
+  // A long grid, 2 wide, 1 high, 10 long, exit at the +z end.
+  const record = { name: 'Long', scu: 20, sizes: null, grids: [[0, 0, 0, 2, 1, 10, 0, 'z', 1]] };
+  const plan = { lines: [{ cargo: 'Late', qty: 2 }, { cargo: 'Early', qty: 2 }], steps: [{ load: [0, 1], unload: [] }, { load: [], unload: [1] }, { load: [], unload: [0] }] };
+  const boxes = cargoGrids.pack(plan, record, () => 1).stops[0].aboard;
+  // Two jobs with an empty cell between them: all four boxes in the last four of ten rows.
+  assert.ok(boxes.every((b) => b.z >= 6), 'all four boxes near the exit');
+  noDigging(cargoGrids.pack(plan, record, () => 1));
+});
+
+test('the load order puts what comes off last on first, and shares a step for the same drop-off', () => {
+  const record = { name: 'Bay', scu: 32, sizes: null, grids: [[0, 0, 0, 2, 2, 8, 0, 'z', -1]] };
+  const plan = { lines: [{ cargo: 'A', qty: 4 }, { cargo: 'B', qty: 4 }, { cargo: 'C', qty: 4 }],
+    steps: [{ load: [0, 1, 2], unload: [] }, { load: [], unload: [0] }, { load: [], unload: [1, 2] }] };
+  const packed = cargoGrids.pack(plan, record, () => 2);
+  noDigging(packed);
+  const groups = cargoGrids.groupsOf(packed.stops[0].loadOrder);
+  assert.deepStrictEqual(groups.map((g) => [g.line, g.n]).sort(), [[0, 2], [1, 1], [2, 1]]);
+});
+
+test('a near-full C2 run with mid-route pickups loads with nothing in the way', () => {
+  // Five jobs, five stops, peak 616 of 696 SCU (the test run of 1 Dec 2026).
+  const jobs = [[240, 16, 0, 4], [160, 8, 0, 2], [120, 4, 1, 3], [96, 16, 1, 4], [64, 8, 2, 4]];
+  const steps = Array.from({ length: 5 }, () => ({ load: [], unload: [] }));
+  const lines = jobs.map(([qty, box, from, to], i) => { steps[from].load.push(i); steps[to].unload.push(i); return { qty, box, cargo: 'c' + i }; });
+  const record = cargoGrids.findGrid('C2 Hercules Starlifter', cargoGridData);
+  const packed = cargoGrids.pack({ lines, steps }, record, (i) => lines[i].box);
+  assert.strictEqual(packed.lost, 0);
+  noDigging(packed);
+  assert.strictEqual(cargoGrids.unplaced({ lines, steps }, record, (i) => lines[i].box), 0);
+});
+
+test('Nyx and Stanton are joined directly, even when the downloaded jump list misses it', () => {
+  const locs = [
+    { id: 'n', name: 'Nyx - Castra Jump Point', system: 'nyx', x: 1e9, y: 0, z: 0 },
+    { id: 'p1', name: 'Nyx - Pyro Jump Point', system: 'nyx', x: 0, y: 1e9, z: 0 },
+    { id: 's', name: 'Stanton - Magnus Jump Point', system: 'stanton', x: 2e9, y: 0, z: 0 },
+  ];
+  const fromDownload = [{ entryID: 'p1', exitID: 'x', entrySystem: 'nyx', exitSystem: 'pyro' }];
+  const all = locations.withKnownJumps(fromDownload, locs);
+  assert.strictEqual(all.length, 2);
+  assert.deepStrictEqual([all[1].entryID, all[1].exitID], ['n', 's']);
+  // Not added twice when the download already has it.
+  assert.strictEqual(locations.withKnownJumps(all, locs).length, 2);
+  // The legend says where the Castra-named gate goes.
+  assert.strictEqual(routeMap.areaOf(locs[0], locs, all), 'Jump point to Stanton');
+});
+
+test('jobs are kept apart by an empty cell when there is room, and the gap goes when there is not', () => {
+  const record = { name: 'Bay', scu: 40, sizes: null, grids: [[0, 0, 0, 4, 1, 10, 0, 'z', 1]] };
+  const plan = { lines: [{ cargo: 'A', qty: 6, contractID: 'one' }, { cargo: 'B', qty: 6, contractID: 'two' }, { cargo: 'C', qty: 4, contractID: 'two' }],
+    steps: [{ load: [0, 1, 2], unload: [] }, { load: [], unload: [0] }, { load: [], unload: [1, 2] }] };
+  const roomy = cargoGrids.pack(plan, record, () => 1);
+  noDigging(roomy);
+  assert.strictEqual(roomy.gaps, true);
+  assert.deepStrictEqual(roomy.stops[0].touching, []);
+  // Two loads of the same job may touch; it is one job.
+  // Full hold: no room for a gap, so it is dropped and the touch is reported.
+  const full = { lines: [{ cargo: 'A', qty: 20, contractID: 'one' }, { cargo: 'B', qty: 20, contractID: 'two' }], steps: [{ load: [0, 1], unload: [] }, { load: [], unload: [0] }, { load: [], unload: [1] }] };
+  const tight = cargoGrids.pack(full, record, () => 1);
+  assert.strictEqual(tight.lost, 0);
+  assert.strictEqual(tight.gaps, false);
+  assert.deepStrictEqual(tight.stops[0].touching, [['one', 'two']]);
+});
+
+test('cargo that comes off first sits at the ramp, even in a lane of its own', () => {
+  // A bay 6 wide, 1 high, 9 long, ramp at the low z end. Two jobs: one stays to the end, one comes off at the next stop.
+  const record = { name: 'Bay', scu: 54, sizes: null, grids: [[0, 0, 0, 6, 1, 9, 0, 'z', -1]] };
+  const plan = { lines: [{ cargo: 'Long', qty: 8, contractID: 'L' }, { cargo: 'Soon', qty: 3, contractID: 'S' }],
+    steps: [{ load: [0], unload: [] }, { load: [1], unload: [] }, { load: [], unload: [1] }, { load: [], unload: [0] }] };
+  const packed = cargoGrids.pack(plan, record, () => 1);
+  noDigging(packed);
+  const soon = packed.stops[1].aboard.filter((b) => b.line === 1);
+  assert.strictEqual(Math.min(...soon.map((b) => b.z)), 0, 'the first box off is right at the ramp');
+  assert.deepStrictEqual(packed.stops[1].touching, []);
+});
+
+test('Hull bays sit on a frame round the spine: stacked outwards, reached from outside, no ramp', () => {
+  const record = cargoGrids.findGrid('MISC Hull C', cargoGridData);
+  assert.strictEqual(record.outside, true);
+  const grids = cargoGrids.makeGrids(record);
+  // Down points at the spine: the bay below it hangs down, the side bays point outwards.
+  assert.deepStrictEqual(grids.slice(0, 4).map((g) => g.floor), ['y+', 'x+', 'x-', 'y-']);
+  assert.ok(grids.every((g) => g.exit === 'outside' && !g.known));
+  // A side bay 6 deep outwards from the spine, 8 along it.
+  assert.deepStrictEqual([grids[1].w, grids[1].h, grids[1].l], [8, 6, 12]);
+  // Turned back into the ship: the layer against the spine is next to it.
+  assert.deepStrictEqual(grids[1].toShip({ x: 0, y: 0, z: 0, w: 1, h: 1, l: 1 }), { x: 5, y: 0, z: 0, w: 1, h: 1, l: 1 });
+  assert.deepStrictEqual(grids[0].toShip({ x: 0, y: 0, z: 0, w: 1, h: 1, l: 1 }).y, 11);
+  // A load that stays to the end sits against the spine, and what comes off sooner is outside it.
+  const plan = { lines: [{ cargo: 'Long', qty: 96, contractID: 'L' }, { cargo: 'Soon', qty: 24, contractID: 'L' }],
+    steps: [{ load: [0, 1], unload: [] }, { load: [], unload: [1] }, { load: [], unload: [0] }] };
+  const packed = cargoGrids.pack(plan, record, () => 2);
+  assert.strictEqual(packed.lost, 0);
+  const stay = packed.stops[0].aboard.filter((b) => b.line === 0);
+  const soon = packed.stops[0].aboard.filter((b) => b.line === 1);
+  for (const s of soon) for (const b of stay) {
+    if (s.grid !== b.grid) continue;
+    const overX = s.x < b.x + b.w && b.x < s.x + s.w, overZ = s.z < b.z + b.l && b.z < s.z + s.l;
+    assert.ok(!(overX && overZ && b.y >= s.y + s.h), 'nothing staying sits outside a box that comes off sooner');
+  }
+  assert.deepStrictEqual(packed.stops[0].exits, ['outside']);
+  // Hull A and B: the same frame.
+  assert.ok(cargoGrids.makeGrids(cargoGrids.findGrid('MISC Hull A', cargoGridData)).every((g) => g.top));
+});
+
+test('Starfarer side bays open onto the centre bay, so all its cargo goes out by the tail', () => {
+  const record = cargoGrids.findGrid('MISC Starfarer', cargoGridData);
+  const grids = cargoGrids.makeGrids(record);
+  assert.deepStrictEqual(grids.map((g) => g.exit), ['tail', 'tail', 'tail', 'tail', 'tail']);
+  assert.ok(grids.slice(1).every((g) => g.via === grids[0]));
+  // Only the side bay (one bay 2 x 2 x 2 plus a 2 x 1 x 1 way into a 2 x 1 x 3 centre): a box in it
+  // that comes off last keeps the way across the centre clear when it moves.
+  const small = { name: 'Two bays', scu: 14, sizes: null, grids: [[0, 0, 0, 2, 1, 3, 0, 'z', 1], [-3, 0, 0, 2, 1, 2, 0, 'x', 1]] };
+  const g2 = cargoGrids.makeGrids(small);
+  assert.strictEqual(g2[1].via, g2[0]);
+  const plan = { lines: [{ cargo: 'Side', qty: 6, contractID: 'S' }, { cargo: 'Mid', qty: 2, contractID: 'M' }],
+    steps: [{ load: [0], unload: [] }, { load: [1], unload: [] }, { load: [], unload: [1] }, { load: [], unload: [0] }] };
+  // 8 SCU in 10 cells: the side bay has to be used.
+  const packed = cargoGrids.pack(plan, small, () => 1);
+  assert.strictEqual(packed.lost, 0);
+  assert.ok(packed.stops[1].aboard.some((b) => b.gridRef.via), 'the side bay is used');
+  for (const st of packed.stops) {
+    for (const b of st.aboard.filter((x) => x.gridRef.via)) {
+      for (const o of st.aboard.filter((x) => x.gridRef === b.gridRef.via)) {
+        const across = (b.path || []).some((p) => o.x < p[1] && p[0] < o.x + o.w && o.z < p[5] && p[4] < o.z + o.l);
+        const moving = [b.loadedAt, b.leavesAt].some((t) => o.loadedAt < t && t < o.leavesAt);
+        assert.ok(!(across && moving), 'nothing in the centre is across the way out of a side box when it moves');
+      }
+    }
+  }
+});
+
+test('Packing uses the real crates when they are known', () => {
+  const record = cargoGrids.findGrid('C2 Hercules Starlifter', cargoGridData);
+  const plan = { lines: [{ cargo: 'Organics', qty: 27, contractID: 'L' }], steps: [{ load: [0], unload: [] }, { load: [], unload: [0] }] };
+  const packed = cargoGrids.pack(plan, record, () => new Array(12).fill(2).concat([1, 1, 1]));
+  const sizes = packed.stops[0].aboard.map((b) => b.size).sort((a, b) => b - a);
+  assert.deepStrictEqual(sizes, new Array(12).fill(2).concat([1, 1, 1]));
+});
+
+test('A long title the game cuts short still counts as the accepted contract', () => {
+  const gl = require('../src/core/gamelog.js');
+  assert.strictEqual(gl.titleOnScreen([], 'Rookie Hauler Needed for Large Shipment', 'Rookie Hauler Needed for Large Shi'), true);
+  assert.strictEqual(gl.titleOnScreen([], 'Ling Family Rookie Cargo Haul - Small Scale', 'Ling Family Rookie Cargo Haul - Småus'), true);
+  assert.strictEqual(gl.titleOnScreen([], 'Ling Family Rookie Cargo Haul - Medium Scale', 'Ling Family Rookie Cargo Haul - Sm'), false);
+  assert.strictEqual(gl.titleOnScreen([], 'Ling Family Rookie Cargo Haul - Small Scale', 'Ling Family Rookie'), false);
+});
+
+test('A title read in broken pieces still counts, but only for its own contract', () => {
+  const gl = require('../src/core/gamelog.js');
+  const lines = [{ text: 'Rookie H', x: 0.430, y: 0.201, w: 0.03, h: 0.015 }, { text: 'eeded for Direct Bulk Shipment', x: 0.477, y: 0.2015, w: 0.09, h: 0.015 }];
+  assert.strictEqual(gl.titleOnScreen(lines, 'Rookie Hauler Needed for Direct Bulk Shipment', 'eeded for Direct Bulk Shipment'), true);
+  assert.strictEqual(gl.titleOnScreen(lines, 'Rookie Hauler Needed for Large Shipment', 'eeded for Direct Bulk Shipment'), false);
+  assert.strictEqual(gl.titleOnScreen(lines, 'Rookie Hauler Needed for Medium Shipment', 'eeded for Direct Bulk Shipment'), false);
+  assert.strictEqual(gl.titleOnScreen([], 'Ling Family Rookie Cargo Haul - Medium Scale', 'Ling Family Rookie Cargo Haul - Small'), false);
+});
+
+test('A short code misread by one look-alike letter still finds the place: HOMS-Thedus', () => {
+  const locs = [
+    { id: 'H0', name: 'Hurston', type: 'Planet', system: 'stanton', x: 0, y: 0, z: 0 },
+    { id: 'H1', name: 'HDMS-Thedus', type: 'Outpost', system: 'stanton', parentID: 'H0', x: 0, y: 0, z: 0 },
+    { id: 'H2', name: 'HDMS-Edmond', type: 'Outpost', system: 'stanton', parentID: 'H0', x: 0, y: 0, z: 0 },
+  ];
+  const name = (t) => { const m = locations.matchLocation(t, locs); return m ? m.location.name : null; };
+  assert.strictEqual(name('Freight elevator at HOMS-Thedus on Hurston'), 'HDMS-Thedus');
+  assert.strictEqual(name('HOMS-Thedus'), 'HDMS-Thedus');
+  assert.strictEqual(name('HUMS-Thedus on Hurston') === 'HDMS-Edmond', false);
 });
 
 console.log('\n' + passed + ' passed');

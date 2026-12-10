@@ -25,3 +25,7 @@ _before_*/
 checks/screenshots/*.png
 checks/screenshots/*.jpg
 ocr-trial/
+
+# Installers made by build-installer.bat
+dist/
+checks/kiosk/

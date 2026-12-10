@@ -1,6 +1,6 @@
 {
   "name": "citizen-ship",
-  "version": "0.1.0",
+  "version": "0.3.33",
   "description": "Citizen Ship: a Star Citizen companion. Hauling planner first. Runs on Mac and Windows, works offline.",
   "main": "main.js",
   "private": true,
@@ -10,14 +10,49 @@
     "build-ocr": "node scripts/build-ocr.js",
     "postinstall": "node scripts/postinstall.js",
     "check-offline": "node scripts/check-offline.js",
-    "fetch-reference": "node scripts/fetch-reference.js"
+    "fetch-reference": "node scripts/fetch-reference.js",
+    "dist": "electron-builder --win nsis --publish never"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
-    "electron": "^45.4.1"
+    "electron": "^45.4.1",
+    "electron-builder": "^25.1.8"
   },
-  "productName": "Citizen Ship"
+  "productName": "Citizen Ship",
+  "build": {
+    "appId": "com.caselat.citizenship",
+    "productName": "Citizen Ship",
+    "asar": false,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "**/*",
+      "!checks/**",
+      "!test/**",
+      "!scripts/**",
+      "!reference/**",
+      "!ocr-trial/**",
+      "!dist/**",
+      "!*.md",
+      "!*.bat",
+      "!.clinerules",
+      "!_before_*/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Citizen Ship",
+      "artifactName": "Citizen-Ship-Setup-${version}.${ext}"
+    }
+  }
 }

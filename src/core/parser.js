@@ -137,8 +137,80 @@
     return { pickup: pool.filter((p) => p.kind === 'pickup').map((p) => p.name), dropoff: pool.filter((p) => p.kind === 'dropoff').map((p) => p.name) };
   }
 
+  // Numbers in front of "SCU" are often misread: 1 as I, l or |, and 0 as O ("hold I SCU",
+  // "Deliver O/I2 SCU"). A run of digits and those look-alikes right before SCU is read as the number.
+  // A word that only happens to sit before SCU ("of SCU") is left alone: it must hold a digit or be a lone I/l/|.
+  function fixScuNumbers(text) {
+    return String(text).replace(/(^|[^A-Za-z0-9])([0-9Il|Oo]+(?:\s*\/\s*[0-9Il|Oo]+)?)(\s*SCU\b)/g, (all, before, number, after) => {
+      if (!/\d/.test(number) && !/^[Il|]$/.test(number)) return all;
+      return before + number.replace(/[Il|]/g, '1').replace(/[Oo]/g, '0') + after;
+    });
+  }
+
+  // Courier and retrieval jobs say where to go in the details, in sentences seen on real contracts (29 Nov 2026):
+  //   "PICKUP LOCATION - Need a courier dispatched to a location in the Glaciem Ring to retrieve a package ..."
+  //   "... to head to a location in the Glaciem Ring, recover the package abandoned ..."
+  //   "DROPOFF LOCATION - Package will need to be delivered to the freight elevator at Nyx - Pyro Jump Point."
+  //   "DROP OFF LOCATION · Deliver to the freight elevator at Nyx - Castra Jump Point"
+  //   "PACKAGES TO RECOVER · 1x Medical Supplies"
+  //   "head to a wreck site in the Keeger Belt", "Deliver to the marked drop off point at Levski"
+  // Returns { from, to, cargo }, each '' when not found.
+  function courierDetails(details) {
+    const text = String(details || '').replace(/\s+/g, ' ');
+    const end = '(?=\\.(?:\\s|$)|,|\\s+(?:to\\s+retrieve|recover|If|THREAT|TRAVEL|DROP\\s*OFF|PACKAGES?)\\b|$)';
+    // "a location in the Glaciem Ring", "a wreck site in the Keeger Belt"
+    const from = new RegExp('\\ba (?:[\\w-]+ ){0,2}?(?:location|site) in (?:the )?(.+?)' + end, 'i').exec(text);
+    // "the freight elevator at Nyx - Pyro Jump Point", "the marked drop off point at Levski"
+    const to = new RegExp('\\b(?:delivered to|Deliver to)\\s+(?:the\\s+)?(?:(?:freight elevator|(?:marked\\s+)?drop[\\s-]*off point)\\s+at\\s+)?(.+?)' + end, 'i').exec(text);
+    // "1x Medical Supplies"; the 1 is often read as l or I ("lx Corundum").
+    const cargo = /PACKAGES? TO RECOVER\W+[\dIl|]+\s*x\s+(.+?)(?=\s+DROP\s*OFF\b|\.(?:\s|$)|$)/i.exec(text);
+    const clean = (m) => (m ? m[1].replace(/[\s.]+$/, '').trim() : '');
+    return { from: clean(from), to: clean(to), cargo: clean(cargo) };
+  }
+
+  // "Deliver the Package to Levski." / "Collect Package from Nyx - Castra Jump Point." with no SCU.
+  // Returns [{ cargo, from, to }], one per delivery, each with the collection listed with it (or the only one).
+  function packageObjectives(texts) {
+    const name = (what) => {
+      const words = String(what || '').replace(/^\s*(the|a|an|your)\s+/i, '').trim();
+      return words ? words.replace(/^./, (c) => c.toUpperCase()) : 'Package';
+    };
+    const place = (text) => String(text || '').replace(/[\s.]+$/, '').trim();
+    const delivers = [];
+    const collects = [];
+    for (const text of texts) {
+      if (/\bSCU\b/i.test(text)) continue;
+      let m = /^\W*(?:[oO0]\s+)?De\w{2,5}er\s+(.+?)\s+to\s+(.+)$/i.exec(text);
+      if (m) { delivers.push({ cargo: name(m[1]), to: place(m[2]) }); continue; }
+      m = /^\W*(?:[oO0]\s+)?(?:Collect|Pick\s*up|Retrieve|Recover)\s+(.+?)\s+(?:from|at)\s+(.+)$/i.exec(text);
+      if (m) collects.push({ cargo: name(m[1]), from: place(m[2]) });
+    }
+    return delivers.map((d, i) => {
+      const same = collects.find((c) => c.cargo.toLowerCase() === d.cargo.toLowerCase());
+      const from = (same || collects[i] || collects[0] || {}).from || '';
+      return { cargo: d.cargo, from, to: d.to };
+    });
+  }
+
+  // The objectives as whole sentences. A long one wraps onto a second line ("Collect Fluorine from
+  // People's Service Station" then "Theta in the Keeger Belt.", a real read on 29 Nov 2026): inside the
+  // objectives column, a line that does not start an objective is the rest of the one above it.
+  // Without a PRIMARY OBJECTIVES heading, every line is taken as it is.
+  function objectiveTexts(lines) {
+    const heading = lines.find((l) => /PRIMARY\s+OBJECTIVES/i.test(l.text));
+    if (!heading) return lines.map((l) => l.text);
+    const starts = (text) => /^\W*(?:[oO0]\s+)?(De\w{2,5}er|Collect|Pick\s*up|Retrieve|Recover|Go\s+to)\b/i.test(text);
+    const out = [];
+    for (const line of lines) {
+      if (line.x < heading.x - 0.02 || line.y <= heading.y) continue;
+      if (starts(line.text)) out.push(line.text);
+      else if (out.length && !/[.!?]$/.test(out[out.length - 1].trim())) out[out.length - 1] += ' ' + line.text.trim();
+    }
+    return out;
+  }
+
   function parse(rawLines) {
-    const lines = readingOrder(rawLines.filter((l) => l && typeof l.text === 'string' && l.text.trim()));
+    const lines = readingOrder(rawLines.filter((l) => l && typeof l.text === 'string' && l.text.trim()).map((l) => Object.assign({}, l, { text: fixScuNumbers(l.text) })));
     const warnings = [];
     
     // Variables for origin/destination
@@ -194,7 +266,8 @@
     const rewardText = valueForLabel('reward', lines, (text) => /\d/.test(text));
     if (rewardText) {
       draft.credits = rewardText.replace(/\D/g, '');
-      if (!/^\D{0,3}(\d{1,3}(,\d{3})*|\d+)\D?$/.test(rewardText.trim())) {
+      // Windows reads the thousands comma as a full stop ("194.500"); credits have no decimals.
+      if (!/^\D{0,3}(\d{1,3}([,.]\d{3})*|\d+)\D?$/.test(rewardText.trim())) {
         warnings.push('Reward may be misread (read as "' + rewardText + '"). Check credits.');
       }
     }
@@ -435,6 +508,22 @@
       return { cargo: d.cargo, qty: left, from: tidyLocation(pick ? pick.location : draft.origin), to: tidyLocation(drop.location) };
     });
     draft.lines = allLines.filter((l) => l.qty !== 0);
+    // No SCU loads at all: a courier or package job ("Deliver the package to Levski", "Collect the
+    // package from ..."). A package is a box or item that needs no hold space, so it gets no amount.
+    if (!allLines.length) {
+      // Only the details column itself: the contract list to its left holds other titles and timers.
+      const column = detailsHeading ? detailLines.filter((l) => l.x >= detailsHeading.x - 0.02) : detailLines;
+      const courier = courierDetails(column.map((l) => l.text).join(' '));
+      let packages = packageObjectives(objectiveTexts(lines));
+      // Retrieval jobs list only "Go to Glaciem Ring" as an objective: the places are in the details.
+      if (!packages.length && (courier.from || courier.to)) packages = [{ cargo: courier.cargo || 'Package', from: courier.from, to: courier.to }];
+      if (packages.length) {
+        draft.lines = packages.map((p) => ({ cargo: p.cargo, qty: null, package: true, from: tidyLocation(p.from || courier.from || draft.origin), to: tidyLocation(p.to || courier.to || draft.destination) }));
+        if (!draft.origin) draft.origin = draft.lines[0].from;
+        if (!draft.destination) draft.destination = draft.lines[0].to;
+        warnings.push('No SCU amount, so this is read as a package: it needs no hold space.');
+      }
+    }
     const finished = allLines.length - draft.lines.length;
     if (finished && draft.lines.length) warnings.push(finished + ' of ' + allLines.length + ' loads are already delivered and were left out.');
     if (finished && !draft.lines.length) {
@@ -460,7 +549,9 @@
     if (!draft.origin) warnings.push('Pick up not found.');
     if (!draft.destination) warnings.push('Drop off not found.');
 
-    const cs = details.match(/(\d+)\s*SCU\s+cargo\s+containers/i) || details.match(/containers\s+(\d+)\s*SCU/i) || details.match(/(\d+)\s*SCU\s+or\s+smaller/i) ||
+    // Covalex: "a ship that can hold 1 SCU cargo containers". The "1 SCU" link is read as its own piece,
+    // can be taken for a paragraph end ("1 SCU. cargo containers") or land earlier in the sentence.
+    const cs = details.match(/(\d+)\s*SCU\.?\s+cargo\s+containers/i) || details.match(/(\d+)\s*SCU\b[^?]{0,120}?\bcan hold\s+cargo\s+containers/i) || details.match(/containers\s+(\d+)\s*SCU/i) || details.match(/(\d+)\s*SCU\s+or\s+smaller/i) ||
       // "handling cargo containers up to 8 SCU" (a real contract, 28 Nov 2026)
       details.match(/containers\s+up\s+to\s+(\d+)\s*SCU/i);
     if (cs) draft.containerSize = cs[1];
@@ -469,7 +560,7 @@
     return draft;
   }
 
-  const api = { parse, readingOrder, valueForLabel, locationName, tidyLocation, locationSections, sortLocations };
+  const api = { fixScuNumbers, packageObjectives, courierDetails, parse, readingOrder, valueForLabel, locationName, tidyLocation, locationSections, sortLocations };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.parser = api;

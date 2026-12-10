@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { scoring, catalogue, parser, locations, planner, missions, glyphs, loadout } = window.HC;
+  const { scoring, catalogue, parser, locations, planner, missions, glyphs, loadout, gamelog, cargoGrids, holdView, routeMap } = window.HC;
   const api = window.hc;
 
   const STATUSES = ['available', 'accepted', 'traveling', 'docked', 'loading', 'inTransit', 'unloading', 'completed', 'abandoned'];
@@ -59,7 +59,18 @@
     minutesHangarStop: 0, // a stop that needs a hangar or pad landing
     planStyle: 'balanced', // 'best' | 'balanced' | 'everything'
     defaultStatus: 'available', // status given to newly read contracts
+    // Star Citizen's Game.log, followed while the app is open (see core/gamelog.js). Read only.
+    gameLogOn: true,
+    gameLogPath: '', // '' = the standard place in the game's LIVE folder
+    autoCapture: true, // read the screen when the log shows a hauling contract accepted
+    liveView: true, // keep a live view of the game window open while it runs (instant captures); off: opened at each accept
+    captureSound: true, // a short sound when an accepted contract's screen is captured, and a low one when that fails
+    dismissedMissions: [], // game contracts you cleared or dismissed from the "not in the app yet" note (mission IDs)
+    hereFrom: '', // 'log' when "where I am" was last set from the game log, 'you' when you chose it
     ground: 'light', // 'light' | 'dark'
+    debug: false, // debug mode: keeps every read and its screenshot, and shows the Debug report button
+    keepGameFocus: false, // clicks on the app leave the game focused (sound keeps playing); typing into the app is off
+    size: 'normal', // 'normal' | 'big': big zooms the whole app, for a small touch screen like a Xeneon Edge
     colours: {}, // your own colours, by what they mean: { money: '#f7b41b', ... }. Empty means the built-in palette.
     // The run in progress: a frozen copy of the plan with a tick box per action.
     run: null,
@@ -167,13 +178,29 @@
 
   // The station record for a real location, added on first use.
   function stationIDForLocation(loc) {
-    let station = state.stations.find((s) => s.locationID === loc.id);
+    let station = state.stations.find((s) => s.locationID === loc.id && !s.approximate);
     if (!station) {
       const id = state.stations.some((s) => s.id === loc.id) ? 'loc-' + loc.id : loc.id;
       station = { id, name: loc.name, locationID: loc.id, system: loc.system || '', hasExternalCargo: null, riskLevel: 0, notes: '' };
       state.stations.push(station);
     }
     return station.id;
+  }
+
+  // A region ("Keeger Belt"): its own stop, measured from a known place inside it, so travel is roughly right.
+  function regionNote(match) {
+    return 'Somewhere in the ' + match.region + '. Distance measured from ' + match.location.name + ', so it is approximate.';
+  }
+  function stationIDForRegion(match) {
+    const existing = state.stations.find((s) => s.name.toLowerCase() === match.region.toLowerCase());
+    if (existing) {
+      Object.assign(existing, { locationID: match.location.id, system: match.location.system || '', approximate: true, notes: regionNote(match) });
+      return existing.id;
+    }
+    let id = 'region-' + match.region.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    for (let n = 2; state.stations.some((s) => s.id === id); n++) id = id.replace(/-\d+$/, '') + '-' + n;
+    state.stations.push({ id, name: match.region, locationID: match.location.id, system: match.location.system || '', approximate: true, hasExternalCargo: null, riskLevel: 0, notes: regionNote(match) });
+    return id;
   }
 
   // Finds a station by name, or adds one with unverified capabilities.
@@ -184,6 +211,7 @@
     const raw = locations.cleanName(name);
     if (!raw) return 'unknown';
     const match = locations.matchLocation(raw, state.locations);
+    if (match && match.how === 'region') return stationIDForRegion(match);
     if (match) return stationIDForLocation(locations.sameNameChoice(match.location, state.locations, hereSystem()).location);
     const existing = state.stations.find((s) => s.name.toLowerCase() === raw.toLowerCase());
     if (existing) return existing.id;
@@ -232,7 +260,9 @@
       if (!station.locationID) {
         station.name = locations.cleanName(station.name);
         const match = locations.matchLocation(station.name, state.locations);
-        if (match) {
+        if (match && match.how === 'region') {
+          Object.assign(station, { locationID: match.location.id, system: match.location.system || '', approximate: true, notes: regionNote(match) });
+        } else if (match) {
           station.locationID = match.location.id;
           station.name = match.location.name;
           station.system = match.location.system || '';
@@ -240,7 +270,7 @@
         }
       }
       const twin = state.stations.find(
-        (other) => other !== station && ((station.locationID && other.locationID === station.locationID) || other.name.toLowerCase() === station.name.toLowerCase())
+        (other) => other !== station && ((station.locationID && !station.approximate && !other.approximate && other.locationID === station.locationID) || other.name.toLowerCase() === station.name.toLowerCase())
       );
       if (twin) mergeStation(station.id, twin.id);
     }
@@ -257,7 +287,7 @@
     const to = state.stations.find((s) => s.id === toStationID);
     let result = null;
     if (from && to && from.locationID && to.locationID) {
-      result = from.locationID === to.locationID ? { distance: 0, jumps: 0 } : locations.distanceBetween(from.locationID, to.locationID, state.locations, state.jumps);
+      result = from.locationID === to.locationID ? { distance: 0, jumps: 0 } : locations.distanceBetween(from.locationID, to.locationID, state.locations, allJumps());
     }
     distanceCache.set(key, result);
     return result;
@@ -309,8 +339,13 @@
   function cargoLines(contract) {
     const lines = planner.cargoRows(contract);
     if (lines.length < 2) return [];
-    return lines.map((l) => ({ cargo: l.cargo || '?', quantity: l.qty, from: stationName(l.fromStationID), to: stationName(l.toStationID) }));
+    return lines.map((l) => ({ cargo: l.cargo || '?', quantity: l.qty, package: !!l.package, from: stationName(l.fromStationID), to: stationName(l.toStationID) }));
   }
+  // A package (box or item, no SCU amount) is shown by name, with no amount.
+  const amountText = (qty, isPackage) => (isPackage ? '' : fmt(qty) + ' SCU ');
+  const packageOnly = (contract) => Array.isArray(contract.lines) && contract.lines.length > 0 && contract.lines.every((l) => l.package);
+  // A load typed with no amount and named like a package is one: "Package", "Box", "Item".
+  const PACKAGE_NAME = /\b(package|parcel|box|item|crate)\b/i;
 
   function scoreAll() {
     const candidates = activeShips();
@@ -380,6 +415,31 @@
   const PLAN_STYLES = { best: 1, balanced: 0.5, everything: 0 };
   const MAX_PLAN_SHIPS = 15;
 
+  // The jump list with connections the download is known to miss (Nyx to Stanton).
+  let jumpCache = null;
+  function allJumps() {
+    if (!jumpCache || jumpCache.jumps !== state.jumps || jumpCache.locations !== state.locations) {
+      jumpCache = { jumps: state.jumps, locations: state.locations, all: locations.withKnownJumps(state.jumps, state.locations) };
+    }
+    return jumpCache.all;
+  }
+
+  // Can this ship carry this run with nothing ever in the way? Ships with no
+  // known grid shape are planned on SCU alone. Answers are remembered between
+  // screens, because the plan is rebuilt often and a layout takes a moment.
+  const loadChecks = new Map();
+  function loadCheck(ship, plan) {
+    const record = cargoGrids.findGrid(ship.name, null, ship.cargoCapacity);
+    if (!record) return true;
+    const boxOf = (i) => { const line = plan.lines[i]; const c = state.contracts.find((x) => x.id === line.contractID); return line.box || (c ? c.containerSize : null); };
+    const key = JSON.stringify([record.name, plan.lines.map((l, i) => [l.contractID, l.qty, l.package ? 1 : 0, boxOf(i)]), plan.steps.map((st) => [st.load, st.unload])]);
+    if (!loadChecks.has(key)) {
+      if (loadChecks.size > 500) loadChecks.clear();
+      loadChecks.set(key, cargoGrids.unplaced(plan, record, boxOf) === 0);
+    }
+    return loadChecks.get(key);
+  }
+
   function buildPlans() {
     const live = state.contracts.filter((c) => !FINISHED.has(c.status));
     let ships = activeShips().filter((s) => s.cargoCapacity > 0 && s.isSpaceship !== false && (!s.productionStatus || s.productionStatus === 'flight-ready')).map(withShipFlags);
@@ -403,6 +463,7 @@
       stationName,
       pickiness: PLAN_STYLES[state.planStyle] == null ? 0.5 : PLAN_STYLES[state.planStyle],
       maxContracts: 10,
+      loadCheck,
     });
     return { plans, live, start };
   }
@@ -419,11 +480,14 @@
       leg: step.leg,
       actions: step.unload.map((i) => ({ type: 'unload', index: i })).concat(step.load.map((i) => ({ type: 'load', index: i }))).map((a) => {
         const line = plan.lines[a.index];
-        return { type: a.type, contractID: line.contractID, cargo: line.cargo, qty: line.qty, to: stationName(line.to), done: false };
+        return Object.assign({ type: a.type, contractID: line.contractID, cargo: line.cargo, qty: line.qty, to: stationName(line.to), done: false }, line.package ? { package: true } : {});
       }),
     }));
     for (const id of plan.acceptIDs) state.contracts.find((c) => c.id === id).status = 'accepted';
-    state.run = { shipName: plan.ship.name, startedAt: new Date().toISOString(), contractIDs: plan.contractIDs.slice(), steps };
+    state.run = { shipName: plan.ship.name, startedAt: new Date().toISOString(), contractIDs: plan.contractIDs.slice(), steps, startID: state.currentLocationID,
+      // Kept so the hold can be drawn during the run, the same as in the plan.
+      lines: plan.lines.map((l) => Object.assign({ cargo: l.cargo, qty: l.qty, contractID: l.contractID, to: l.to }, l.box ? { box: l.box } : {}, l.package ? { package: true } : {})),
+      loads: plan.steps.map((st) => ({ load: st.load.slice(), unload: st.unload.slice() })) };
     state.selectedShipID = plan.ship.id;
   }
 
@@ -459,6 +523,40 @@
 
   // ---- Run: the checklist for the plan you are flying ---------------------------------
 
+  // A run as a plan again, for drawing its hold: its ship, loads and stops. Runs started
+  // before the loads were kept are rebuilt from the checklist: each load is matched to
+  // the unload of the same job, cargo and amount further on.
+  function runAsPlan(run) {
+    const ship = state.ships.find((x) => x.name === run.shipName);
+    if (!ship) return null;
+    let lines = run.lines;
+    let loads = run.loads;
+    if (!lines || !loads || loads.length !== run.steps.length) {
+      lines = [];
+      loads = run.steps.map(() => ({ load: [], unload: [] }));
+      const open = [];
+      run.steps.forEach((step, si) => {
+        for (const a of step.actions) {
+          if (a.type === 'load') {
+            const i = lines.push(Object.assign({ cargo: a.cargo, qty: a.qty, contractID: a.contractID, to: '' }, a.package ? { package: true } : {})) - 1;
+            loads[si].load.push(i);
+            open.push(i);
+          }
+        }
+      });
+      run.steps.forEach((step, si) => {
+        for (const a of step.actions.filter((x) => x.type === 'unload')) {
+          const k = open.findIndex((i) => lines[i].contractID === a.contractID && lines[i].cargo === a.cargo && lines[i].qty === a.qty && loads.findIndex((l) => l.load.includes(i)) < si);
+          if (k < 0) continue;
+          const i = open.splice(k, 1)[0];
+          lines[i].to = step.stationID;
+          loads[si].unload.push(i);
+        }
+      });
+    }
+    return { ship, lines, steps: run.steps.map((step, si) => ({ stationID: step.stationID, leg: step.leg, load: loads[si].load, unload: loads[si].unload })) };
+  }
+
   function viewRun() {
     const run = state.run;
     const progress = runProgress();
@@ -470,7 +568,7 @@
     const checks = (step, si) =>
       step.actions.map((a, ai) =>
         '<label class="check' + (a.done ? ' done' : '') + '"><input type="checkbox" data-run="' + si + ':' + ai + '"' + (a.done ? ' checked' : '') + '>' +
-        '<span class="verb">' + (a.type === 'unload' ? 'Unload' : 'Load') + '</span><span>' + esc(fmt(a.qty)) + ' SCU ' + esc(a.cargo) +
+        '<span class="verb">' + (a.type === 'unload' ? 'Unload' : 'Load') + '</span><span>' + esc(amountText(a.qty, a.package)) + esc(a.cargo) +
         ' <span class="for">' + (a.type === 'load' ? 'for ' + esc(a.to) + ', ' : '') + esc(jobTitle(a.contractID)) + '</span></span></label>'
       ).join('');
     const where = (step) => (step.leg > 0 ? esc(scoring.formatDistance(step.leg)) + ' quantum, ' : '') + (step.external ? 'external elevator' : step.needsElevator ? 'elevator not confirmed' : 'hangar landing');
@@ -486,6 +584,26 @@
         '<div class="tile red span-3 on-colour"><div class="row"><div class="label">Stop ' + (nextIndex + 1) + ' of ' + run.steps.length + ', ' + where(step) + '</div>' +
         '<button class="btn small push" data-action="run-stop" data-id="' + nextIndex + '">Tick all</button></div>' +
         '<p class="headline" style="margin:18px 0 14px">' + esc(step.stationName) + '</p>' + checks(step, nextIndex) + '</div>';
+    }
+
+    // The hold at the next stop, as in the plan: the picture, which way to land, and the order to move the loads.
+    let holdTile = '';
+    const asPlan = nextIndex >= 0 ? runAsPlan(run) : null;
+    if (asPlan) {
+      const kit = holdKit(asPlan, new Map(state.contracts.map((c) => [c.id, c])));
+      const step = asPlan.steps[nextIndex];
+      // Ticked so far at this stop, as plan lines: the checklist lists unloads then loads, each in the plan's order.
+      const acts = run.steps[nextIndex].actions;
+      const done = new Set();
+      acts.filter((a) => a.type === 'unload').forEach((a, k) => { if (a.done && step.unload[k] != null) done.add(step.unload[k]); });
+      acts.filter((a) => a.type === 'load').forEach((a, k) => { if (a.done && step.load[k] != null) done.add(step.load[k]); });
+      if (kit.packed) {
+        holdTile = '<div class="tile ink span-4 route-tile run-hold"><div class="row"><h2>Hold at stop ' + (nextIndex + 1) + '</h2>' +
+          (kit.rampNote(nextIndex) ? '<span class="ramp push">' + esc(kit.rampNote(nextIndex)) + '</span>' : '') + '</div>' +
+          '<div class="stops"><div class="stop"><div class="manifest">' + kit.holdPicture(nextIndex, done) +
+          '<div class="moves"><div><div class="col-label">Unload</div>' + kit.moveList(step.unload, false, kit.unloadGroups(nextIndex).map((g) => Object.assign({}, g, { n: 0 })), done) + '</div>' +
+          '<div><div class="col-label">Load, in this order</div>' + kit.moveList(step.load, true, kit.loadGroups(nextIndex), done) + '</div></div></div></div></div></div>';
+      }
     }
 
     const others = run.steps
@@ -506,6 +624,10 @@
       stat('', 'Done so far', progress.done + '<small>of ' + progress.total + '</small>', esc(run.shipName),
         '<div class="bar"><div style="width:' + (progress.total ? Math.round((progress.done / progress.total) * 100) : 0) + '%"></div></div>' +
         (nextIndex < 0 ? '' : '<div class="row" style="margin-top:14px"><button class="btn small" data-action="run-end">End run early</button></div>')) +
+      // The same map as the plan. A run started before the start was kept begins at its first stop.
+      routeMapTile(run.startID || (run.steps[0] && run.steps[0].stationID), run.steps.map((step) => ({ stationID: step.stationID, leg: step.leg,
+        pick: step.actions.some((a) => a.type === 'load'), drop: step.actions.some((a) => a.type === 'unload') })), nextIndex < 0 ? '' : String(nextIndex + 1)).replace('map-tile', 'map-tile run-map') +
+      holdTile +
       '</div><div class="stack section">' + others + '</div>'
     );
   }
@@ -564,10 +686,606 @@
     if (level === 'system') ui.here = { system: value, bodyID: null };
     else if (level === 'place') ui.here = { system: ui.here.system, bodyID: value.startsWith('body:') ? value.slice(5) : null };
     state.currentLocationID = loc ? stationIDForLocation(loc) : 'auto';
+    state.hereFrom = 'you';
     if (loc) confirmHere();
   }
 
+  // ---- Game.log: followed while the app is open (see core/gamelog.js) -----------------
+  // ui.log: { status: 'off' | 'looking' | 'reading' | 'missing' | 'error', path, error,
+  //           place: { text, name, time } (the last place the log named), missions: Map of
+  //           missionId -> { title, company, contract }, unmatched: [{ missionId, title }] }
+  // The log tells where you last used a terminal, and which contracts you accepted,
+  // finished, failed or dropped. Jobs are matched by title, then by the game's mission ID.
+
+  const titleKey = (title) => String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+  async function startGameLog() {
+    if (!api.gameLogStart) return;
+    if (!state.gameLogOn) {
+      await api.gameLogStop();
+      ui.log = { status: 'off', missions: new Map(), unmatched: [] };
+      return;
+    }
+    const file = state.gameLogPath || (await api.gameLogDefault());
+    ui.log = { status: file ? 'looking' : 'missing', path: file || '', missions: new Map(), unmatched: [] };
+    if (!file) return;
+    const result = await api.gameLogStart(file);
+    if (!result || !result.ok) ui.log.status = 'missing';
+  }
+
+  function logPlace(event) {
+    const place = gamelog.placeFromCode(event.code);
+    const loc = gamelog.matchPlace(place, state.locations, locations);
+    ui.log.place = { text: place ? place.text : event.code, name: loc ? loc.name : '', time: event.time };
+    if (!loc) return false;
+    // A place you chose yourself after the log's last mention stays.
+    if (state.hereFrom === 'you' && state.hereConfirmedAt && event.time && new Date(state.hereConfirmedAt) > new Date(event.time)) return false;
+    const id = stationIDForLocation(loc);
+    const changed = state.currentLocationID !== id || state.hereFrom !== 'log';
+    state.currentLocationID = id;
+    state.hereFrom = 'log';
+    confirmHere();
+    return changed;
+  }
+
+  function logAccepted(event) {
+    const info = ui.log.missions.get(event.missionId) || {};
+    info.title = event.title;
+    ui.log.missions.set(event.missionId, info);
+    if (!event.missionId) return false;
+    const acceptedAt = event.time ? new Date(event.time).getTime() : 0;
+    if (Date.now() - acceptedAt < 15000) newestAccept = Math.max(newestAccept, acceptedAt);
+    // Only delivery work is tracked; other contracts are not jobs in this app.
+    const delivery = info.contract ? gamelog.isDeliveryJob(info) : true;
+    // ui.log.unmatched holds every delivery contract open in the game this session. The note shows
+    // the ones no job is linked to, worked out when it is drawn, so a job removed later shows up again.
+    if (delivery && !ui.log.unmatched.some((u) => u.missionId === event.missionId)) ui.log.unmatched.push({ missionId: event.missionId, title: event.title });
+    if (state.contracts.some((c) => c.missionId === event.missionId)) return false;
+    const key = titleKey(event.title);
+    const same = state.contracts.filter((c) => !c.missionId && !FINISHED.has(c.status) && titleKey(c.title) === key);
+    const job = same.find((c) => c.status === 'available') || same[0];
+    if (!job) {
+      if (!delivery) return false;
+      // Accepted just now (not a replay of the log when the app opens): read the contract off the screen.
+      const fresh = event.time && Date.now() - new Date(event.time).getTime() < 15000;
+      if (fresh && state.autoCapture && info.contract && api.captureSource) queueCapture(event, info);
+      return false;
+    }
+    job.missionId = event.missionId;
+    if (job.status === 'available') job.status = 'accepted';
+    return true;
+  }
+
+  // ---- Watching the game's screen ------------------------------------------------------
+  // While auto-reading is on and the game is running, a low-rate feed of the game window
+  // stays open (the same kind of capture OBS makes; nothing touches the game). Opening a
+  // feed of a 4K window took about 3.5 s (29 Nov 2026), too slow to start at each accept.
+  //
+  // When a contract is accepted, frames are kept from 2 to 6 s after it, one a second,
+  // and no longer once the next contract is accepted (the screen then shows that one).
+  // Reading comes afterwards from the kept frames, so a slow read never makes the app miss
+  // the screen. The newest kept frame that shows the right title is used: the mobiGlas
+  // types the objectives in letter by letter, so the newest is the most complete.
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const FEED_FPS = 2;
+  // The game window is at least this wide. The Easy Anti-Cheat splash, also called
+  // Star Citizen, is 1200 wide, and text at that size cannot be read.
+  const MIN_GAME_WIDTH = 1280;
+  const GRAB_AT_MS = [2000, 3000, 4000, 5000, 6000];
+  let feed = null; // { stream, video, source, close }
+  let feedOpening = null;
+  let newestAccept = 0; // time of the newest contract accepted while the app was watching
+
+  async function openFeed(source) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: source.id, maxWidth: 7680, maxHeight: 4320, maxFrameRate: FEED_FPS } },
+    });
+    const video = document.createElement('video');
+    video.muted = true;
+    video.srcObject = stream;
+    await video.play();
+    for (let i = 0; i < 60 && !video.videoWidth; i++) await sleep(50);
+    return { stream, video, source, close: () => stream.getTracks().forEach((track) => track.stop()) };
+  }
+
+  // True when the frame is all black (the game window in fullscreen mode can come back black).
+  const probe = document.createElement('canvas');
+  function isBlack(video) {
+    probe.width = 64;
+    probe.height = 36;
+    const ctx = probe.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(video, 0, 0, 64, 36);
+    const data = ctx.getImageData(0, 0, 64, 36).data;
+    let total = 0;
+    for (let i = 0; i < data.length; i += 4) total += data[i] + data[i + 1] + data[i + 2];
+    return total / (data.length / 4) / 3 < 4;
+  }
+
+  const feedLive = () => feed && feed.stream.getVideoTracks().some((track) => track.readyState === 'live');
+  function closeFeed() {
+    if (feed) feed.close();
+    feed = null;
+  }
+  // Opens the feed on the game window if the game is running. Returns the feed, or null.
+  // check: also look again at which windows exist, and move to a better one (run every 20 s).
+  function ensureFeed(check) {
+    if (feedLive() && !check) return Promise.resolve(feed);
+    if (feedOpening) return feedOpening;
+    feedOpening = (async () => {
+      try {
+        let source = await api.captureSource(false, true);
+        // A lookup that found nothing at all (not even a screen) is tried once more.
+        if (source && !source.ok && !/not running/.test(source.error || '')) source = await api.captureSource(false, true);
+        if (!source || !source.ok) {
+          if (/not running/.test((source && source.error) || '')) closeFeed();
+          return feedLive() ? feed : null;
+        }
+        // Still on a game window that exists and is game sized: keep it.
+        if (feedLive() && feed.source.kind === 'window' && (source.ids || []).includes(feed.source.id) && feed.video.videoWidth >= MIN_GAME_WIDTH) return feed;
+        // Try each window called Star Citizen and keep the biggest that is game sized and not black.
+        let opened = null;
+        for (const id of source.ids || [source.id]) {
+          let tried = null;
+          try {
+            tried = await openFeed(Object.assign({}, source, { id }));
+          } catch (error) {
+            tried = null;
+          }
+          if (!tried) continue;
+          const good = tried.video.videoWidth >= MIN_GAME_WIDTH && !isBlack(tried.video);
+          if (good && (!opened || tried.video.videoWidth > opened.video.videoWidth)) {
+            if (opened) opened.close();
+            opened = tried;
+          } else {
+            tried.close();
+          }
+        }
+        // No game-sized window that shows a picture: either the game is still starting (only the
+        // splash is up) or it is in fullscreen mode and comes back black. Its screen is watched
+        // instead, if that is game sized; otherwise this is tried again in 20 s.
+        if (!opened) {
+          source = await api.captureSource(true, false);
+          if (source && !source.ok) source = await api.captureSource(true, false);
+          if (!source || !source.ok) return null;
+          opened = await openFeed(source);
+          if (opened.video.videoWidth < MIN_GAME_WIDTH || isBlack(opened.video)) {
+            opened.close();
+            return feedLive() ? feed : null;
+          }
+        }
+        closeFeed();
+        feed = opened;
+        return feed;
+      } catch (error) {
+        return null;
+      } finally {
+        feedOpening = null;
+      }
+    })();
+    return feedOpening;
+  }
+  // With the live view on: kept open while the game log is read and auto-reading is on. Every 20 s
+  // it is checked without any window lookup; only a view that closed, went black or shrank (the
+  // game restarted, or only the start-up splash was up) looks for the game window again.
+  // With the live view off: opened at each accept and closed once its frames are kept.
+  let capturing = 0;
+  function keepFeed() {
+    const wanted = state.gameLogOn && state.autoCapture && api.captureSource;
+    if (!wanted || (!state.liveView && !capturing)) { closeFeed(); return; }
+    if (!state.liveView) return;
+    const healthy = feedLive() && feed.video.videoWidth >= MIN_GAME_WIDTH && !isBlack(feed.video);
+    if (!healthy) ensureFeed(true);
+  }
+
+  // Sounds, made here so there are no sound files. Short square-wave blips through a filter,
+  // like a cockpit readout:
+  //   'start'    two quick blips: an accepted contract was seen, hold the screen on it
+  //   'tick'     one click a second while frames are kept, lower each time: the countdown
+  //   'captured' a rising two-tone chirp: the screen is kept, you can move on
+  //   'failed'   two low buzzes: nothing was added
+  let audio = null;
+  function blip(type, hz, at, length, level, filter, toHz) {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    const shape = audio.createBiquadFilter();
+    const start = audio.currentTime + at;
+    osc.type = type;
+    osc.frequency.setValueAtTime(hz, start);
+    if (toHz) osc.frequency.exponentialRampToValueAtTime(toHz, start + length);
+    shape.type = filter[0];
+    shape.frequency.value = filter[1];
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(level, start + 0.004);
+    gain.gain.setValueAtTime(level, start + length * 0.6);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    osc.connect(shape).connect(gain).connect(audio.destination);
+    osc.start(start);
+    osc.stop(start + length + 0.02);
+  }
+  function ping(kind, step) {
+    if (!state.captureSound) return;
+    try {
+      audio = audio || new AudioContext();
+      if (audio.state === 'suspended') audio.resume();
+      if (kind === 'start') {
+        blip('square', 1046, 0, 0.035, 0.07, ['lowpass', 3500]);
+        blip('square', 1046, 0.07, 0.035, 0.07, ['lowpass', 3500]);
+      } else if (kind === 'tick') {
+        // step counts down to 1: each tick a little lower, so you hear it running out.
+        blip('square', 1400 + 180 * (step || 1), 0, 0.018, 0.05, ['highpass', 900]);
+      } else if (kind === 'captured') {
+        blip('square', 1318, 0, 0.045, 0.08, ['lowpass', 4200]);
+        blip('square', 1975, 0.055, 0.09, 0.08, ['lowpass', 4200], 2350);
+      } else {
+        blip('sawtooth', 165, 0, 0.13, 0.12, ['lowpass', 900]);
+        blip('sawtooth', 130, 0.19, 0.2, 0.12, ['lowpass', 800]);
+      }
+    } catch (error) {
+      // No sound is fine.
+    }
+  }
+
+  // Frames for one accepted contract: one a second from 2 to 6 s after the accept, stopping
+  // when a newer contract is accepted. Each is { bitmap, afterMs }.
+  async function keepFrames(event) {
+    const acceptedAt = new Date(event.time).getTime();
+    const frames = [];
+    capturing++;
+    try {
+      const ready = await ensureFeed();
+      // Countdown: a sound and the seconds left in the status line, so you know when you can click away.
+      const lastAt = acceptedAt + GRAB_AT_MS[GRAB_AT_MS.length - 1];
+      const left = () => Math.max(1, Math.ceil((lastAt - Date.now()) / 1000));
+      if (ready) { ping('start'); setStatus('Contract accepted: keep it on screen, ' + left() + ' s'); }
+      for (const offset of ready ? GRAB_AT_MS : []) {
+        const wait = acceptedAt + offset - Date.now();
+        if (wait > 0) await sleep(wait);
+        if (newestAccept > acceptedAt && Date.now() >= newestAccept) break;
+        if (!feedLive() || isBlack(feed.video) || feed.video.videoWidth < MIN_GAME_WIDTH) continue;
+        frames.push({ bitmap: await createImageBitmap(feed.video), afterMs: Date.now() - acceptedAt, from: feed.source ? feed.source.from : '' });
+        // A tick for each second still to go; the last frame gets the "captured" chirp instead.
+        if (offset !== GRAB_AT_MS[GRAB_AT_MS.length - 1] && wait > -500) { ping('tick', left()); setStatus('Contract accepted: keep it on screen, ' + left() + ' s'); }
+      }
+    } finally {
+      capturing--;
+      if (!state.liveView && !capturing) closeFeed();
+    }
+    // A frame taken after the next accept shows that contract: dropped.
+    const kept = frames.filter((frame) => !(newestAccept > acceptedAt && acceptedAt + frame.afterMs >= newestAccept));
+    // Sound as soon as the frames are kept: the screen is no longer needed.
+    ping(kept.length ? 'captured' : 'failed');
+    if (kept.length) setStatus('Contract screen kept: you can move on. Reading it now.');
+    return kept;
+  }
+
+  async function readFrame(frame, title) {
+    const canvas = document.createElement('canvas');
+    canvas.width = frame.bitmap.width;
+    canvas.height = frame.bitmap.height;
+    canvas.getContext('2d').drawImage(frame.bitmap, 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const meta = { from: frame.from || '', liveView: !!state.liveView, width: canvas.width, height: canvas.height, frameAfterAcceptMs: frame.afterMs };
+    const result = await api.readCapture(bytes, title, meta);
+    return Object.assign(result || { ok: false }, { capture: meta });
+  }
+
+  // The Capture button: one frame of the game screen now, read like a screenshot. For when the
+  // read after an accept failed, or for an offer you want to plan before taking it.
+  async function captureNow() {
+    if (!api.captureSource || !api.readCapture) return { ok: false, error: 'Capture works in the desktop app only.' };
+    setStatus('Capturing the game screen');
+    let frame = null;
+    capturing++;
+    try {
+      if (await ensureFeed() && feedLive() && !isBlack(feed.video) && feed.video.videoWidth >= MIN_GAME_WIDTH) {
+        frame = { bitmap: await createImageBitmap(feed.video), afterMs: 0, from: feed.source ? feed.source.from : '' };
+      }
+    } finally {
+      capturing--;
+      if (!state.liveView && !capturing) closeFeed();
+    }
+    if (!frame) { ping('failed'); return { ok: false, error: 'The game screen could not be captured. Is the game running? Borderless or windowed mode works.' }; }
+    ping('captured');
+    setStatus('Reading the captured screen');
+    try {
+      return await readFrame(frame, 'button');
+    } finally {
+      frame.bitmap.close();
+    }
+  }
+
+  // One read at a time, in the order contracts were accepted. Frames are kept at once.
+  let captureChain = Promise.resolve();
+  function queueCapture(event, info) {
+    const entry = ui.log.unmatched.find((u) => u.missionId === event.missionId);
+    if (entry) entry.reading = true;
+    const frames = keepFrames(event).catch(() => []);
+    captureChain = captureChain.then(() => captureContract(event, info, frames)).catch(() => {});
+  }
+
+  async function captureContract(event, info, framesPromise) {
+    const log = ui.log;
+    const entry = log.unmatched.find((u) => u.missionId === event.missionId);
+    const done = (message) => {
+      if (entry) entry.reading = false;
+      if (message) setStatus(message);
+      if (!$('#draft-dialog').open) render();
+    };
+    const frames = await framesPromise;
+    let result = null;
+    let draft = null;
+    try {
+      if (!frames.length) return done('The game screen could not be captured for "' + event.title + '". Borderless or windowed mode works. Add it from a screenshot.');
+      // Newest first; at most three reads, spread back through the kept frames.
+      const order = frames.length <= 3 ? frames.slice().reverse() : [frames[frames.length - 1], frames[Math.floor((frames.length - 1) / 2)], frames[0]];
+      for (const frame of order) {
+        result = await readFrame(frame, event.title);
+        if (!result || !result.ok || !result.lines || !result.lines.length) continue;
+        const read = parser.parse(result.lines);
+        if (gamelog.titleOnScreen(result.lines, event.title, read.title)) { draft = read; break; }
+      }
+    } finally {
+      frames.forEach((frame) => frame.bitmap.close());
+    }
+    if (!draft) {
+      ping('failed');
+      if (result && !result.ok && result.error) return done('Could not read the accepted contract off the screen: ' + result.error + ' Open it in the game and press Capture below.');
+      return done('"' + event.title + '" was not on screen in the seconds after it was accepted, so nothing was added. Open it in the game and press Capture below.');
+    }
+    // Already added another way while this was reading.
+    if (state.contracts.some((c) => c.missionId === event.missionId)) return done('');
+    // A courier or package job the reader found no loads in: one package row, places to check.
+    if (gamelog.isPackageJob(info) && !(draft.lines && draft.lines.length)) {
+      draft.lines = [{ cargo: 'Package', qty: null, package: true, from: draft.origin || '', to: draft.destination || '' }];
+    }
+    tidyDraftLocations(draft);
+    draft.title = event.title; // the log has the exact title
+    if (!draft.faction && info.company) draft.faction = info.company;
+    const fields = contractFields(Object.assign({}, draft, { status: 'accepted' }), draft.lines);
+    state.contracts.push(Object.assign({ id: newID(), notes: 'Read from the screen when accepted in the game' }, fields, { needsReview: true, missionId: event.missionId }));
+    save();
+    done('Added "' + event.title + '" from the game, read with ' + result.engine + '. Check its loads and places.');
+  }
+
+  function logEnded(event) {
+    ui.log.unmatched = ui.log.unmatched.filter((u) => u.missionId !== event.missionId);
+    const job = event.missionId && state.contracts.find((c) => c.missionId === event.missionId);
+    if (!job) return false;
+    const status = event.result === 'complete' ? 'completed' : 'abandoned';
+    if (job.status === status) return false;
+    job.status = status;
+    job.endedInGame = event.result; // 'complete' | 'failed' | 'abandoned'
+    return true;
+  }
+
+  function onGameLog(message) {
+    if (!ui.log || !ui.log.missions) ui.log = { missions: new Map(), unmatched: [] };
+    const log = ui.log;
+    const before = log.status + '|' + (log.place ? log.place.text : '') + '|' + log.unmatched.length;
+    log.status = message.status;
+    log.path = message.path || log.path;
+    log.error = message.error || '';
+    if (message.reset) { log.missions = new Map(); log.unmatched = []; }
+    let changed = false;
+    let lastPlace = null;
+    for (const event of message.events || []) {
+      if (event.type === 'location') lastPlace = event;
+      else if (event.type === 'contractInfo') log.missions.set(event.missionId, Object.assign(log.missions.get(event.missionId) || {}, { company: event.company, contract: event.contract }));
+      else if (event.type === 'accepted') changed = logAccepted(event) || changed;
+      else if (event.type === 'ended') changed = logEnded(event) || changed;
+    }
+    if (lastPlace) { log.lastPlace = lastPlace; changed = logPlace(lastPlace) || changed; }
+    if (changed) save();
+    const after = log.status + '|' + (log.place ? log.place.text : '') + '|' + log.unmatched.length;
+    if (!changed && before === after) return;
+    // Not while you are typing or a dialog is open: the redraw would take your place. The next redraw shows it.
+    const busy = $('#draft-dialog').open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+    if (!busy) render();
+  }
+
+  // Clearing jobs, or Dismiss on the note, means you are done with every contract the game
+  // log has shown so far: none of them is listed again, also after the app is reopened.
+  function dismissOpenGameContracts() {
+    const ids = ((ui.log && ui.log.unmatched) || []).map((u) => u.missionId);
+    state.dismissedMissions = [...new Set((state.dismissedMissions || []).concat(ids))].slice(-300);
+  }
+
+
+  // Contracts accepted in game that are not jobs here yet.
+  function unmatchedNote() {
+    const dismissed = new Set(state.dismissedMissions || []);
+    const list = ((ui.log && ui.log.unmatched) || []).filter((u) => !dismissed.has(u.missionId) && !state.contracts.some((c) => c.missionId === u.missionId));
+    if (!list.length) return '';
+    const reading = list.filter((u) => u.reading);
+    const waiting = list.filter((u) => !u.reading);
+    return '<div class="tile outline" style="margin-bottom:12px">' +
+      (reading.length ? '<p class="small" style="margin:0">Reading the screen for ' + reading.map((u) => '<strong>' + esc(u.title) + '</strong>').join(', ') + '.</p>' : '') +
+      (waiting.length ? '<p class="small" style="margin:' + (reading.length ? '6px' : '0') + ' 0 0">Accepted in the game, not in the app yet: ' +
+        waiting.map((u) => '<strong>' + esc(u.title) + '</strong>').join(', ') + '. Open each in the game and press Capture below to add it. ' +
+        '<button class="btn quiet small" data-action="dismiss-unmatched">Dismiss</button></p>' : '') + '</div>';
+  }
+
+  function viewGameLog() {
+    const log = ui.log || { status: state.gameLogOn ? 'looking' : 'off' };
+    const time = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+    const lines = {
+      off: 'Off.',
+      looking: 'Looking for the file.',
+      missing: state.gameLogPath ? 'The file is not there: ' + state.gameLogPath : 'Game.log is not in the usual place. Choose it below.',
+      error: 'Could not read the file. ' + (log.error || ''),
+      reading: 'Reading ' + (log.path || 'Game.log') + '.',
+    };
+    let place = '';
+    if (log.status === 'reading' && log.place) {
+      place = log.place.name
+        ? '<li><span>Last place</span><span class="amount">' + esc(log.place.name) + (log.place.time ? ', ' + esc(time(log.place.time)) : '') + '</span></li>'
+        : '<li><span>Last place</span><span class="amount">' + esc(log.place.text) + ' (not in the location list)</span></li>';
+    }
+    const tracked = state.contracts.filter((c) => c.missionId && !FINISHED.has(c.status)).length;
+    return '<div class="tile span-4"><h2>Game log</h2>' +
+      '<p class="muted small" style="max-width:70ch">While Citizen Ship is open it reads Star Citizen\'s Game.log, to know where you are and which jobs you accept, finish or drop. It only reads the file. The log has no reputation, rewards or wallet figures.</p>' +
+      '<ul class="list"><li><span>Status</span><span class="amount">' + esc(lines[log.status] || lines.looking) + '</span></li>' + place +
+      (log.status === 'reading' ? '<li><span>Open jobs matched to the game</span><span class="amount">' + tracked + '</span></li>' : '') + '</ul>' +
+      '<div class="row" style="margin-top:14px">' +
+      (state.gameLogOn ? '<button class="btn" data-action="gamelog-pick">Choose file</button>' : '') +
+      (state.gameLogOn && state.gameLogPath ? '<button class="btn" data-action="gamelog-default">Use the usual place</button>' : '') +
+      '<button class="btn" data-action="gamelog-toggle">' + (state.gameLogOn ? 'Turn off' : 'Turn on') + '</button></div>' +
+      (state.gameLogOn ? '<label class="inline small" style="margin-top:14px"><input type="checkbox" data-action="autocapture-toggle"' + (state.autoCapture ? ' checked' : '') + '> ' +
+        'Add hauling, courier and delivery contracts as you accept them, read off the screen. Windowed or borderless.</label>' : '') +
+      (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="liveview-toggle"' + (state.liveView ? ' checked' : '') + '> ' +
+        'Live view of the game. On: capturing starts the moment you accept. Uses roughly 1 to 3% of the processor while the game runs. Off: nothing runs between accepts, but capturing can start a few seconds late. Either way, stay on the contract until the countdown ends with the rising chirp.</label>' : '') +
+      (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="capturesound-toggle"' + (state.captureSound ? ' checked' : '') + '> ' +
+        'Sounds while a contract is captured: two blips when it is seen, a tick each second as a countdown, a rising chirp when you can move on, and a low buzz if it could not be added. <button class="btn quiet small" data-action="capturesound-test">Play</button></label>' : '') + '</div>';
+  }
+
   // ---- Plan: what to take, in which ship, in what order --------------------------------
+
+  // The route on a map: where the run starts, then every stop in order. Used by the plan and,
+  // once a run has started, by the run checklist. stops: [{ stationID, leg, pick, drop }].
+  // focus: the label of the stop to show first when the route crosses systems (the next stop during a run).
+  function routeMapTile(startID, stops, focus) {
+    const placeOf = (stationID) => {
+      const st = state.stations.find((x) => x.id === stationID);
+      return st && st.locationID ? state.locations.find((l) => l.id === st.locationID) : null;
+    };
+    const roleClass = (r) => (r.pick && r.drop ? 'both' : r.pick ? 'pick' : r.drop ? 'drop' : '');
+    // The planet, belt or kind of place a stop is at, for the legend.
+    const areaOf = (loc) => routeMap.areaOf(loc, state.locations, allJumps());
+    const mapStops = [{ label: 'Start', name: stationName(startID), loc: placeOf(startID), key: startID }]
+      .concat(stops.map((step, i) => ({ label: String(i + 1), name: stationName(step.stationID), loc: placeOf(step.stationID), key: step.stationID, pick: step.pick, drop: step.drop })));
+    // Drawn at the size shown, so the text stays full size. Numbers only on the map; the legend names them.
+    // One system at a time, full size. When the route crosses systems, a button for each panel switches between them.
+    // Where you are now, from the game log or your pick: marked on the map and in the list.
+    const hereID = state.currentLocationID && state.currentLocationID !== 'auto' ? state.currentLocationID : null;
+    const maps = routeMap.routeMaps(mapStops, state.locations, allJumps(), { width: 640, height: 520, numbersOnly: true, scenery: true,
+      here: hereID, hereLoc: hereID ? placeOf(hereID) : null, hereName: hereID ? stationName(hereID) : '' });
+    if (!maps.svg.length) return '';
+    const routeKey = mapStops.map((s) => s.key).join('>');
+    const focusAt = focus ? maps.labels.findIndex((ls) => ls.includes(focus)) : -1;
+    if (!ui.mapPick || ui.mapPick.key !== routeKey || ui.mapPick.focus !== focus) ui.mapPick = { key: routeKey, focus, index: Math.max(0, focusAt) };
+    const shown = Math.min(ui.mapPick.index, maps.svg.length - 1);
+    const stopsText = (ls) => ls.map((l) => (l === 'Start' ? 'start' : l)).join(', ');
+    const tabs = maps.svg.length > 1
+      ? '<div class="seg map-tabs">' + maps.systems.map((sys, i) => '<button class="btn small-btn' + (i === shown ? ' solid' : '') + '" data-action="map-panel" data-id="' + i + '">' +
+          esc(sys.charAt(0).toUpperCase() + sys.slice(1)) + (maps.labels[i].length ? ' <span class="map-tab-stops">' + esc(stopsText(maps.labels[i])) + '</span>' : ' <span class="map-tab-stops">passing through</span>') + '</button>').join('') + '</div>'
+      : '';
+    // Starting where the first stop is: one legend row, not two.
+    const startHere = stops.length && stops[0].stationID === startID;
+    const missing = mapStops.filter((s) => !s.loc).map((s) => s.name);
+    const keyMark = (cls, text) => '<span class="n' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</span>';
+    // The first row shown for where you are (the Start row is hidden when the first stop is the start).
+    const youRow = hereID ? mapStops.findIndex((t, i) => t.key === hereID && !(i === 0 && startHere)) : -1;
+    return '<div class="tile ink span-4 map-tile"><div class="row"><h2>Map</h2>' + tabs + '<span class="muted small push">Seen from above, to scale. Stops at one planet are spread around it so each can be read.</span></div>' +
+      '<div class="map-row"><div class="maps one">' + maps.svg[shown] + '</div><div>' +
+      '<div class="map-roles">' + keyMark('pick', '') + 'Pick up' + keyMark('drop', '') + 'Drop off' + keyMark('both', '') + 'Both</div><ol class="map-key">' +
+      (hereID && !mapStops.some((s) => s.key === hereID) ? '<li>' + keyMark('you', 'You') + '<span>' + esc(stationName(hereID)) + '<span class="you">You are here</span></span><span></span></li>' : '') +
+      mapStops.map((s, i) => (!i && startHere ? '' : '<li>' + (i ? keyMark(roleClass(s), s.label) : keyMark('start', 'Start')) + '<span>' + esc(s.name) + (i === 1 && startHere ? ' <span class="here">Start</span>' : '') +
+        (i === youRow ? '<span class="you">You are here</span>' : '') +
+        (areaOf(s.loc) ? '<div class="muted small">' + esc(areaOf(s.loc)) + '</div>' : '') + '</span><span class="muted num">' + (i && stops[i - 1].leg > 0 ? esc(scoring.formatDistance(stops[i - 1].leg)) : '') + '</span></li>')).join('') +
+      '</ol></div></div>' + (missing.length ? '<div class="warn">Not on the map, position unknown: ' + esc(missing.join(', ')) + '</div>' : '') + '</div>';
+  }
+
+  // The hold for a planned run: the packed layout, the picture after each stop, which way
+  // to land, and the loads in the order to move them. Used by the plan and by a run in
+  // progress. best: { ship, lines, steps } as the planner gives them; byID: jobs by id.
+  function holdKit(best, byID) {
+    const none = '<span class="muted">nothing</span>';
+      const styleOf = glyphs.distinctStyles(best.lines.map((l) => l.cargo));
+      const boxOf = (line) => { const c = byID.get(line.contractID); return line.box || (c ? c.containerSize : null); };
+      const block = (line, widthPercent) => {
+        const split = glyphs.boxes(line.qty, boxOf(line));
+        const boxes = split ? ', ' + split.count + (split.count === 1 ? ' box of ' : ' boxes of ') + boxOf(line) + ' SCU' : ', box size not known';
+        const title = amountText(line.qty, line.package) + line.cargo + (line.package ? ', no hold space needed' : boxes);
+        const open = '<span class="cargo-block" title="' + esc(title) + '" style="width:' + widthPercent + '%;--c:' + styleOf(line.cargo).colour + '">';
+        if (!split) return open + '<i></i></span>';
+        // Too many boxes to draw one by one: fine stripes instead.
+        if (split.count > 96) return open.replace('class="cargo-block"', 'class="cargo-block fine"').replace('">', ';--box:' + split.percent + '%">') + '</span>';
+        return open + '<i></i>'.repeat(split.count) + '</span>';
+      };
+      const hold = glyphs.holdRows(best);
+      // Where every box goes, stop by stop, when the ship's grid shape is known.
+      const gridRecord = cargoGrids.findGrid(best.ship.name, null, best.ship.cargoCapacity);
+      // The layout is planned for the whole run at once, and remembered: a big hold takes a moment.
+      const packKey = gridRecord ? JSON.stringify([gridRecord.name, best.lines.map((l, i) => [l.qty, l.package ? 1 : 0, boxOf(l)]), best.steps.map((st) => [st.load, st.unload])]) : '';
+      if (gridRecord && (!ui.packCache || ui.packCache.key !== packKey)) ui.packCache = { key: packKey, packed: cargoGrids.pack(best, gridRecord, (i) => boxOf(best.lines[i])) };
+      const packed = gridRecord ? ui.packCache.packed : null;
+      const exitsKnown = packed && packed.grids.some((g) => g.known);
+      // A frame ship is always drawn whole, every bay round the spine, so you can see where each load is.
+      const onFrame = packed && packed.grids.some((g) => g.top);
+      // Loads in the order they go on, and come off, at a stop: one numbered group per load.
+      // Numbers only when the order matters: one step means no numbers.
+      const loadGroups = (index) => {
+        const groups = packed ? cargoGrids.groupsOf(packed.stops[index].loadOrder) : [];
+        return groups.some((g) => g.n > 1) ? groups : groups.map((g) => Object.assign({}, g, { n: 0 }));
+      };
+      const unloadGroups = (index) => (packed ? cargoGrids.groupsOf(packed.stops[index].unloadOrder) : []);
+      // Only the bays this run uses are drawn, the same ones at every stop, so a small load is drawn large.
+      const usedBays = packed ? [...new Set(packed.stops.flatMap((st) => st.aboard.concat(st.unloaded).map((b) => b.grid)))] : [];
+      // Every bay is drawn, so you can see the whole hold; the ones this run leaves empty are pale.
+      const unusedBays = packed ? packed.grids.map((g) => g.index).filter((i) => !usedBays.includes(i)) : [];
+      // The drawing looks from the +x, +z side. When the main bay's ramp is on the far side, turn the ship round.
+      const mainBay = packed && usedBays.length ? packed.grids[usedBays.slice().sort((a, b) => packed.stops.reduce((n, st) => n + st.aboard.filter((x) => x.grid === b).length, 0) - packed.stops.reduce((n, st) => n + st.aboard.filter((x) => x.grid === a).length, 0))[0]] : null;
+      const rampAway = !!(mainBay && mainBay.known && mainBay.dir < 0);
+      // done: lines already ticked off at this stop during a run. Those loads are drawn as
+      // already aboard and lose their numbers; those unloads are gone from the picture.
+      const holdPicture = (index, done) => {
+        const was = packed.stops[index];
+        const at = done && done.size ? Object.assign({}, was, { loaded: was.loaded.filter((b) => !done.has(b.line)), unloaded: was.unloaded.filter((b) => !done.has(b.line)) }) : was;
+        const svg = holdView.holdSVG(packed.grids, at, {
+          faint: unusedBays,
+          turn: rampAway,
+          colourOf: (line) => styleOf(best.lines[line].cargo).colour,
+          title: (b, kind) => b.size + ' SCU ' + best.lines[b.line].cargo + ', for ' + stationName(best.lines[b.line].to) + (kind === 'new' ? ', loaded here' : kind === 'gone' ? ', comes off here' : ', already aboard'),
+          labels: loadGroups(index).filter((g) => g.n && !(done && done.has(g.line))).map((g) => ({ n: g.n, boxes: g.boxes })),
+          maxWidth: onFrame ? 520 : 460, maxHeight: onFrame ? 320 : unusedBays.length ? 260 : 210, label: 'Hold after stop ' + (index + 1),
+        });
+        const notes = [];
+        if (at.touching && at.touching.length) {
+          const name = (id) => { const c = byID.get(id); return c ? c.faction || c.title || 'a job' : 'a job'; };
+          notes.push('<div class="muted small">Not enough room to keep a gap between ' + at.touching.map(([a, b]) => esc(name(a)) + ' and ' + esc(name(b))).join(', ') + ' here. Check labels as you load.</div>');
+        }
+        if (at.offGrid.length) notes.push('<div class="warn">' + at.offGrid.length + (at.offGrid.length === 1 ? ' box has' : ' boxes have') + ' no spot that keeps every load reachable. Carry ' + (at.offGrid.length === 1 ? 'it' : 'them') + ' loose by the ramp, or drop a job.</div>');
+        // A frame ship also gets the end-on view, so each bay round the spine can be told apart.
+        const end = onFrame ? holdView.frameSVG(packed.grids, at, {
+          colourOf: (line) => styleOf(best.lines[line].cargo).colour,
+          title: (b, kind) => b.size + ' SCU ' + best.lines[b.line].cargo + ', for ' + stationName(best.lines[b.line].to) + (kind === 'new' ? ', loaded here' : kind === 'gone' ? ', comes off here' : ', already aboard'),
+          maxWidth: 420, maxHeight: 260, label: 'Bays after stop ' + (index + 1) + ', seen from the nose',
+        }) : '';
+        return '<div class="hold-pic">' + (end ? '<div class="hold-views">' + svg + end + '</div>' : svg) + notes.join('') + '</div>';
+      };
+      // Which way to land, from the ramp the cargo at this stop goes through.
+      const RAMP = { nose: 'Nose ramp: land nose toward the elevator', tail: 'Tail ramp: land tail toward the elevator', side: 'Side door: land side-on to the elevator', outside: 'Outside frame: tractor boxes on and off by hand, outermost first' };
+      const rampNote = (index) => (packed ? packed.stops[index].exits.map((e) => RAMP[e]).filter(Boolean).join('. ') : '');
+      const leavesAtStop = new Map();
+      best.steps.forEach((step, i) => step.unload.forEach((line) => { if (!leavesAtStop.has(line)) leavesAtStop.set(line, i); }));
+      const jobName = (line) => { const c = byID.get(best.lines[line].contractID); return c ? c.faction || c.title || '' : ''; };
+      const widest = Math.max(1, ...hold.map((row) => row.total));
+      // One load as a row of aligned cells: colour, SCU, cargo, box size and,
+      // when loading for more than one place, where it is going.
+      const lineText = (i, loading, n) => {
+        const line = best.lines[i];
+        const drop = leavesAtStop.has(i) ? ' (stop ' + (leavesAtStop.get(i) + 1) + ')' : '';
+        const detail = [jobName(i), loading ? 'for ' + stationName(line.to) + drop : ''].filter(Boolean).join(', ');
+        return (packed ? '<span class="order">' + (n ? n : '') + '</span>' : '') +
+          '<span class="swatch" style="background:' + styleOf(line.cargo).colour + '"></span>' +
+          '<span class="num">' + esc(line.package ? 'Package' : fmt(line.qty) + ' SCU') + '</span><span>' + esc(line.cargo) + '</span>' +
+          '<span class="muted">' + (line.package ? '' : boxOf(line) ? 'up to ' + esc(boxOf(line)) + ' SCU boxes' : '') + '</span>' +
+          '<span class="muted">' + esc(detail) + '</span>';
+      };
+      // With a planned layout, loads are listed in the order to move them, numbered
+      // like the boxes in the drawing. Packages and anything without a spot come last.
+      // done: lines ticked off during a run, shown dimmed.
+      const moveList = (indexes, loading, groups, done) => {
+        if (!indexes.length) return none;
+        const ordered = (groups || []).map((g) => [g.line, g.n]);
+        const seen = new Set(ordered.map(([line]) => line));
+        indexes.filter((i) => !seen.has(i)).forEach((i) => ordered.push([i, 0]));
+        return '<div class="lines' + (packed ? ' ordered' : '') + '">' + ordered.map(([i, n]) => (done && done.has(i) ? lineText(i, loading, n).replace(/<span class="/g, '<span class="is-done ').replace(/<span>/g, '<span class="is-done">') : lineText(i, loading, n))).join('') + '</div>';
+      };
+    return { styleOf, boxOf, block, hold, widest, packed, exitsKnown, onFrame, loadGroups, unloadGroups, unusedBays, holdPicture, rampNote, moveList, none };
+  }
 
   function viewPlan() {
     if (state.run) return viewRun();
@@ -585,7 +1303,7 @@
       '<label>My minutes at an external elevator<input type="number" min="0" max="120" data-bind="minutesExternalStop" value="' + esc(state.minutesExternalStop) + '"></label>' +
       '<label>My minutes at a hangar stop<input type="number" min="0" max="120" data-bind="minutesHangarStop" value="' + esc(state.minutesHangarStop) + '"></label>' +
       '</div><p class="muted small" style="max-width:70ch">Offers are jobs marked "available". Anything else counts as already accepted and is always included. ' +
-      'Time is quantum travel plus your own stop times. Leave both at 0 to count travel only.</p></details>';
+      'Time is quantum travel plus your own stop times. Leave both at 0 to count travel only.</p></details>' + unmatchedNote();
 
     // No plan without knowing where you are: the route starts there.
     const liveJobs = state.contracts.some((c) => !FINISHED.has(c.status));
@@ -599,7 +1317,9 @@
 
     const built = buildPlans();
     if (built.empty) {
-      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>Nothing to plan yet</strong>' + esc(built.empty) + '</div></div>';
+      // No live jobs: just the heading. Any other reason (no ships, too many ships) is said as it is.
+      const none = built.empty === 'No active contracts.';
+      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>' + (none ? 'No active contracts' : 'Nothing to plan yet') + '</strong>' + (none ? '' : esc(built.empty)) + '</div></div>';
     }
 
     const best = built.plans[0];
@@ -630,29 +1350,7 @@
     // The picture of the hold (see core/glyphs.js). Colour says which cargo,
     // width says how much, and every box is its own bar with a black cut
     // between bars. With no box size the block is one solid piece.
-    const styleOf = glyphs.distinctStyles(best.lines.map((l) => l.cargo));
-    const boxOf = (line) => { const c = byID.get(line.contractID); return line.box || (c ? c.containerSize : null); };
-    const block = (line, widthPercent) => {
-      const split = glyphs.boxes(line.qty, boxOf(line));
-      const title = fmt(line.qty) + ' SCU ' + line.cargo + (split ? ', ' + split.count + (split.count === 1 ? ' box of ' : ' boxes of ') + boxOf(line) + ' SCU' : ', box size not known');
-      const open = '<span class="cargo-block" title="' + esc(title) + '" style="width:' + widthPercent + '%;--c:' + styleOf(line.cargo).colour + '">';
-      if (!split) return open + '<i></i></span>';
-      // Too many boxes to draw one by one: fine stripes instead.
-      if (split.count > 96) return open.replace('class="cargo-block"', 'class="cargo-block fine"').replace('">', ';--box:' + split.percent + '%">') + '</span>';
-      return open + '<i></i>'.repeat(split.count) + '</span>';
-    };
-    const hold = glyphs.holdRows(best);
-    const widest = Math.max(1, ...hold.map((row) => row.total));
-    // One load as a row of aligned cells: colour, SCU, cargo, box size and,
-    // when loading for more than one place, where it is going.
-    const lineText = (i, loading) => {
-      const line = best.lines[i];
-      return '<span class="swatch" style="background:' + styleOf(line.cargo).colour + '"></span>' +
-        '<span class="num">' + esc(fmt(line.qty)) + ' SCU</span><span>' + esc(line.cargo) + '</span>' +
-        '<span class="muted">' + (boxOf(line) ? esc(boxOf(line)) + ' SCU boxes' : '') + '</span>' +
-        '<span class="muted">' + (loading && destinations.length > 1 ? 'for ' + esc(stationName(line.to)) : '') + '</span>';
-    };
-    const moveList = (indexes, loading) => (indexes.length ? '<div class="lines">' + indexes.map((i) => lineText(i, loading)).join('') + '</div>' : none);
+    const { block, hold, widest, packed, exitsKnown, onFrame, loadGroups, unloadGroups, unusedBays, holdPicture, rampNote, moveList, none } = holdKit(best, byID);
     const mixups = [];
     // An external-only ship is planned through stops whose elevators are unknown, with this warning.
     if (shipExternalOnly(best.ship)) {
@@ -678,19 +1376,25 @@
       const external = externalCargoAt(state.stations.find((st) => st.id === stationID)) === true;
       return external ? 'External elevator' : shipExternalOnly(best.ship) ? 'Elevator not confirmed' : 'Hangar landing';
     };
-    const none = '<span class="muted">nothing</span>';
     const stops = best.steps.map((step, index) =>
       '<div class="stop"><div class="n">' + (index + 1) + '</div>' +
       '<div class="where"><div class="name">' + esc(stationName(step.stationID)) + '</div>' +
       '<div>' + (step.leg > 0 ? esc(scoring.formatDistance(step.leg)) + ', ' : '') + esc(stopKind(step.stationID)) + '</div>' +
-      '<div>' + fmt(step.holdAfter) + ' SCU aboard</div></div>' +
+      '<div>' + fmt(step.holdAfter) + ' SCU aboard</div>' + (rampNote(index) ? '<div class="ramp">' + esc(rampNote(index)) + '</div>' : '') + '</div>' +
       '<div class="manifest">' +
-      '<div class="strip" role="img" aria-label="Hold after this stop: ' + fmt(step.holdAfter) + ' SCU">' +
-      (hold[index].segments.length ? hold[index].segments.map((seg) => block(seg, (seg.qty / widest) * 100)).join('') : '<span class="empty-hold">Hold empty</span>') + '</div>' +
-      '<div class="moves"><div><div class="col-label">Unload</div>' + moveList(step.unload, false) + '</div>' +
-      '<div><div class="col-label">Load</div>' + moveList(step.load, true) + '</div></div>' +
+      (packed
+        ? holdPicture(index)
+        : '<div class="strip" role="img" aria-label="Hold after this stop: ' + fmt(step.holdAfter) + ' SCU">' +
+          (hold[index].segments.length ? hold[index].segments.map((seg) => block(seg, (seg.qty / widest) * 100)).join('') : '<span class="empty-hold">Hold empty</span>') + '</div>') +
+      '<div class="moves"><div><div class="col-label">Unload</div>' + moveList(step.unload, false, unloadGroups(index).map((g) => Object.assign({}, g, { n: 0 }))) + '</div>' +
+      '<div><div class="col-label">Load</div>' + moveList(step.load, true, loadGroups(index)) + '</div></div>' +
       '</div></div>'
     ).join('');
+
+    const mapTile = routeMapTile(state.currentLocationID, best.steps.map((step) => ({ stationID: step.stationID, leg: step.leg, pick: step.load.length > 0, drop: step.unload.length > 0 })));
+    const holdNote = packed
+      ? 'The hold after each stop, planned for the whole run so nothing is ever in the way. ' + (unusedBays.length ? 'Pale bays are not used on this run. ' : '') + 'Each job is kept as its own block with an empty cell around it when there is room. Load in the numbered order, ' + (onFrame ? 'from the spine outwards' : 'back to front') + '; loads with the same number can go in any order. Bright boxes go on at that stop, pale ones are already aboard, dashed ones come off. ' + (onFrame ? 'The shaded face is the side against the spine. Beside it, the same bays seen from the nose, numbered. ' : exitsKnown ? 'The heavy line is the ramp. ' : '') + 'Box sizes are the largest each contract allows, so the game may split loads differently.'
+      : 'Hold after each stop. One bar is one box. The widest row is ' + fmt(widest) + ' of ' + fmt(best.ship.cargoCapacity) + ' SCU.';
 
     const compare = built.plans.length > 1
       ? '<details class="fold section"><summary>Compare ships</summary><div class="tile" style="margin-top:6px"><table><thead><tr><th>Ship</th><th class="num">Jobs</th><th class="num">Reward</th><th class="num">Quantum travel</th><th class="num">Quantum fuel</th>' +
@@ -717,9 +1421,10 @@
       stat('olive', 'Quantum travel', esc(time), esc(scoring.formatDistance(best.distance)) + ', ' + best.steps.length + ' stops' + (best.stopMinutes ? ', plus ' + esc(scoring.formatMinutes(best.stopMinutes)) + ' at stops' : '')) +
       stat('', 'Cargo capacity', fmt(best.peakLoad) + '<small>of ' + fmt(best.ship.cargoCapacity) + ' SCU</small>', '',
         '<div class="bar"><div style="width:' + Math.min(100, Math.round((best.peakLoad / Math.max(1, best.ship.cargoCapacity)) * 100)) + '%"></div></div>') +
-      '<div class="tile ink span-4"><div class="row"><h2>Route</h2><span class="muted small push">Hold after each stop. One bar is one box. The widest row is ' + fmt(widest) + ' of ' + fmt(best.ship.cargoCapacity) + ' SCU.</span></div>' + mixups.map((m) => '<div class="warn">' + esc(m) + '</div>').join('') + '<div class="stops">' + stops + '</div>' +
+      mapTile +
+      '<div class="tile ink span-4 route-tile"><div class="row"><h2>Route</h2><span class="muted small push">' + esc(holdNote) + '</span></div>' + mixups.map((m) => '<div class="warn">' + esc(m) + '</div>').join('') + '<div class="stops">' + stops + '</div>' +
       '</div>' +
-      '<div class="tile fog span-2 on-colour"><h2>' + (best.acceptIDs.length ? 'Take these' : 'Your jobs') + '</h2><ul class="list">' +
+      '<div class="tile fog span-2 on-colour take-tile"><h2>' + (best.acceptIDs.length ? 'Take these' : 'Your jobs') + '</h2><ul class="list">' +
       best.acceptIDs.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits) })).join('') +
       kept.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits), note: best.acceptIDs.length ? 'Already accepted' : '' })).join('') + '</ul></div>' +
       '<div class="tile span-2"><h2>Ignored</h2>' + leftOut(best) + '</div>' +
@@ -732,18 +1437,18 @@
   // Deliveries: add jobs at the top, the plan (or the run in progress) next, then the list of jobs.
   function viewDeliveries(scored) {
     const jobs = viewJobs(scored, true);
-    if (!scored.length) return jobs.bar + jobs.body; // nothing to plan until there is a job
-    return jobs.bar + viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body;
+    // Adding jobs by hand or from saved images sits at the very bottom: most jobs come in from the game log or Ctrl+V.
+    if (!scored.length) return jobs.body + jobs.bar; // nothing to plan until there is a job
+    return viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body + jobs.bar;
   }
 
   function viewJobs(scored, parts) {
     const together = (top, body) => (parts ? { bar: top, body } : top + body);
     const bar =
-      '<div class="row" style="margin-bottom:10px"><button class="btn light" data-action="paste">Paste screenshot</button>' +
-      '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Manual</button>' +
+      '<div class="row jobs-bar" style="margin-top:14px"><button class="btn" data-action="capture-screen" title="Read the contract on the game screen now">Capture</button><button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Manual</button>' +
       (scored.length ? '<button class="btn quiet push" data-action="clear-contracts">Clear all</button>' : '') + '</div>';
     if (!scored.length) {
-      return together(bar, '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>');
+      return together(bar, unmatchedNote() + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it and press Ctrl+V here, or choose Open images below. Several saved images can be opened at once.</div></div>');
     }
 
     const cards = scored
@@ -760,19 +1465,18 @@
           '<div class="tile job ' + colour + '"><div><div class="route">' + routeHTML(scoring.routeStopIDs(c)) + '</div>' +
           '<div class="small"><span class="muted">' + esc([c.title, c.faction].filter(Boolean).join(', ')) + '</span>' +
           (c.status === 'available' ? '<span class="chip lilac">Offer</span>' : '') + (pickupIsHere(c) ? '<span class="chip green">Pick up here</span>' : '') +
-          (c.needsReview ? '<span class="chip red">Check fields</span>' : '') + '</div></div>' +
+          '</div></div>' +
           '<div class="money"><div class="numeral">' + (c.rewardKnown === false ? '?' : short(c.credits)) + '<small>aUEC</small></div></div>' +
-          '<div class="facts"><span><b>' + fmt(c.quantity) + ' SCU</b> ' + (cargo.length ? cargo.length + ' loads, ' + (cargoKinds === 1 ? esc(cargo[0].cargo) : cargoKinds + ' cargo types') : esc(c.cargoName)) + (c.containerSize ? ', ' + esc(c.containerSize) + ' SCU boxes' : '') + '</span>' +
+          '<div class="facts"><span>' + (packageOnly(c) ? '<b>Package</b> ' : '<b>' + fmt(c.quantity) + ' SCU</b> ') + (packageOnly(c) && !cargo.length && /^package$/i.test(c.cargoName || '') ? '' : cargo.length ? cargo.length + ' loads, ' + (cargoKinds === 1 ? esc(cargo[0].cargo) : cargoKinds + ' cargo types') : esc(c.cargoName)) + (c.containerSize ? ', ' + esc(c.containerSize) + ' SCU boxes' : '') + '</span>' +
           (rep.source === 'none' ? '<span>Rep unknown</span>' : '<span><b>+' + short(rep.rep) + '</b> rep</span>') +
           '<span>' + (quantum ? '<b>' + esc(quantum) + '</b>' : 'Travel time unknown') + '</span>' +
           '<span>' + esc(r.chosen.shipName) + '</span></div>' +
           '<div class="tools"><select aria-label="Status" data-status="' + esc(c.id) + '">' + options(STATUSES.map((st) => [st, st]), c.status) + '</select>' +
-          '<button class="btn small quiet" data-action="toggle" data-id="' + esc(c.id) + '">' + (open ? 'Hide detail' : 'Why this ship') + '</button>' +
           '<button class="btn small quiet" data-action="edit" data-id="' + esc(c.id) + '">Edit</button>' +
           '<button class="btn small quiet" data-action="remove" data-id="' + esc(c.id) + '">Remove</button></div>';
         if (cargo.length) {
           const sameRoute = cargo.every((l) => l.from === cargo[0].from && l.to === cargo[0].to);
-          html += '<div class="chips full">' + cargo.map((l) => '<span class="chip' + (mine ? ' ink' : '') + '">' + (l.quantity == null ? '?' : fmt(l.quantity)) + ' ' + esc(l.cargo) + (sameRoute ? '' : ' to ' + esc(l.to || '?')) + '</span>').join('') + '</div>';
+          html += '<div class="chips full">' + cargo.map((l) => '<span class="chip' + (mine ? ' ink' : '') + '">' + (l.package ? '' : (l.quantity == null ? '?' : fmt(l.quantity)) + ' ') + esc(l.cargo) + (sameRoute ? '' : ' to ' + esc(l.to || '?')) + '</span>').join('') + '</div>';
         }
         if (c.rewardKnown === false) html += '<div class="warn full">Reward was not read. Edit the job to enter it.</div>';
         const trips = (r.chosen.reasons || []).find((reason) => reason.startsWith('Too small for one trip'));
@@ -857,7 +1561,9 @@
 
   function loadoutShips() {
     const owned = new Set(state.ownedShipIDs);
-    const saved = (s) => (state.loadouts[s.id] ? ' (saved)' : '');
+    // "(saved)" only for a ship whose build you saved as equipped, not one whose stock loadout was fetched.
+    const mark = (id) => { const b = state.builds[id]; return b && b.equipped && Object.keys(b.equipped).length ? ' (saved)' : ''; };
+    const saved = (s) => mark(s.id);
     const mine = state.ships.filter((s) => owned.has(s.id));
     const rest = state.ships.filter((s) => !owned.has(s.id));
     const group = (label, ships) => (ships.length ? '<optgroup label="' + label + '">' + ships.map((s) =>
@@ -865,7 +1571,7 @@
     // A saved loadout whose ship is no longer in the catalogue is still offered.
     const orphans = Object.keys(state.loadouts).filter((id) => !state.ships.some((s) => s.id === id));
     return '<option value="">Choose a ship</option>' + group('My ships', mine) + group('All ships', rest) +
-      orphans.map((id) => '<option value="' + esc(id) + '"' + (id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(state.loadouts[id].shipName || id) + ' (saved)</option>').join('');
+      orphans.map((id) => '<option value="' + esc(id) + '"' + (id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(state.loadouts[id].shipName || id) + mark(id) + '</option>').join('');
   }
 
   // ---- The build: what is in each slot. Stock unless you fit something else. ---------
@@ -895,7 +1601,7 @@
     if (!state.weapons.length || !lo || !lo.known) return ctx;
     const hereID = hereLocationID();
     const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules, heads: state.heads, scrapers: state.scrapers };
-    const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, state.jumps) : null;
+    const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, allJumps()) : null;
     const build = buildFor(ui.loadoutShipID);
     const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo, owned: build.equipped };
     const picks = build.picks;
@@ -1191,10 +1897,9 @@
       '<button class="btn light" data-action="loadout-sync"' + (!ui.loadoutShipID || ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : lo ? 'Refresh' : 'Get loadout') + '</button>' +
       (lo && lo.known ? herePicker() : '') + '</div>';
     if (!ui.loadoutShipID) {
-      return controls + '<div class="tile outline"><div class="empty"><strong>Choose a ship</strong>See what is in every weapon slot, what else fits and where to buy it.' +
-        (state.ships.length ? '' : ' Sync in Settings first to get the list of ships.') + '</div></div>';
+      return controls + '<div class="tile outline"><div class="empty"><strong>Choose a ship</strong></div></div>';
     }
-    if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>Nothing saved for the ' + esc(name) + ' yet.</strong>Press Get loadout.</div></div>';
+    if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>' + (ui.loadoutBusy ? 'Getting the ' + esc(name) + ' loadout' : 'No loadout for the ' + esc(name) + ' yet.') + '</strong>' + (ui.loadoutBusy ? '' : 'Press Get loadout to try again.') + '</div></div>';
     if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>No weapon data for this ship.</strong></div></div>';
 
     const ctx = buildContext(lo);
@@ -1252,20 +1957,23 @@
     })();
     return (
       controls +
-      '<div class="bento">' +
-      (showWeapons ?
+      '<div class="bento loadout-grid">' +
+      // Two columns on a wide screen (stats and the shopping list, then the lists of parts); one bento otherwise, in this order: see .loadout-grid in styles.css.
+      '<div class="lo-col lo-col1">' +
+      (showWeapons ? '<div class="lo-a">' +
       stat('ink', 'Guns, sustained per second', hasWeapons ? fmt(next.sustained) : '-', hasWeapons ? versus(now.sustained, next.sustained) : '') +
       stat('ink', 'Guns, burst per second', hasWeapons ? fmt(next.burst) : '-', hasWeapons ? versus(now.burst, next.burst) : '') +
       stat('ink', 'Guns, per volley', hasWeapons && next.alpha ? fmt(next.alpha) : '-', hasWeapons && next.alpha ? versus(now.alpha, next.alpha) : '') +
-      stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') +
-      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
+      stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') + '</div>' : '') +
+      '<div class="lo-d">' + compTiles + '</div>' +
+      '<div class="lo-f">' + shoppingHTML(ctx) + '</div>' +
+      '</div><div class="lo-col lo-col2">' +
+      (showWeapons ? '<div class="tile ink span-4 lo-list lo-b"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
       (weaponLines ? '<div class="slots">' + weaponLines + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' : '') +
-      miningHTML +
-      salvageHTML +
-      compTiles +
-      '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
-      shoppingHTML(ctx) +
-      '<div class="tile outline span-4"><details class="fold"><summary>Notes and what the words mean</summary><ul class="reasons" style="max-width:86ch">' +
+      '<div class="lo-c">' + miningHTML + salvageHTML + '</div>' +
+      '<div class="tile ink span-4 lo-list lo-e"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
+      '</div>' +
+      '<div class="tile outline span-4 lo-notes"><details class="fold"><summary>Notes</summary><ul class="reasons" style="max-width:86ch">' +
       '<li><b>Pilot, Gunner, Crew:</b> who fires a weapon. A gunner sits in the turret; crew fire it from a station.</li>' +
       '<li><b>Stock, Planned and Equipped:</b> Stock is the part the ship is sold with. A part you choose is Planned and goes on the shopping list. Press "I have fitted it" once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
       '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
@@ -1329,6 +2037,11 @@
   }
   function applyAppearance() {
     document.documentElement.dataset.ground = state.ground === 'dark' ? 'dark' : 'light';
+    if (window.hc && window.hc.setGround) window.hc.setGround(state.ground === 'dark');
+    if (window.hc && window.hc.setZoom) window.hc.setZoom(state.size === 'big' ? 1.35 : 1);
+    if (window.hc && window.hc.setFocusable && ui.focusApplied !== !!state.keepGameFocus) { ui.focusApplied = !!state.keepGameFocus; window.hc.setFocusable(!state.keepGameFocus); }
+    if (window.hc && window.hc.setDebug && ui.debugApplied !== !!state.debug) { ui.debugApplied = !!state.debug; window.hc.setDebug(state.debug); }
+    ui.debugAvailable = !!state.debug;
     applyColours(state.colours);
   }
 
@@ -1348,7 +2061,13 @@
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
       '<div class="tile"><h2>Start over</h2><p class="muted small">Clearing keeps your synced ships and ticks.</p>' +
       '<div class="row"><button class="btn" data-action="clear-contracts">Clear jobs</button><button class="btn" data-action="clear-all">Clear jobs and stations</button></div></div>' +
-      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label></div>' +
+      viewGameLog() +
+      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label>' +
+        '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big, for a touch screen']], state.size) + '</select></label></div>' +
+      '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.keepGameFocus ? ' solid' : '') + '" data-action="toggle-game-focus">' + (state.keepGameFocus ? 'Keeping the game focused: on' : 'Keep the game focused: off') + '</button>' +
+      '<span class="muted small" style="max-width:70ch">When on, clicking or touching the app leaves Star Citizen focused, so its sound keeps playing and your controls keep going to the game. Pressing in a text box hands the keyboard to the app while you type; click back into the game afterwards.</span></div>' +
+      '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.debug ? ' solid' : '') + '" data-action="toggle-debug">' + (state.debug ? 'Debug mode: on' : 'Debug mode: off') + '</button>' +
+      '<span class="muted small" style="max-width:70ch">For testing. Keeps what was read from each contract, with the screenshot (the latest 30), and shows the Debug report button. When off, screenshots are deleted once read.</span></div>' +
       '<h3 class="group on-plain">Colours</h3><div class="colours">' + COLOUR_ROLES.map((role) => {
         const mine = isHex(state.colours[role.id]);
         // The Reset button sits outside the label: inside it, a click would also reopen the picker and save the old colour back.
@@ -1358,7 +2077,7 @@
       (Object.keys(state.colours).length ? '<div class="row" style="margin-top:12px"><button class="btn small-btn" data-action="colour-reset">Reset all colours</button></div>' : '') + '</div>' +
       '<div class="tile span-4"><h2>Demo job</h2><p class="muted small" style="max-width:70ch">Adds one made-up accepted job that uses every part of the hold picture: seven cargo types, each box size from 1 to 32 SCU, one load with no box size, two pick ups and two drop offs. It uses real stations from your synced list so it can be planned.</p>' +
       '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
-      (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Jobs and Plan tabs into the checks/reports folder in the project. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
+      (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Deliveries, Loadout and Settings tabs into a checks/reports folder. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
         '<div class="row"><button class="btn" data-action="debug-report"' + (ui.debugBusy ? ' disabled' : '') + '>' + (ui.debugBusy ? 'Saving' : 'Save debug report') + '</button></div></div>' : '') +
       '</div>' +
       '<h2 class="part-title">Fleet</h2>' + viewFleet() +
@@ -1410,6 +2129,8 @@
     if (!raw || !state.locations.length) return { name: raw, id: '', status: '', raw };
     const match = locations.matchLocation(raw, state.locations, hint);
     if (!match) return { name: raw, id: '', status: 'unknown', raw };
+    // A region ("Keeger Belt") stays a stop of its own; only its distance borrows a place inside it.
+    if (match.how === 'region') return { name: match.region, id: '', status: 'region', raw };
     // A name that exists in more than one system means the one in the system you are in.
     const pick = locations.sameNameChoice(match.location, state.locations, hereSystem());
     return { name: pick.location.name, id: pick.location.id, status: match.how === 'exact' && !pick.ambiguous ? 'known' : 'guess', raw: pick.ambiguous ? pick.location.name + ' (this name is in more than one system)' : raw };
@@ -1426,6 +2147,7 @@
 
   const rowNote = (status, was) =>
     status === 'known' ? '<span class="ok">Known location</span>'
+      : status === 'region' ? '<span class="muted">An area, not one place. Distance is approximate.</span>'
       : status === 'guess' ? '<span class="warn">Matched from "' + esc(was) + '". Check it.</span>'
       : status === 'unknown' ? '<span class="warn">' + (was ? 'Read as "' + esc(was) + '", which is not a known location. ' : '') + 'Choose the right one.</span>' : '';
 
@@ -1449,7 +2171,10 @@
   // The status of one location cell: known, a guess to check, or still to choose.
   function cellStatus(row, field) {
     if (row[field + 'ID']) return row[field + 'Was'] ? 'guess' : 'known';
-    return String(row[field] || '').trim() ? 'unknown' : '';
+    const text = String(row[field] || '').trim();
+    if (!text) return '';
+    const match = state.locations.length ? locations.matchLocation(text, state.locations) : null;
+    return match && match.how === 'region' ? 'region' : 'unknown';
   }
 
   function rowsHTML() {
@@ -1466,17 +2191,17 @@
           const id = r[field + 'ID'] || '';
           // Known locations only. Free text is offered only before the first sync, when there is no list to choose from.
           const control = strict
-            ? '<select data-row="' + i + '" data-field="' + field + 'ID" data-value="' + esc(id) + '" aria-label="' + label + '"><option value="">Choose a location</option>' +
+            ? '<select data-row="' + i + '" data-field="' + field + 'ID" data-value="' + esc(id) + '" aria-label="' + label + '"><option value="">' + (!id && cellStatus(r, field) === 'region' ? esc(r[field]) + ' (an area)' : 'Choose a location') + '</option>' +
               (id && !ui.draft.places.ids.has(id) ? '<option value="' + esc(id) + '">' + esc(r[field]) + '</option>' : '') + ui.draft.places.html + '</select>'
             : '<input type="text" data-row="' + i + '" data-field="' + field + '" value="' + esc(r[field]) + '" aria-label="' + label + '">';
           return '<td>' + control + '<div class="note" id="note-' + field + '-' + i + '">' + (strict ? rowNote(cellStatus(r, field), r[field + 'Was'] || (id ? '' : r[field])) : '') + '</div></td>';
         };
         const cargo = cargoList.length
           ? '<select data-row="' + i + '" data-field="cargo" data-value="' + esc(r.cargo) + '" aria-label="Cargo, row ' + (i + 1) + '"><option value="">Choose cargo</option>' +
-            [...new Set(cargoList.concat(r.cargo ? [r.cargo] : []))].sort((a, b) => a.localeCompare(b)).map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') + '</select>'
+            [...new Set(cargoList.concat(['Package'], r.cargo ? [r.cargo] : []))].sort((a, b) => a.localeCompare(b)).map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') + '</select>'
           : '<input type="text" data-row="' + i + '" data-field="cargo" value="' + esc(r.cargo) + '" aria-label="Cargo, row ' + (i + 1) + '">';
         return '<tr><td>' + cargo + '</td>' +
-          '<td><input type="text" inputmode="numeric" data-row="' + i + '" data-field="qty" value="' + esc(r.qty == null ? '' : r.qty) + '" aria-label="SCU, row ' + (i + 1) + '"></td>' +
+          '<td><input type="text" inputmode="numeric" data-row="' + i + '" data-field="qty" value="' + esc(r.qty == null ? '' : r.qty) + '"' + (r.package || PACKAGE_NAME.test(r.cargo || '') ? ' placeholder="none"' : '') + ' aria-label="SCU, row ' + (i + 1) + '"></td>' +
           cell('from') + cell('to') +
           '<td><button class="btn quiet small" data-action="draft-row-remove" data-id="' + i + '" aria-label="Remove row ' + (i + 1) + '"' + (rows.length < 2 ? ' disabled' : '') + '>&times;</button></td></tr>';
       }).join('') + '</tbody></table>' +
@@ -1562,13 +2287,19 @@
   function contractFields(values, rows) {
     const lines = (rows || [])
       .filter((r) => r && (String(r.cargo || '').trim() || String(r.from || '').trim() || String(r.to || '').trim() || parseInt(digits(r.qty), 10)))
-      .map((r) => ({
-        cargo: String(r.cargo || '').trim(),
-        qty: parseInt(digits(r.qty), 10) || null,
-        box: r.box || null,
-        fromStationID: stationIDFor(r.fromID, r.from),
-        toStationID: stationIDFor(r.toID, r.to),
-      }));
+      .map((r) => {
+        const cargo = String(r.cargo || '').trim();
+        const amount = parseInt(digits(r.qty), 10) || null;
+        // A package: read as one, or typed with no amount and a package-like name. It needs no hold space.
+        const isPackage = amount == null && (!!r.package || PACKAGE_NAME.test(cargo));
+        return Object.assign({
+          cargo: cargo || (isPackage ? 'Package' : ''),
+          qty: isPackage ? 0 : amount,
+          box: isPackage ? null : r.box || null,
+          fromStationID: stationIDFor(r.fromID, r.from),
+          toStationID: stationIDFor(r.toID, r.to),
+        }, isPackage ? { package: true } : {});
+      });
     const fields = {
       title: String(values.title || '').trim(),
       faction: String(values.faction || '').trim(),
@@ -1603,6 +2334,7 @@
       ui.draft.rows
     );
     fields.needsReview = false;
+    if (ui.draft.meta.missionId) fields.missionId = ui.draft.meta.missionId;
     const editingID = ui.draft.meta.editingID;
     if (editingID) {
       Object.assign(state.contracts.find((c) => c.id === editingID), fields);
@@ -1631,7 +2363,7 @@
       // Jobs saved before rows existed are turned into rows the same way the planner reads them.
       lines: planner.cargoRows(c).map((l) => {
         const locationOf = (stationID) => { const st = state.stations.find((x) => x.id === stationID); return (st && st.locationID) || ''; };
-        return { cargo: l.cargo, qty: l.qty == null ? '' : l.qty, box: l.box || null, from: stationName(l.fromStationID), to: stationName(l.toStationID), fromID: locationOf(l.fromStationID), toID: locationOf(l.toStationID) };
+        return Object.assign({ cargo: l.cargo, qty: l.qty == null || l.package ? '' : l.qty, box: l.box || null, from: stationName(l.fromStationID), to: stationName(l.toStationID), fromID: locationOf(l.fromStationID), toID: locationOf(l.toStationID) }, l.package ? { package: true } : {});
       }),
     };
   }
@@ -1661,14 +2393,14 @@
       // A row that uses the contract's own pick up or drop off shares its match, cut-off hint included.
       const from = locations.cleanName(line.from) === rawOrigin ? fromText(origin) : resolve(line.from);
       const to = locations.cleanName(line.to) === rawDestination ? fromText(destination) : resolve(line.to);
-      return { cargo: line.cargo, qty: line.qty, from: from.name, to: to.name, fromID: from.id, toID: to.id, fromWas: from.status === 'guess' ? from.raw : '', toWas: to.status === 'guess' ? to.raw : '' };
+      return Object.assign({ cargo: line.cargo, qty: line.qty, from: from.name, to: to.name, fromID: from.id, toID: to.id, fromWas: from.status === 'guess' ? from.raw : '', toWas: to.status === 'guess' ? to.raw : '' }, line.package ? { package: true } : {});
     });
     draft.warnings = [...new Set(draft.warnings)];
   }
 
   async function readContract(source) {
-    setStatus('Reading screenshot');
-    const result = source === 'file' ? await api.readImageFileContract() : source === 'selftest' ? await api.selfTestOcr() : await api.readClipboardContract();
+    if (source !== 'capture') setStatus('Reading screenshot');
+    const result = source === 'capture' ? await captureNow() : source === 'file' ? await api.readImageFileContract() : source === 'selftest' ? await api.selfTestOcr() : await api.readClipboardContract();
     if (!result.ok) {
       setStatus(result.cancelled ? 'Ready' : result.error);
       return;
@@ -1712,7 +2444,11 @@
     }
     draft.status = state.defaultStatus;
     tidyDraftLocations(draft);
-    openDraft(draft, { engine: result.engine, seconds: result.seconds, problems: result.problems, preview: result.preview });
+    // A contract accepted in the game that never made it in: the job is linked to it, as accepted.
+    const dismissed = new Set(state.dismissedMissions || []);
+    const waiting = ((ui.log && ui.log.unmatched) || []).find((u) => !dismissed.has(u.missionId) && !state.contracts.some((c) => c.missionId === u.missionId) && gamelog.titleOnScreen(result.lines, u.title, draft.title));
+    if (waiting) { draft.title = waiting.title; draft.status = 'accepted'; }
+    openDraft(draft, { engine: result.engine, seconds: result.seconds, problems: result.problems, preview: result.preview, missionId: waiting ? waiting.missionId : null });
   }
 
   // ---- Ship sync ------------------------------------------------------------------
@@ -1802,6 +2538,7 @@
     tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); },
     paste: () => readContract('clipboard'),
     'open-image': () => readContract('file'),
+    'capture-screen': () => readContract('capture'),
     'new-contract': () => openDraft({ status: state.defaultStatus, riskLevel: 0, warnings: [], rawText: '' }, {}),
     toggle: (id) => { if (ui.open.has(id)) ui.open.delete(id); else { ui.open.add(id); ui.motion = id; } render(); },
     edit: (id) => { const c = state.contracts.find((x) => x.id === id); if (c) openDraft(draftFromContract(c), { editingID: id }); },
@@ -1825,10 +2562,40 @@
     'debug-report': () => debugReport(),
     'here-yes': () => { confirmHere(); save(); render(); },
     // Moved: where you are is cleared (the system is kept), so the plan waits for the new place.
-    'here-no': () => { state.currentLocationID = 'auto'; ui.here = { system: (ui.here && ui.here.system) || '', bodyID: null }; save(); setStatus('Choose where you are now'); render(); },
-    'clear-contracts': () => { state.contracts = []; state.run = null; pruneStations(); ui.open.clear(); save(); setStatus('Jobs cleared'); render(); },
-    'clear-all': () => { state.contracts = []; state.run = null; state.stations = []; state.routeLegs = []; state.currentLocationID = 'auto'; ui.open.clear(); save(); setStatus('Jobs and stations cleared'); render(); },
+    'here-no': () => { state.currentLocationID = 'auto'; state.hereFrom = ''; ui.here = { system: (ui.here && ui.here.system) || '', bodyID: null }; save(); setStatus('Choose where you are now'); render(); },
+    'dismiss-unmatched': () => { dismissOpenGameContracts(); save(); render(); },
+    'clear-contracts': () => { dismissOpenGameContracts(); state.contracts = []; state.run = null; pruneStations(); ui.open.clear(); save(); setStatus('Jobs cleared'); render(); },
+    // Where you are is not a job or a station you added, so it stays.
+    'clear-all': () => {
+      dismissOpenGameContracts();
+      state.contracts = []; state.run = null; state.routeLegs = [];
+      state.stations = state.stations.filter((s) => s.id === state.currentLocationID);
+      if (!state.stations.length) state.currentLocationID = 'auto';
+      if (state.currentLocationID === 'auto' && ui.log && ui.log.lastPlace) logPlace(ui.log.lastPlace);
+      ui.open.clear(); save(); setStatus('Jobs and stations cleared'); render();
+    },
     sync: () => syncData(false),
+    'gamelog-pick': async () => {
+      const file = await api.gameLogPick();
+      if (!file) return;
+      state.gameLogPath = file;
+      save();
+      await startGameLog();
+      render();
+    },
+    'gamelog-default': async () => { state.gameLogPath = ''; save(); await startGameLog(); render(); },
+    'liveview-toggle': () => { state.liveView = !state.liveView; save(); keepFeed(); render(); },
+    'capturesound-toggle': () => { state.captureSound = !state.captureSound; save(); render(); },
+    'capturesound-test': () => {
+      const was = state.captureSound; state.captureSound = true;
+      // The whole sequence, sped up: seen, the countdown, captured, then the failure buzz.
+      ping('start');
+      [4, 3, 2, 1].forEach((n, i) => setTimeout(() => ping('tick', n), 500 + i * 450));
+      setTimeout(() => ping('captured'), 500 + 4 * 450);
+      setTimeout(() => { ping('failed'); state.captureSound = was; }, 500 + 4 * 450 + 900);
+    },
+    'autocapture-toggle': () => { state.autoCapture = !state.autoCapture; save(); keepFeed(); render(); },
+    'gamelog-toggle': async () => { state.gameLogOn = !state.gameLogOn; save(); await startGameLog(); keepFeed(); render(); },
     'run-start': () => {
       const built = buildPlans();
       const best = built.plans && built.plans[0];
@@ -1900,6 +2667,9 @@
     'build-equip': (key) => { const build = buildFor(ui.loadoutShipID); if (build.picks[key]) build.equipped[key] = build.picks[key]; state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
     'build-unequip': (key) => { const build = buildFor(ui.loadoutShipID); delete build.equipped[key]; state.builds[ui.loadoutShipID] = build; save(); render(); },
     'build-equip-all': () => { const build = buildFor(ui.loadoutShipID); build.equipped = Object.assign({}, build.picks); state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
+    'map-panel': (id) => { if (ui.mapPick) ui.mapPick.index = Number(id) || 0; render(); },
+    'toggle-debug': () => { state.debug = !state.debug; save(); render(); },
+    'toggle-game-focus': () => { state.keepGameFocus = !state.keepGameFocus; save(); render(); },
     'colour-reset': (id) => { if (id) delete state.colours[id]; else state.colours = {}; save(); render(); },
     'build-reset': () => { delete state.builds[ui.loadoutShipID]; save(); render(); },
     'buy-from': (id) => { state.buyFrom = id === 'nearest' ? 'nearest' : 'cheapest'; save(); render(); },
@@ -1979,6 +2749,8 @@
       ui.loadoutShipID = el.value;
       ui.motion = 'tab';
       render();
+      // A ship with nothing fetched yet loads straight away; Refresh is still there to update it.
+      if (el.value && !state.loadouts[el.value]) actions['loadout-sync']();
     } else if (el.dataset.here) {
       pickHere(el.dataset.here, el.value);
       save(); render();
@@ -1994,11 +2766,35 @@
       el.checked ? owned.add(el.dataset.own) : owned.delete(el.dataset.own);
       state.ownedShipIDs = [...owned];
       save();
+      // Redraw so the ship tiles and plans follow the tick, keeping the list where it was scrolled.
+      const list = $('#fleet-list'), top = list ? list.scrollTop : 0, y = window.scrollY;
+      render();
+      const again = $('#fleet-list'); if (again) again.scrollTop = top;
+      window.scrollTo(0, y);
     } else if (el.id === 'owned-only') {
       ui.ownedOnly = el.checked;
       $('#fleet-list').innerHTML = fleetRows();
     }
   });
+
+  // "Keep the game focused" stops the window taking the keyboard, so text boxes cannot be typed in.
+  // Pressing in a text box lets the window take focus while you type; leaving the box hands it back.
+  const typable = (el) => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|range|color|file|image)$/i.test(el.type)));
+  document.addEventListener('pointerdown', (event) => {
+    if (!state.keepGameFocus || !window.hc || !window.hc.setFocusable) return;
+    const el = event.target && event.target.closest ? event.target.closest('input, textarea') : null;
+    if (!typable(el)) return;
+    ui.typingFocus = true;
+    Promise.resolve(window.hc.setFocusable(true)).then(() => el.isConnected && el.focus());
+  }, true);
+  document.addEventListener('focusout', () => {
+    if (!ui.typingFocus) return;
+    setTimeout(() => {
+      if (typable(document.activeElement)) return; // moved to another box, or the box was redrawn
+      ui.typingFocus = false;
+      if (state.keepGameFocus && window.hc && window.hc.setFocusable) window.hc.setFocusable(false);
+    }, 250);
+  }, true);
 
   document.addEventListener('toggle', (event) => {
     const key = event.target && event.target.dataset && event.target.dataset.fold;
@@ -2050,7 +2846,7 @@
         const rep = repInfo(c);
         return {
           id: c.id, title: c.title, faction: c.faction, status: c.status, needsReview: !!c.needsReview, notes: c.notes,
-          credits: c.credits, rewardKnown: c.rewardKnown !== false, rep: rep.rep, repSource: rep.source, containerSize: c.containerSize, quantity: c.quantity, cargoName: c.cargoName,
+          credits: c.credits, rewardKnown: c.rewardKnown !== false, rep: rep.rep, repSource: rep.source, missionId: c.missionId || null, endedInGame: c.endedInGame || null, containerSize: c.containerSize, quantity: c.quantity, cargoName: c.cargoName,
           loads: planner.cargoRows(c).map((l) => ({ cargo: l.cargo, qty: l.qty, box: l.box, from: place(l.fromStationID), to: place(l.toStationID) })),
           route: scoring.routeStopIDs(c).map(stationName), distance: r.distance, jumps: r.jumps, quantumMinutes: r.quantumMinutes, noTravelTimeBecause: r.distance == null ? missingDistanceReason(c) : '',
           ship: { name: r.chosen.shipName, score: r.chosen.score, eligible: r.chosen.eligible, reasons: r.chosen.reasons },
@@ -2073,7 +2869,8 @@
         note: 'Citizen Ship debug report. Holds your real jobs. Stays in this folder.',
         window: { width: window.innerWidth, height: window.innerHeight, status: ui.status },
         settings: { priority: state.priority, planStyle: state.planStyle, selectedShip: state.selectedShipID, considerAllShips: state.considerAllShips, whereIAm: state.currentLocationID === 'auto' ? null : place(state.currentLocationID),
-          systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground },
+          systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground, size: state.size, keepGameFocus: !!state.keepGameFocus,
+          loadoutShip: ui.loadoutShipID ? (state.ships.find((x) => x.id === ui.loadoutShipID) || {}).name || ui.loadoutShipID : null, tabWhenSaved: wasTab },
         data: { ships: state.ships.length, ownedShips: state.ships.filter((s) => state.ownedShipIDs.includes(s.id)).map((s) => ({ name: s.name, cargoCapacity: s.cargoCapacity, maxContainerSCU: s.maxContainerSCU, quantumSpeed: s.quantumSpeed })),
           locations: state.locations.length, locationsWithPosition: state.locations.filter((l) => typeof l.x === 'number').length, jumps: state.jumps.length, missions: state.missions.length, commodities: state.commodities.length,
           stations: state.stations.length, unmatchedStations: state.stations.filter((s) => !s.locationID).map((s) => s.name), lastSync: state.lastSync, catalogueVersion: state.catalogueVersion },
@@ -2085,11 +2882,12 @@
       if (!saved || !saved.ok) throw new Error((saved && saved.error) || 'could not save');
       // Pictures: each tab from the top, one picture per screenful, eight at most.
       const settle = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 250)));
-      for (const tab of ['jobs', 'plan']) {
+      // Every tab: Deliveries (jobs, plan or the run), Loadout for the ship picked there, and Settings.
+      for (const [tab, label] of [['plan', 'deliveries'], ['loadout', 'loadout'], ['settings', 'settings']]) {
         ui.tab = tab; render(); window.scrollTo(0, 0); await settle();
         const step = Math.max(200, window.innerHeight - 80);
         for (let n = 1; n <= 8; n++) {
-          if (!(await api.debugShot(stamp, tab + '-' + n))) problems.push('picture ' + tab + '-' + n);
+          if (!(await api.debugShot(stamp, label + '-' + n))) problems.push('picture ' + label + '-' + n);
           if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2) break;
           window.scrollTo(0, window.scrollY + step); await settle();
         }
@@ -2109,6 +2907,24 @@
   async function selfTest(info) {
     document.documentElement.classList.add('still'); // pictures are taken of the finished screen, not mid-move
     const shot = async (name) => { await new Promise((r) => setTimeout(r, 300)); await api.selfTestShot(name); };
+    if (info.loadoutOnly) {
+      // Each saved loadout, top to bottom, one picture per screen.
+      for (const id of Object.keys(state.loadouts)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; render();
+        for (let i = 0, y = 0; i < 6 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('L-' + id.slice(0, 6) + '-' + i); }
+      }
+      ui.tab = 'settings'; render();
+      for (let i = 0, y = 0; i < 8 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('T-' + i); }
+      await api.selfTestDone();
+      return;
+    }
+    if (info.planOnly) {
+      // The plan as saved, top to bottom, one picture per screen.
+      ui.tab = 'plan'; render();
+      for (let i = 0, y = 0; i < 12 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('P-' + String(i).padStart(2, '0')); }
+      await api.selfTestDone();
+      return;
+    }
     if (info.vehicles) applyVehicles(info.vehicles);
     if (info.loadouts) {
       state.loadouts = info.loadouts;
@@ -2223,14 +3039,19 @@
       state.minutesExternalStop = saved.minutesPerStop;
       state.minutesHangarStop = saved.minutesPerStop;
     }
+    if (api.platform) document.documentElement.dataset.platform = api.platform;
     if (state.locations.length) rematchStations();
     pruneStations();
     render();
     const info = await api.selfTest();
     if (info) return selfTest(info);
-    // The debug report button shows only while the project has a checks folder.
-    try { ui.debugAvailable = !!(api.debugAvailable && (await api.debugAvailable())); } catch (error) { ui.debugAvailable = false; }
-    if (ui.debugAvailable && ui.tab === 'settings') render();
+    if (api.appVersion) api.appVersion().then((version) => { $('header .role').textContent = version ? 'v' + version : ''; }).catch(() => {});
+    if (api.onGameLog) {
+      api.onGameLog(onGameLog);
+      startGameLog().then(() => { if (ui.tab === 'settings') render(); });
+      keepFeed();
+      setInterval(keepFeed, 20000);
+    }
     const stale = !state.lastSync || Date.now() - new Date(state.lastSync).getTime() > DAY_MS;
     if (!state.ships.length || !state.locations.length || !Object.keys(state.amenities || {}).length || !state.missions.length || !state.commodities.length || stale) syncData(true);
   }

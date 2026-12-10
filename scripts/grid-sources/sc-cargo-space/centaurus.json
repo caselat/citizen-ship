@@ -1,0 +1,44 @@
+{
+  "manufacturer": "RSI",
+  "name": "Constellation Mk V Centaurus",
+  "alternativeNames": [
+    "Constellation Centaurus (Mk V)",
+    "Constellation Centaurus"
+  ],
+  "searchAliases": [
+    "Connie"
+  ],
+  "official": {
+    "capacity": 240,
+    "groups": [
+      {
+        "x": 0,
+        "z": 0,
+        "grids": [
+          {
+            "x": 0,
+            "y": 0,
+            "z": 0,
+            "width": 6,
+            "height": 4,
+            "length": 10
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "value": "Constellation Mk V Centaurus",
+        "x": 30,
+        "z": -20,
+        "fontSize": 5
+      },
+      {
+        "value": "${scu}",
+        "x": 30,
+        "z": -27,
+        "fontSize": 5
+      }
+    ]
+  }
+}

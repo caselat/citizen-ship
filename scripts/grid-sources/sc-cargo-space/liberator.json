@@ -1,0 +1,83 @@
+{
+  "manufacturer": "Anvil",
+  "name": "Liberator",
+  "alternativeNames": [
+    "Liberator [Concept]"
+  ],
+  "official": {
+    "capacity": 400,
+    "groups": [
+      {
+        "x": 0,
+        "z": 0,
+        "grids": [
+          {
+            "x": 0,
+            "y": 0,
+            "z": 0,
+            "width": 8,
+            "height": 4,
+            "length": 4
+          },
+          {
+            "x": 0,
+            "y": 0,
+            "z": 6,
+            "width": 8,
+            "height": 4,
+            "length": 6
+          }
+        ]
+      },
+      {
+        "x": 0,
+        "z": 15,
+        "grids": [
+          {
+            "x": 0,
+            "y": 0,
+            "z": 0,
+            "width": 4,
+            "height": 4,
+            "length": 5
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "value": "Liberator",
+        "x": 40,
+        "z": -20,
+        "fontSize": 5
+      },
+      {
+        "value": "${scu}",
+        "x": 40,
+        "z": -27,
+        "fontSize": 5
+      },
+      {
+        "value": "Bay 1",
+        "x": -8,
+        "z": 7,
+        "fontSize": 4,
+        "rotation": 270
+      },
+      {
+        "value": "Bay 2",
+        "x": -8,
+        "z": 68,
+        "fontSize": 4,
+        "rotation": 270
+      },
+      {
+        "value": "Bay 3",
+        "x": -8,
+        "z": 158,
+        "fontSize": 4,
+        "rotation": 270
+      }
+    ]
+  }
+}

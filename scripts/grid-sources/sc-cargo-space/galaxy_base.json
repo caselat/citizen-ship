@@ -1,0 +1,54 @@
+{
+  "manufacturer": "RSI",
+  "name": "Galaxy",
+  "alternativeNames": [
+    "Galaxy [Base Concept]"
+  ],
+  "official": {
+    "capacity": 64,
+    "groups": [
+      {
+        "x": 0,
+        "z": 0,
+        "grids": [
+          {
+            "x": 0,
+            "y": 0,
+            "z": 0,
+            "width": 2,
+            "height": 4,
+            "length": 4
+          },
+          {
+            "x": 12,
+            "y": 0,
+            "z": 0,
+            "width": 2,
+            "height": 4,
+            "length": 4
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "value": "Galaxy",
+        "x": 70,
+        "z": -20,
+        "fontSize": 5
+      },
+      {
+        "value": "${scu}",
+        "x": 70,
+        "z": -27,
+        "fontSize": 5
+      },
+      {
+        "value": "Hangar",
+        "x": 70,
+        "z": -10,
+        "fontSize": 4
+      }
+    ]
+  }
+}
