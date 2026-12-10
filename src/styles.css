@@ -31,6 +31,15 @@
   --text: var(--black);
   --ink: var(--black);
   --plain: #e6e6e6;
+  /* Data tiles (the stat blocks, the route, the Loadout lists) follow the ground: light on light, black on dark. */
+  --ink-bg: #e6e6e6;
+  --ink-fg: #0a0a0a;
+  --ink-dim: #666666;
+  --ink-soft: #555555;
+  --ink-rule: rgba(10, 10, 10, .2);
+  --ink-line: rgba(10, 10, 10, .16);
+  --ink-hi: rgba(10, 10, 10, .08);
+  --ink-warn: #d0101a;
   --field: #ffffff;
   --rule: rgba(10, 10, 10, .2);
   --dim: #6f6f6f;
@@ -50,6 +59,7 @@
 }
 html[data-ground="dark"] {
   --ground: #0a0a0a;
+  --ink-bg: #000000; --ink-fg: #f8f8f8; --ink-dim: #9a9a9a; --ink-soft: #b0b0b0; --ink-rule: rgba(248, 248, 248, .2); --ink-line: rgba(248, 248, 248, .16); --ink-hi: rgba(248, 248, 248, .1); --ink-warn: #ff7a4d;
   --text: #f8f8f8;
   --plain: #222222;
   --field: #333333;
@@ -64,13 +74,31 @@ body { -webkit-font-smoothing: antialiased; }
 button, select, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .on-colour :focus-visible { outline-color: var(--ink); }
+/* On a colour tile, quiet text and rules are a tint of the ink, whatever the page ground is. */
+.on-colour, .tile.fog { --dim: rgba(10, 10, 10, .72); --rule: rgba(10, 10, 10, .28); }
 
 /* ---- Header ---- */
 header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 14px 20px; position: sticky; top: 0; z-index: 3; background: var(--ground); }
+/* Windows: the header is the title bar. Drag the window by it; the window
+   buttons sit in its top right corner, so the status line keeps clear of them. */
+html[data-platform="win32"] header { -webkit-app-region: drag; padding-right: 160px; min-height: 58px; }
+html[data-platform="win32"] header nav, html[data-platform="win32"] header button, html[data-platform="win32"] header a { -webkit-app-region: no-drag; }
+
+/* Scroll bars in the app's own flat style: square, thin, the ground's colours. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: var(--ground); }
+::-webkit-scrollbar-thumb { background: var(--rule); border: 3px solid var(--ground); }
+::-webkit-scrollbar-thumb:hover { background: var(--dim); }
+::-webkit-scrollbar-corner { background: var(--ground); }
+.tile ::-webkit-scrollbar-track, .tile ::-webkit-scrollbar-corner { background: transparent; }
+.tile ::-webkit-scrollbar-thumb { border-color: transparent; background-clip: padding-box; }
+::-webkit-scrollbar-button { display: none; }
 h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
 h1 .role { font-size: 12px; font-weight: 500; color: var(--dim); margin-left: 8px; }
 nav { display: flex; gap: 0; border: 1px solid var(--text); }
 nav button { background: none; border: 0; padding: 8px 18px; cursor: pointer; color: var(--text); }
+/* A hidden bold copy of the label holds each tab at its widest, so the row never shifts when you switch. */
+nav button::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
 nav button:hover { background: var(--plain); }
 nav button.on, nav button.on:hover { background: var(--text); color: var(--ground); font-weight: 600; }
 #status { justify-self: end; color: var(--dim); font-size: 13px; text-align: right; max-width: 420px; }
@@ -128,13 +156,19 @@ h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .push { margin-left: auto; }
 
 select, input[type=text], input[type=number], input[type=search] {
-  background: var(--field); border: 1px solid var(--rule); padding: 8px 12px; color: var(--text); min-width: 0;
+  background-color: var(--field); border: 1px solid var(--rule); padding: 8px 12px; color: var(--text); min-width: 0;
 }
-select { padding-right: 28px; }
-.filters select, .filters input { background: var(--plain); border-color: transparent; }
-.tile .filters select, .tile .filters input { background: var(--field); border-color: var(--rule); }
-.on-colour select, .tile.fog select { background: rgba(10, 10, 10, .1); color: var(--ink); border-color: transparent; }
-input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green); }
+/* The app draws its own arrow, so it sits a set distance from the edge on every system. */
+select { appearance: none; -webkit-appearance: none; font: inherit; font-size: 14px; padding-right: 38px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 19px) 50%, calc(100% - 14px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+/* In a row of controls, dropdowns, boxes and buttons are one height. */
+.filters select, .filters input, .filters .btn { height: 40px; box-sizing: border-box; }
+.filters select, .filters input { background-color: var(--plain); border-color: transparent; }
+.tile .filters select, .tile .filters input { background-color: var(--field); border-color: var(--rule); }
+.on-colour select, .tile.fog select { background-color: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); border-color: transparent; }
+/* flex: none: a tick box next to text that wraps would otherwise be squeezed smaller. */
+input[type=checkbox] { width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--green); }
 .on-colour input[type=checkbox], .tile.red input[type=checkbox] { accent-color: var(--ink); }
 
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-bottom: 10px; }
@@ -176,24 +210,25 @@ ul.reasons li { margin: 3px 0; }
 .stop .n { width: 28px; height: 28px; background: var(--text); color: var(--ground); display: grid; place-items: center; font-weight: 600; font-size: 14px; }
 .stop .name { font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 .stop .col-label { font-size: 12px; color: var(--dim); margin-bottom: 2px; }
-.stop .hold { font-variant-numeric: tabular-nums; white-space: nowrap; color: #9a9a9a; }
+.stop .hold { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-dim); }
 
 /* ---- Cargo pictures. Always on black, so cargo colours are never mistaken
         for the tile colours that mean money, travel and so on. ---- */
-.tile.ink { background: #0a0a0a; color: #f8f8f8; --rule: rgba(248, 248, 248, .2); --dim: #9a9a9a; --warn: #ff7a4d; }
-html[data-ground="dark"] .tile.ink { background: #000; outline: 1px solid #222; }
-.tile.ink .stop .n { background: #f8f8f8; color: #0a0a0a; }
-.tile.ink .chip { background: #f8f8f8; color: #0a0a0a; }
+.tile.ink.stat .sub { opacity: .7; }
+.tile.ink { background: var(--ink-bg); color: var(--ink-fg); --rule: var(--ink-rule); --dim: var(--ink-dim); --warn: var(--ink-warn); }
+html[data-ground="dark"] .tile.ink { outline: 1px solid #222; }
+.tile.ink .stop .n { background: var(--ink-fg); color: var(--ink-bg); }
+.tile.ink .chip { background: var(--ink-fg); color: var(--ink-bg); }
 .tile.ink .stop { grid-template-columns: 34px minmax(170px, 230px) 1fr; padding: 18px 0; }
 .tile.ink .where > div { line-height: 1.35; }
-.tile.ink .where > div + div { color: #9a9a9a; font-size: 13px; margin-top: 4px; }
+.tile.ink .where > div + div { color: var(--ink-dim); font-size: 13px; margin-top: 4px; }
 .manifest { min-width: 0; }
 .strip { display: flex; height: 44px; gap: 3px; }
 .empty-hold { color: #6a6a6a; font-size: 13px; align-self: center; }
 /* One bar per box, in the cargo's colour, with a black cut between bars. */
 .cargo-block { display: flex; gap: 2px; height: 100%; min-width: 3px; overflow: hidden; }
 .cargo-block i { flex: 1 1 0; min-width: 1px; background: var(--c); }
-.cargo-block.fine { gap: 0; background: repeating-linear-gradient(90deg, var(--c) 0, var(--c) calc(var(--box) - 1px), #0a0a0a calc(var(--box) - 1px), #0a0a0a var(--box)); }
+.cargo-block.fine { gap: 0; background: repeating-linear-gradient(90deg, var(--c) 0, var(--c) calc(var(--box) - 1px), var(--ink-bg) calc(var(--box) - 1px), var(--ink-bg) var(--box)); }
 .moves { display: grid; grid-template-columns: 58px 1fr; gap: 10px 0; margin-top: 12px; font-size: 14px; align-items: start; }
 .moves > div { display: contents; }
 /* Loads as aligned columns: colour, SCU, cargo, box size, destination. */
@@ -209,7 +244,7 @@ html[data-ground="dark"] .tile.ink { background: #000; outline: 1px solid #222; 
 .job .facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; margin-top: 10px; align-items: center; }
 .job .facts b { font-weight: 600; }
 .job .tools { display: flex; align-items: center; gap: 2px; justify-content: flex-end; margin-top: 6px; }
-.job .tools select { padding: 5px 26px 5px 10px; font-size: 13px; }
+.job .tools select { padding: 5px 32px 5px 10px; font-size: 13px; background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; }
 .job .full { grid-column: 1 / -1; }
 .why { margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent); }
 .why table td { padding: 5px 12px 5px 0; }
@@ -225,7 +260,7 @@ html[data-ground="dark"] .tile.ink { background: #000; outline: 1px solid #222; 
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 500; font-size: 12px; color: var(--dim); padding: 8px 12px 8px 0; white-space: nowrap; }
 td { padding: 9px 12px 9px 0; border-top: 1px solid var(--rule); vertical-align: middle; }
-.fleet-list { max-height: 52vh; overflow: auto; margin-top: 10px; }
+.fleet-list { max-height: 52vh; overflow: auto; scrollbar-gutter: stable; margin-top: 10px; }
 .fleet-list th { position: sticky; top: 0; background: var(--plain); }
 .empty { padding: 34px 10px; color: var(--dim); max-width: 46ch; }
 .empty strong { color: var(--text); display: block; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 6px; }
@@ -269,3 +304,328 @@ html[data-ground="dark"] .ok { color: var(--green); }
   .bar > div { transition: width .25s ease; }
 }
 .sheet-head + .muted { margin-top: 6px; }
+
+/* ---- Loadout: one row per group of identical weapon positions ---- */
+.mounts { margin-top: 6px; }
+.mount { display: grid; grid-template-columns: 54px minmax(220px, 1fr) 1.7fr; gap: 6px 18px; padding: 18px 0; border-top: 1px solid var(--rule); align-items: start; }
+.mount:first-child { border-top: 0; }
+.mount .size { width: 46px; height: 46px; background: var(--ink-fg); color: var(--ink-bg); display: grid; place-items: center; font-weight: 700; font-size: 15px; }
+.mount .where .name { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
+.mount .where > div + div { color: var(--ink-dim); font-size: 13px; margin-top: 4px; }
+.mount .detail { min-width: 0; }
+.figures { display: flex; gap: 34px; }
+.figures .numeral { font-size: 32px; }
+.figures .col-label { font-size: 12px; color: var(--ink-dim); margin-bottom: 2px; }
+.keeps { height: 12px; background: color-mix(in srgb, var(--c) 28%, var(--ink-bg)); margin: 12px 0 4px; }
+.keeps > div { height: 100%; background: var(--c); }
+.pips { display: flex; gap: 3px; height: 14px; margin: 12px 0 2px; }
+.pips i { width: 14px; background: var(--c); }
+.mount .facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 14px; margin-top: 10px; }
+@media (max-width: 980px) { .mount { grid-template-columns: 54px 1fr; } .mount .detail { grid-column: 2; } }
+
+/* ---- Trying a build ---- */
+.scroll-x { overflow-x: auto; }
+/* Selects that keep their width, so the row does not shift as the choices change. */
+.filters.steady { margin: 2px 0 12px; }
+.filters.steady select { width: 200px; min-width: 0; }
+/* Tables with set column widths: a longer name never moves the other columns. */
+table.build, table.shops, table.parts { table-layout: fixed; min-width: 860px; }
+table.build th, table.shops th, table.parts th { font-size: 12px; font-weight: 500; white-space: nowrap; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; }
+table.build td, table.shops td, table.parts td { white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+table.build td:last-child, table.build th:last-child, table.shops td:last-child, table.shops th:last-child, table.parts td:last-child, table.parts th:last-child { padding-right: 0; }
+.clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mark { display: inline-block; margin-left: 8px; padding: 1px 7px; font-size: 11px; font-weight: 600; background: var(--ink-fg); color: var(--ink-bg); vertical-align: 1px; }
+td > .mark:first-child { margin-left: 0; }
+.mark.mine { background: var(--yellow); color: var(--ink); }
+.mark.quiet { background: none; color: var(--ink-dim); padding-left: 0; font-weight: 400; }
+
+/* One line per slot. Click to open. */
+.slots { margin-top: 8px; }
+.slot { border-top: 1px solid var(--rule); }
+.slot .line { display: grid; grid-template-columns: 46px 104px minmax(0, 1fr) auto 18px; gap: 16px; align-items: center; padding: 13px 0; cursor: pointer; }
+.slot .line.still { cursor: default; }
+.slot .line:hover .what { text-decoration: underline; text-underline-offset: 4px; }
+.slot .line.still:hover .what { text-decoration: none; }
+.slot .size { display: grid; place-items: center; width: 40px; height: 40px; white-space: nowrap; letter-spacing: -0.02em; background: var(--ink-fg); color: var(--ink-bg); font-weight: 700; font-size: 14px; }
+.slot .what { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slot .does { font-size: 15px; color: var(--ink-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.slot .does b { color: var(--ink-fg); font-size: 19px; font-weight: 600; margin-right: 4px; }
+.slot .sign { color: var(--ink-dim); text-align: center; }
+.slot .more { padding: 2px 0 20px 62px; min-width: 0; }
+.facts-row { display: flex; flex-wrap: wrap; gap: 8px 34px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.slot .col-label { font-size: 12px; color: var(--ink-dim); margin-bottom: 2px; }
+.slot .about { margin: 10px 0 0; }
+.recos { margin-top: 18px; display: grid; gap: 8px; }
+.reco, .shop { display: grid; grid-template-columns: 150px auto 1fr; gap: 14px; align-items: center; }
+.reco .col-label, .shop .col-label { margin: 0; }
+.reco .fitted { font-weight: 600; }
+.buy { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.shop { grid-template-columns: 150px minmax(0, 1.4fr) 1fr 110px 130px; font-variant-numeric: tabular-nums; }
+.buy .back { color: var(--ink-fg); }
+.buy .row { align-items: center; }
+.buy .row .btn { margin: 0; }
+.slot .fold-btn { margin-top: 14px; }
+table.parts { margin-top: 6px; }
+table.parts th { color: var(--ink-dim); padding: 6px 12px 6px 0; }
+table.parts td { padding: 7px 12px 7px 0; font-size: 14px; border-top-color: var(--ink-line); vertical-align: middle; }
+table.parts tr.on td { background: var(--ink-hi); }
+table.parts tr.on td:first-child { box-shadow: inset 3px 0 0 var(--yellow); padding-left: 10px; }
+table.parts .btn.try { padding: 3px 10px; font-size: 12px; color: var(--ink-fg); }
+.btn.small-btn { padding: 6px 12px; font-size: 13px; }
+.fold-btn { color: var(--ink-dim); font-size: 13px; padding: 6px 0; opacity: 1; gap: 8px; }
+.fold-btn:hover { background: none; color: var(--ink-fg); }
+.seg { display: inline-flex; gap: 0; }
+.seg .btn + .btn { border-left: 0; }
+
+/* Where to buy. */
+table.shops { margin-top: 8px; }
+table.shops th { color: var(--dim); }
+table.shops td { border-top-color: var(--rule); }
+table.shops tr.same td { border-top-color: color-mix(in srgb, var(--ink) 10%, transparent); }
+table.shops .sys { margin-left: 8px; font-size: 12px; opacity: .75; }
+table.shops tr.sum td { border-top: 2px solid var(--ink); font-weight: 600; }
+.tile.fog .note { margin: 10px 0 0; max-width: 90ch; }
+.mount .opens { cursor: pointer; }
+.mount .name.opens:hover { text-decoration: underline; text-underline-offset: 4px; }
+.slot .btn.fit { background: var(--ink-fg); color: var(--ink-bg); border-color: var(--ink-fg); font-weight: 600; }
+.slot .btn.fit:hover { opacity: .85; }
+h3.group { margin: 18px 0 0; font-size: 12px; font-weight: 500; color: var(--ink-dim); }
+h3.group + .slots { margin-top: 6px; }
+h3.group + .slots .slot:first-child { border-top: 0; }
+
+/* ---- Your colours (Settings) ---- */
+h3.group.on-plain { color: var(--dim); }
+.colours { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 24px; margin-top: 8px; }
+.colour, .colour label { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.colour label { cursor: pointer; }
+.colour input[type=color] { width: 44px; height: 30px; padding: 0; border: 1px solid var(--rule); background: none; cursor: pointer; flex: none; }
+.colour input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+.colour input[type=color]::-webkit-color-swatch { border: 0; }
+.colour .btn.quiet { margin-left: auto; font-size: 12px; }
+@media (max-width: 980px) { .colours { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.slot .type { font-size: 13px; color: var(--ink-dim); white-space: nowrap; }
+.mark.done { background: var(--green); color: var(--ink); }
+.slot .more { padding-left: 182px; }
+@media (max-width: 1100px) { .slot .more { padding-left: 62px; } }
+.mark.stock { background: var(--lilac); color: var(--ink); }
+.slot .type small { display: block; font-size: 12px; margin-top: 2px; }
+h2.part-title { margin: 28px 0 12px; }
+.reco .muted.small { line-height: 1.45; }
+.reco .btn.back { color: var(--ink-fg); }
+table.fleet { table-layout: fixed; width: 100%; }
+table.fleet td, table.fleet th { overflow: hidden; text-overflow: ellipsis; }
+.slots { margin-top: 6px; }
+.slots .slot:first-child { border-top: 0; }
+
+/* Mining: a laser's module slots sit under it, stepped in. */
+.slot.sub .line { padding-left: 62px; grid-template-columns: 104px minmax(0, 1fr) auto 18px; }
+.slot.sub .size { display: none; }
+.slot.sub .what { font-size: 16px; }
+.slot.sub .more { padding-left: 182px; }
+.slot .does .was { color: var(--ink-dim); font-size: 13px; margin-left: 8px; }
+label.ore { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-soft); }
+
+/* ---- Motion: quick, and only for the thing you just touched or the thing that changed ---- */
+@keyframes rise { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
+@keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+/* A whole screen arrives block by block: the bar at the top first, then each tile a beat after the last. */
+.enter-view > :not(.bento), .enter-view .bento > * { animation: lift 180ms ease-out both; }
+.enter-view .bento > :nth-child(1) { animation-delay: 30ms; }
+.enter-view .bento > :nth-child(2) { animation-delay: 60ms; }
+.enter-view .bento > :nth-child(3) { animation-delay: 90ms; }
+.enter-view .bento > :nth-child(4) { animation-delay: 120ms; }
+.enter-view .bento > :nth-child(5) { animation-delay: 150ms; }
+.enter-view .bento > :nth-child(6) { animation-delay: 180ms; }
+.enter-view .bento > :nth-child(7) { animation-delay: 210ms; }
+.enter-view .bento > :nth-child(8) { animation-delay: 240ms; }
+.enter-view .bento > :nth-child(n+9) { animation-delay: 270ms; }
+.slot .more.enter, .scroll-x.enter, .why.enter, details.enter > :not(summary), details.fold[open]:not([data-fold]) > :not(summary) { animation: rise 180ms ease-out; }
+.tile.enter { animation: lift 180ms ease-out; }
+.numeral.changed, .sub.changed, .does.changed { animation: lift 180ms ease-out; }
+.what.changed { animation: fade 180ms ease-out; }
+#status.changed { animation: fade 180ms ease-out; }
+dialog[open] { animation: lift 180ms ease-out; }
+dialog[open]::backdrop { animation: fade 180ms ease-out; }
+.btn, #tabs button, .slot .line .what, select, input { transition: background-color 120ms ease-out, color 120ms ease-out, opacity 120ms ease-out, border-color 120ms ease-out; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+.still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
+
+/* ---- Map of the route (core/routemap.js) ---- */
+.map-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: start; margin-top: 10px; }
+.maps { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 3px; }
+.maps.one { grid-template-columns: minmax(0, 640px); }
+.routemap { display: block; width: 100%; height: auto; outline: 1px solid var(--ink-line); }
+@media (max-width: 900px) { .map-row { grid-template-columns: 1fr; } }
+.routemap text { font-family: var(--font), sans-serif; }
+.routemap .rm-system { fill: var(--ink-fg); font-size: 14px; font-weight: 600; }
+.routemap .rm-note { fill: var(--ink-dim); font-size: 11px; }
+.routemap .rm-orbit { fill: none; stroke: var(--ink-line); stroke-width: 1; }
+.routemap .rm-star { fill: var(--yellow); }
+.routemap .rm-planet { fill: var(--ink-dim); }
+.routemap .rm-planet-name { fill: var(--ink-dim); font-size: 11px; }
+.routemap .rm-leg { stroke: var(--ink-fg); stroke-width: 1.6; }
+.routemap .rm-arrow { fill: var(--ink-fg); }
+.routemap .rm-gate { fill: none; stroke: var(--olive); stroke-width: 1.6; }
+.routemap .rm-gate-name { fill: var(--olive); font-size: 11px; font-weight: 600; }
+.routemap .rm-stop rect { fill: var(--ink-fg); }
+.routemap .rm-stop text { fill: var(--ink-bg); font-size: 12px; font-weight: 700; }
+.routemap .rm-start rect { fill: var(--ink-bg); stroke: var(--ink-fg); stroke-width: 1.6; }
+.routemap .rm-start text { fill: var(--ink-fg); }
+.routemap .rm-name { fill: var(--ink-fg); font-size: 12px; }
+.map-key { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 8px 12px; align-items: center; font-size: 14px; min-width: 260px; }
+.map-key li { display: contents; }
+.map-key .n { width: 24px; height: 20px; background: var(--ink-fg); color: var(--ink-bg); display: grid; place-items: center; font-weight: 600; font-size: 12px; }
+.map-key .n.start { width: auto; padding: 0 5px; background: none; color: var(--ink-fg); outline: 1.5px solid var(--ink-fg); font-size: 11px; }
+
+/* ---- Hold drawings (core/holdview.js) ---- */
+.hold-pic { margin-bottom: 4px; }
+.holdview { display: block; max-width: 100%; height: auto; }
+.holdview .hv-floor { fill: var(--ink-hi); stroke: var(--ink-rule); stroke-width: .6; }
+.holdview .hv-wall { stroke: var(--ink-line); stroke-width: .6; }
+.holdview .hv-spine polygon { fill: var(--ink-rule); stroke: var(--ink-line); stroke-width: .6; }
+.holdview .hv-box polygon { stroke: var(--ink-bg); stroke-width: .6; stroke-linejoin: round; }
+.holdview .hv-old { opacity: .42; }
+.holdview .hv-gone polygon { fill: none; stroke: var(--ink-fg); stroke-opacity: .6; stroke-width: .7; stroke-dasharray: 2 1.5; }
+.holdview .hv-exit { stroke: var(--ink-fg); stroke-width: 2.4; stroke-linecap: square; }
+
+/* Numbered load order beside a planned hold. */
+.moves .lines.ordered { grid-template-columns: 22px 14px 64px 170px 120px 1fr; }
+.moves .lines > span:last-child { white-space: normal; }
+.moves .order { width: 20px; height: 18px; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--ink-fg); color: var(--ink-bg); }
+.moves .order:empty { background: none; }
+.stop .ramp { color: var(--ink-fg) !important; font-weight: 600; }
+.holdview .hv-label rect { fill: var(--ink-fg); }
+.holdview .hv-label text { fill: var(--ink-bg); font-weight: 700; font-family: var(--font), sans-serif; }
+
+/* Star map scenery and stop roles. Pick up is green (go), drop off is yellow (money), both is split. */
+.routemap .rm-belt { fill: none; stroke: rgba(200, 157, 112, .1); stroke-width: 14; }
+.routemap .rm-rock { fill: rgba(200, 157, 112, .55); }
+.routemap .rm-moon { fill: var(--ink-dim); }
+.routemap .rm-belt-name { fill: var(--fog); font-size: 11px; font-style: italic; }
+.routemap .rm-stop .rm-pick { fill: var(--green); }
+.routemap .rm-stop .rm-drop { fill: var(--yellow); }
+.routemap .rm-pick-stop text, .routemap .rm-drop-stop text, .routemap .rm-both-stop text { fill: #0a0a0a; }
+.map-roles { display: flex; align-items: center; gap: 6px 8px; font-size: 13px; margin-bottom: 12px; flex-wrap: wrap; }
+.map-roles .n { margin-left: 8px; }
+.map-roles .n:first-child { margin-left: 0; }
+.map-key .n.pick, .map-roles .n.pick { background: var(--green); color: #0a0a0a; }
+.map-key .n.drop, .map-roles .n.drop { background: var(--yellow); color: #0a0a0a; }
+.map-key .n.both, .map-roles .n.both { background: linear-gradient(135deg, var(--green) 50%, var(--yellow) 50%); color: #0a0a0a; }
+.map-roles .n { width: 18px; height: 14px; }
+
+.map-row.wide { grid-template-columns: 1fr; }
+.maps.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.map-row.wide .map-key { grid-template-columns: auto auto auto auto auto auto auto auto auto; gap: 8px 12px; }
+.map-key .here { font-size: 11px; font-weight: 700; outline: 1.5px solid var(--ink-fg); padding: 0 4px; margin-left: 6px; }
+.hold-views { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.frameview .hf-bay { fill: var(--ink-hi); stroke: var(--ink-line); stroke-width: .12; }
+.frameview .hf-floor { fill: var(--ink-line); }
+.frameview .hf-spine { fill: var(--ink-rule); stroke: var(--ink-line); stroke-width: .12; }
+.frameview .hf-box { stroke: rgba(0,0,0,.45); stroke-width: .08; }
+.frameview .hf-box.hv-old { opacity: .55; }
+.frameview .hf-gone { fill: none; stroke: var(--ink-line); stroke-width: .12; stroke-dasharray: .4 .3; }
+.frameview .hf-head { fill: var(--ink-muted, #999); }
+.frameview .hf-num { fill: currentColor; font-weight: 600; }
+.holdview .hv-baynum { fill: currentColor; font-weight: 600; }
+.holdview .hv-unused { opacity: .4; }
+
+/* ---- Wide screens (a Xeneon Edge strip, an ultrawide): use the width ----
+   The page runs edge to edge on eight columns. The plan puts the summary,
+   the stats and the map side by side, and the route's stops become cards in
+   a row that scrolls sideways, so the page stays short. Tiles that span four
+   columns elsewhere sit two to a row. */
+@media (min-width: 1800px) {
+  main { max-width: none; padding-left: 24px; padding-right: 24px; }
+  .bento { grid-template-columns: repeat(8, minmax(0, 1fr)); grid-auto-flow: row dense; }
+  /* One band across the top: summary, the four stats two by two, then the map on the right half. */
+  .bento > .map-tile { grid-column: 5 / span 4; grid-row: 1 / span 2; }
+  .bento > .take-tile, .bento > .take-tile + .tile { grid-column: span 4; }
+  .bento > .route-tile { grid-column: 1 / -1; }
+  .route-tile .stops { grid-auto-flow: column; grid-auto-columns: minmax(560px, max-content); overflow-x: auto; gap: 0; padding-bottom: 8px; scroll-snap-type: x proximity; }
+  .route-tile .stop, .tile.ink.route-tile .stop { grid-template-columns: 34px minmax(0, 1fr); border-top: 0; border-left: 1px solid var(--rule); padding: 4px 22px 8px; scroll-snap-align: start; }
+  .route-tile .stop:first-child { border-left: 0; padding-left: 0; }
+  .route-tile .stop > :nth-child(n+3) { grid-column: 2; }
+  .map-tile .map-row { grid-template-columns: minmax(0, 1fr) minmax(220px, auto); }
+}
+/* Short and wide (the Xeneon at 2560 x 720): smaller headline numbers so the top row fits. */
+@media (min-width: 1800px) and (max-height: 900px) {
+  .hero { min-height: 240px; }
+  .headline { font-size: 52px; }
+  .stat { min-height: 116px; }
+  .numeral { font-size: 44px; }
+}
+
+/* ---- Short, wide strip (a Xeneon Edge: 2560 x 720, or less in Big size) ----
+   Everything is cut down so the plan's top band fits on one screen and each
+   route card fits under it: one row of controls, small headline numbers,
+   and the map and hold pictures capped in height. */
+@media (min-aspect-ratio: 5/2) and (max-height: 780px) {
+  header { padding-top: 6px; padding-bottom: 6px; }
+  html[data-platform="win32"] header { min-height: 44px; }
+  main { padding-top: 2px; }
+  .filters select { min-width: 150px; }
+  .filters label { gap: 2px; }
+  /* The pickers and Tune on one line. */
+  .filters:has(+ details.more) { display: inline-flex; vertical-align: bottom; margin-right: 14px; }
+  details.more { display: inline-block; vertical-align: bottom; margin-bottom: 14px; }
+  details.more[open] { display: block; }
+  .tile { padding: 12px 16px; }
+  .hero { min-height: 0; gap: 10px; }
+  .headline, .headline[style] { font-size: 34px !important; }
+  .stat { min-height: 0; gap: 8px; }
+  .numeral { font-size: 32px; }
+  .numeral small { font-size: 13px; }
+  .map-tile .routemap { max-height: calc(100vh - 300px); min-height: 200px; width: auto; max-width: 100%; }
+  .map-tile .map-key { font-size: 13px; }
+  /* During a run there is no row of pickers above, so the map can be taller. */
+  .run-map .routemap { max-height: calc(100vh - 150px); }
+  .map-tile .map-key .muted.small { display: none; }
+  .map-tile > .row .muted.small { display: none; }
+  .map-tile .maps, .map-tile .maps.one, .map-tile .maps.three { display: flex; gap: 3px; }
+  .map-tile .map-key li { padding: 1px 0; min-height: 0; }
+  .route-tile > .row .muted.small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .route-tile .holdview { max-height: calc(100vh - 250px); width: auto; max-width: 100%; }
+  .route-tile .stop { padding-top: 0; }
+}
+
+/* ---- Loadout: one bento normally, in its usual order; two columns on a wide screen ----
+   The wrappers vanish (display: contents) so their tiles sit straight in the bento. */
+.lo-col, .lo-a, .lo-c, .lo-d, .lo-f { display: contents; }
+.lo-a > * { order: 1; } .lo-b { order: 2; } .lo-c > * { order: 3; } .lo-d > * { order: 4; }
+.lo-e { order: 5; } .lo-f > * { order: 6; } .lo-notes { order: 7; }
+@media (min-width: 1800px) {
+  .loadout-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .loadout-grid * { order: 0 !important; }
+  .loadout-grid .lo-col, .loadout-grid .lo-c, .loadout-grid .lo-f { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+  .loadout-grid .lo-a, .loadout-grid .lo-d { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+  .loadout-grid .lo-c:empty, .loadout-grid .lo-f:empty { display: none; }
+  .loadout-grid .stat { min-height: 110px; }
+  .loadout-grid > .lo-notes { grid-column: 1 / -1; }
+}
+
+/* Wide screens, tidier rows: during a run the current stop and the progress box
+   stand as tall as the map beside them, and in any map tile the stop list sits
+   right next to the map instead of across a gap. */
+@media (min-width: 1800px) {
+  .bento:has(> .run-map) > .tile:not(.run-map) { grid-row: span 2; }
+  .map-tile .map-row { grid-template-columns: auto minmax(240px, 1fr); justify-content: start; }
+  .map-tile .maps { justify-content: start; }
+}
+
+/* Route map: one system at a time, a button per system when the route crosses systems. */
+.map-tabs { margin-left: 16px; flex-wrap: wrap; }
+.map-tabs .map-tab-stops { opacity: .65; font-weight: 400; margin-left: 4px; }
+.tile.ink .map-tabs .btn { color: var(--ink-fg); border-color: var(--ink-line); }
+.tile.ink .map-tabs .btn.solid { background: var(--ink-fg); color: var(--ink-bg); }
+/* The hold during a run: one stop, so no stop number column and no divider. */
+.run-hold .stop, .tile.ink.run-hold .stop { display: block; border: 0; padding: 8px 0 0; }
+.run-hold .ramp { color: var(--ink-fg); font-weight: 600; font-size: 14px; }
+@media (min-width: 1800px) { .route-tile.run-hold .stops { display: block; } .run-hold .manifest { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; align-items: start; } }
+.lines .is-done { opacity: .35; text-decoration: line-through; }
+/* Where you are: a ring and "YOU" over that marker on the map, and a tag in the stop list. */
+.routemap .rm-you { fill: none; stroke: var(--orange); stroke-width: 2.5; }
+.routemap .rm-you-dot { fill: var(--orange); }
+.routemap .rm-you-label { fill: var(--orange); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
+.map-key .you { margin-left: 8px; font-size: 11px; font-weight: 700; color: #0a0a0a; background: var(--orange); padding: 1px 5px; }
+.map-key .n.you { background: var(--orange); color: #0a0a0a; }

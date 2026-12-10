@@ -150,7 +150,12 @@
     if (ship.productionStatus && ship.productionStatus !== 'flight-ready') {
       blockers.push('Not flight ready (' + ship.productionStatus + ')');
     }
-    if (!(ship.cargoCapacity > 0)) {
+    // A package (a box or item, no SCU amount) fits any hold. A ship with no hold can still
+    // take it if there is room to stand aboard with it; the data cannot say, so it is noted, not blocked.
+    const packageOnly = Array.isArray(contract.lines) && contract.lines.length > 0 && contract.lines.every((l) => l.package);
+    if (packageOnly) {
+      // nothing to block on size
+    } else if (!(ship.cargoCapacity > 0)) {
       blockers.push('No cargo hold');
     } else if (largestLoad(contract) > ship.cargoCapacity) {
       // One load cannot be split, so a load bigger than the hold rules the ship out.
@@ -159,7 +164,7 @@
     // Several loads that each fit but not all together: the ship can do the job,
     // going back for the rest. The plan works the same way, so the two agree.
     const severalTrips = ship.cargoCapacity > 0 && largestLoad(contract) <= ship.cargoCapacity && (contract.quantity || 0) > ship.cargoCapacity;
-    if (contract.containerSize && ship.maxContainerSCU != null && contract.containerSize > ship.maxContainerSCU) {
+    if (!packageOnly && contract.containerSize && ship.maxContainerSCU != null && contract.containerSize > ship.maxContainerSCU) {
       blockers.push(
         'Cargo grid takes containers up to ' + ship.maxContainerSCU + ' SCU, contract uses ' + contract.containerSize + ' SCU'
       );
@@ -213,7 +218,10 @@
     // 2. Ship suitability.
     // Right-sizing: the smallest ship that holds the cargo scores highest.
     let fit = 50;
-    if (contract.quantity > 0 && ship.cargoCapacity > 0) {
+    if (packageOnly) {
+      fit = ship.cargoCapacity > 0 ? 80 : 30;
+      reasons.push(ship.cargoCapacity > 0 ? 'A package: fits any hold' : 'A package and no cargo hold: works only if there is room to stand aboard with it');
+    } else if (contract.quantity > 0 && ship.cargoCapacity > 0) {
       const utilisation = Math.min(1, contract.quantity / ship.cargoCapacity);
       // A ship that must go back for the rest is a worse fit than one that
       // takes it all: the fit is shared out over the trips it needs.
@@ -292,6 +300,8 @@
   function formatDistance(distance) {
     if (distance == null) return 'unknown';
     const gm = distance / GM;
+    // Short hops (a station and the city below it) in thousands of kilometres, not "0 Gm".
+    if (gm < 0.1) return (Math.round(distance / 1e6) * 1000).toLocaleString('en-US') + ' km';
     return (gm >= 10 ? Math.round(gm) : Math.round(gm * 10) / 10) + ' Gm';
   }
 

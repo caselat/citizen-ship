@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { scoring, catalogue, parser, locations, planner, missions, glyphs } = window.HC;
+  const { scoring, catalogue, parser, locations, planner, missions, glyphs, loadout, gamelog, cargoGrids, holdView, routeMap } = window.HC;
   const api = window.hc;
 
   const STATUSES = ['available', 'accepted', 'traveling', 'docked', 'loading', 'inTransit', 'unloading', 'completed', 'abandoned'];
@@ -36,19 +36,47 @@
     // Hauling mission records from the API, used to look up reputation by title.
     missions: [],
     commodities: [], // cargo names from the wiki API, for the job form's type-ahead
-    // Ships that cannot land with cargo (your tick on the Fleet tab): { shipID: true/false }
+    // Weapon loadouts fetched for single ships: { shipID: loadout } (see core/loadout.js).
+    loadouts: {},
+    // Every ship gun worth recommending, from the wiki (see core/loadout.js gunCatalogue).
+    weapons: [],
+    weaponsVersion: '',
+    missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
+    components: [], // every shield, power plant, cooler and quantum drive (see core/loadout.js componentCatalogue)
+    lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
+    modules: [],
+    heads: [], // every salvage head, and below it every module a head holds (see core/loadout.js salvageCatalogue)
+    scrapers: [],
+    ores: [], // the ores a ship can mine, with the wiki's resistance and instability for each
+    ore: '', // the ore you are after, for the mining laser recommendation ('' = no ore chosen)
+    // Builds you are trying on the Loadout tab: { shipID: { goal, picks: { slot key: gun id, '' = stock } } }
+    builds: {},
+    buyFrom: 'cheapest', // 'cheapest' | 'nearest': which shops the shopping list uses
+    // Ships that cannot land with cargo (your tick in Settings, under Fleet): { shipID: true/false }
     externalOnlyOverrides: {},
     // Planner settings. Stop times are the player's own numbers, 0 = not counted.
     minutesExternalStop: 0, // a stop at an external freight elevator
     minutesHangarStop: 0, // a stop that needs a hangar or pad landing
     planStyle: 'balanced', // 'best' | 'balanced' | 'everything'
     defaultStatus: 'available', // status given to newly read contracts
+    // Star Citizen's Game.log, followed while the app is open (see core/gamelog.js). Read only.
+    gameLogOn: true,
+    gameLogPath: '', // '' = the standard place in the game's LIVE folder
+    autoCapture: true, // read the screen when the log shows a hauling contract accepted
+    liveView: true, // keep a live view of the game window open while it runs (instant captures); off: opened at each accept
+    captureSound: true, // a short sound when an accepted contract's screen is captured, and a low one when that fails
+    dismissedMissions: [], // game contracts you cleared or dismissed from the "not in the app yet" note (mission IDs)
+    hereFrom: '', // 'log' when "where I am" was last set from the game log, 'you' when you chose it
     ground: 'light', // 'light' | 'dark'
+    debug: false, // debug mode: keeps every read and its screenshot, and shows the Debug report button
+    keepGameFocus: false, // clicks on the app leave the game focused (sound keeps playing); typing into the app is off
+    size: 'normal', // 'normal' | 'big': big zooms the whole app, for a small touch screen like a Xeneon Edge
+    colours: {}, // your own colours, by what they mean: { money: '#f7b41b', ... }. Empty means the built-in palette.
     // The run in progress: a frozen copy of the plan with a tick box per action.
     run: null,
   };
 
-  const ui = { tab: 'plan', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
+  const ui = { loadoutShipID: '', loadoutBusy: false, soldOnly: true, tab: 'plan', motion: 'tab', tuneOpen: false, status: 'Ready', syncing: false, fleetSearch: '', ownedOnly: false, open: new Set(), draft: null, here: { system: '', bodyID: null } };
 
   // ---- Helpers ---------------------------------------------------------------
 
@@ -82,7 +110,16 @@
 
   function setStatus(message) {
     ui.status = message;
-    $('#status').textContent = message;
+    showStatus();
+  }
+  // The corner message fades in when its words change.
+  function showStatus() {
+    const el = $('#status');
+    if (el.textContent === ui.status) return;
+    el.textContent = ui.status;
+    el.classList.remove('changed');
+    void el.offsetWidth; // lets the fade start again
+    el.classList.add('changed');
   }
 
   // Ships that cannot land with cargo and so need external freight elevators.
@@ -141,13 +178,29 @@
 
   // The station record for a real location, added on first use.
   function stationIDForLocation(loc) {
-    let station = state.stations.find((s) => s.locationID === loc.id);
+    let station = state.stations.find((s) => s.locationID === loc.id && !s.approximate);
     if (!station) {
       const id = state.stations.some((s) => s.id === loc.id) ? 'loc-' + loc.id : loc.id;
       station = { id, name: loc.name, locationID: loc.id, system: loc.system || '', hasExternalCargo: null, riskLevel: 0, notes: '' };
       state.stations.push(station);
     }
     return station.id;
+  }
+
+  // A region ("Keeger Belt"): its own stop, measured from a known place inside it, so travel is roughly right.
+  function regionNote(match) {
+    return 'Somewhere in the ' + match.region + '. Distance measured from ' + match.location.name + ', so it is approximate.';
+  }
+  function stationIDForRegion(match) {
+    const existing = state.stations.find((s) => s.name.toLowerCase() === match.region.toLowerCase());
+    if (existing) {
+      Object.assign(existing, { locationID: match.location.id, system: match.location.system || '', approximate: true, notes: regionNote(match) });
+      return existing.id;
+    }
+    let id = 'region-' + match.region.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    for (let n = 2; state.stations.some((s) => s.id === id); n++) id = id.replace(/-\d+$/, '') + '-' + n;
+    state.stations.push({ id, name: match.region, locationID: match.location.id, system: match.location.system || '', approximate: true, hasExternalCargo: null, riskLevel: 0, notes: regionNote(match) });
+    return id;
   }
 
   // Finds a station by name, or adds one with unverified capabilities.
@@ -158,13 +211,14 @@
     const raw = locations.cleanName(name);
     if (!raw) return 'unknown';
     const match = locations.matchLocation(raw, state.locations);
+    if (match && match.how === 'region') return stationIDForRegion(match);
     if (match) return stationIDForLocation(locations.sameNameChoice(match.location, state.locations, hereSystem()).location);
     const existing = state.stations.find((s) => s.name.toLowerCase() === raw.toLowerCase());
     if (existing) return existing.id;
     const slug = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'station';
     let id = slug;
     for (let n = 2; state.stations.some((s) => s.id === id); n++) id = slug + '-' + n;
-    state.stations.push({ id, name: raw, hasExternalCargo: null, riskLevel: 0, notes: 'Not matched to a known location, so travel time is unknown.' });
+    state.stations.push({ id, name: raw, hasExternalCargo: null, riskLevel: 0, notes: 'Not matched to a known location, travel time unknown.' });
     return id;
   }
 
@@ -206,7 +260,9 @@
       if (!station.locationID) {
         station.name = locations.cleanName(station.name);
         const match = locations.matchLocation(station.name, state.locations);
-        if (match) {
+        if (match && match.how === 'region') {
+          Object.assign(station, { locationID: match.location.id, system: match.location.system || '', approximate: true, notes: regionNote(match) });
+        } else if (match) {
           station.locationID = match.location.id;
           station.name = match.location.name;
           station.system = match.location.system || '';
@@ -214,7 +270,7 @@
         }
       }
       const twin = state.stations.find(
-        (other) => other !== station && ((station.locationID && other.locationID === station.locationID) || other.name.toLowerCase() === station.name.toLowerCase())
+        (other) => other !== station && ((station.locationID && !station.approximate && !other.approximate && other.locationID === station.locationID) || other.name.toLowerCase() === station.name.toLowerCase())
       );
       if (twin) mergeStation(station.id, twin.id);
     }
@@ -231,7 +287,7 @@
     const to = state.stations.find((s) => s.id === toStationID);
     let result = null;
     if (from && to && from.locationID && to.locationID) {
-      result = from.locationID === to.locationID ? { distance: 0, jumps: 0 } : locations.distanceBetween(from.locationID, to.locationID, state.locations, state.jumps);
+      result = from.locationID === to.locationID ? { distance: 0, jumps: 0 } : locations.distanceBetween(from.locationID, to.locationID, state.locations, allJumps());
     }
     distanceCache.set(key, result);
     return result;
@@ -268,13 +324,13 @@
 
   // Why a contract has no travel time, in plain words. '' when it has one.
   function missingDistanceReason(contract) {
-    if (!state.locations.length) return 'No position data yet. Click Sync Data on the Fleet tab while online.';
+    if (!state.locations.length) return 'No position data yet. Press Sync now in Settings while online.';
     const unmatched = scoring.routeStopIDs(contract)
       .map((id) => state.stations.find((s) => s.id === id))
       .filter((s) => !s || !s.locationID)
       .map((s) => (s ? s.name : 'unknown'));
     if (unmatched.length) return 'No known location matches: ' + [...new Set(unmatched)].join(', ') + '. Edit the contract to correct the name.';
-    if (scoring.routeStopIDs(contract).length < 2) return 'Needs a pick up and a drop off.';
+    if (scoring.routeStopIDs(contract).length < 2) return 'Needs pick up and a drop off.';
     return 'No position or jump route is known between these locations.';
   }
 
@@ -283,8 +339,13 @@
   function cargoLines(contract) {
     const lines = planner.cargoRows(contract);
     if (lines.length < 2) return [];
-    return lines.map((l) => ({ cargo: l.cargo || '?', quantity: l.qty, from: stationName(l.fromStationID), to: stationName(l.toStationID) }));
+    return lines.map((l) => ({ cargo: l.cargo || '?', quantity: l.qty, package: !!l.package, from: stationName(l.fromStationID), to: stationName(l.toStationID) }));
   }
+  // A package (box or item, no SCU amount) is shown by name, with no amount.
+  const amountText = (qty, isPackage) => (isPackage ? '' : fmt(qty) + ' SCU ');
+  const packageOnly = (contract) => Array.isArray(contract.lines) && contract.lines.length > 0 && contract.lines.every((l) => l.package);
+  // A load typed with no amount and named like a package is one: "Package", "Box", "Item".
+  const PACKAGE_NAME = /\b(package|parcel|box|item|crate)\b/i;
 
   function scoreAll() {
     const candidates = activeShips();
@@ -332,8 +393,8 @@
   // A tile with a small label and one large figure.
   function stat(colour, label, figure, sub, extra) {
     return (
-      '<div class="tile stat ' + colour + (colour ? ' on-colour' : '') + '"><div class="label">' + label + '</div><div><div class="numeral">' + figure + '</div>' +
-      (sub ? '<div class="sub">' + sub + '</div>' : '') + (extra || '') + '</div></div>'
+      '<div class="tile stat ' + colour + (colour ? ' on-colour' : '') + '"><div class="label">' + label + '</div><div><div class="numeral" data-m="n:' + esc(label) + '">' + figure + '</div>' +
+      (sub ? '<div class="sub" data-m="s:' + esc(label) + '">' + sub + '</div>' : '') + (extra || '') + '</div></div>'
     );
   }
 
@@ -354,13 +415,38 @@
   const PLAN_STYLES = { best: 1, balanced: 0.5, everything: 0 };
   const MAX_PLAN_SHIPS = 15;
 
+  // The jump list with connections the download is known to miss (Nyx to Stanton).
+  let jumpCache = null;
+  function allJumps() {
+    if (!jumpCache || jumpCache.jumps !== state.jumps || jumpCache.locations !== state.locations) {
+      jumpCache = { jumps: state.jumps, locations: state.locations, all: locations.withKnownJumps(state.jumps, state.locations) };
+    }
+    return jumpCache.all;
+  }
+
+  // Can this ship carry this run with nothing ever in the way? Ships with no
+  // known grid shape are planned on SCU alone. Answers are remembered between
+  // screens, because the plan is rebuilt often and a layout takes a moment.
+  const loadChecks = new Map();
+  function loadCheck(ship, plan) {
+    const record = cargoGrids.findGrid(ship.name, null, ship.cargoCapacity);
+    if (!record) return true;
+    const boxOf = (i) => { const line = plan.lines[i]; const c = state.contracts.find((x) => x.id === line.contractID); return line.box || (c ? c.containerSize : null); };
+    const key = JSON.stringify([record.name, plan.lines.map((l, i) => [l.contractID, l.qty, l.package ? 1 : 0, boxOf(i)]), plan.steps.map((st) => [st.load, st.unload])]);
+    if (!loadChecks.has(key)) {
+      if (loadChecks.size > 500) loadChecks.clear();
+      loadChecks.set(key, cargoGrids.unplaced(plan, record, boxOf) === 0);
+    }
+    return loadChecks.get(key);
+  }
+
   function buildPlans() {
     const live = state.contracts.filter((c) => !FINISHED.has(c.status));
     let ships = activeShips().filter((s) => s.cargoCapacity > 0 && s.isSpaceship !== false && (!s.productionStatus || s.productionStatus === 'flight-ready')).map(withShipFlags);
     if (state.selectedShipID !== 'auto') ships = ships.filter((s) => s.id === state.selectedShipID);
-    if (!live.length) return { empty: 'No active contracts. Add offers from the Queue tab first.' };
-    if (!ships.length) return { empty: 'No cargo ship to plan with. Sync data and tick your ships on the Fleet tab.' };
-    if (ships.length > MAX_PLAN_SHIPS) return { empty: 'Planning compares up to ' + MAX_PLAN_SHIPS + ' ships. Tick the ships you own on the Fleet tab, or pick one ship above.' };
+    if (!live.length) return { empty: 'No active contracts.' };
+    if (!ships.length) return { empty: 'No cargo ship to plan with. Sync data and tick your ships in Settings, under Fleet.' };
+    if (ships.length > MAX_PLAN_SHIPS) return { empty: 'Planning compares up to ' + MAX_PLAN_SHIPS + ' ships. Tick the ships you own in Settings, under Fleet, or pick one ship above.' };
     const start = state.currentLocationID !== 'auto' && stationHasPosition(state.currentLocationID) ? state.currentLocationID : null;
     const stationByID = (id) => state.stations.find((st) => st.id === id);
     const plans = planner.plan({
@@ -377,6 +463,7 @@
       stationName,
       pickiness: PLAN_STYLES[state.planStyle] == null ? 0.5 : PLAN_STYLES[state.planStyle],
       maxContracts: 10,
+      loadCheck,
     });
     return { plans, live, start };
   }
@@ -393,11 +480,14 @@
       leg: step.leg,
       actions: step.unload.map((i) => ({ type: 'unload', index: i })).concat(step.load.map((i) => ({ type: 'load', index: i }))).map((a) => {
         const line = plan.lines[a.index];
-        return { type: a.type, contractID: line.contractID, cargo: line.cargo, qty: line.qty, to: stationName(line.to), done: false };
+        return Object.assign({ type: a.type, contractID: line.contractID, cargo: line.cargo, qty: line.qty, to: stationName(line.to), done: false }, line.package ? { package: true } : {});
       }),
     }));
     for (const id of plan.acceptIDs) state.contracts.find((c) => c.id === id).status = 'accepted';
-    state.run = { shipName: plan.ship.name, startedAt: new Date().toISOString(), contractIDs: plan.contractIDs.slice(), steps };
+    state.run = { shipName: plan.ship.name, startedAt: new Date().toISOString(), contractIDs: plan.contractIDs.slice(), steps, startID: state.currentLocationID,
+      // Kept so the hold can be drawn during the run, the same as in the plan.
+      lines: plan.lines.map((l) => Object.assign({ cargo: l.cargo, qty: l.qty, contractID: l.contractID, to: l.to }, l.box ? { box: l.box } : {}, l.package ? { package: true } : {})),
+      loads: plan.steps.map((st) => ({ load: st.load.slice(), unload: st.unload.slice() })) };
     state.selectedShipID = plan.ship.id;
   }
 
@@ -433,6 +523,40 @@
 
   // ---- Run: the checklist for the plan you are flying ---------------------------------
 
+  // A run as a plan again, for drawing its hold: its ship, loads and stops. Runs started
+  // before the loads were kept are rebuilt from the checklist: each load is matched to
+  // the unload of the same job, cargo and amount further on.
+  function runAsPlan(run) {
+    const ship = state.ships.find((x) => x.name === run.shipName);
+    if (!ship) return null;
+    let lines = run.lines;
+    let loads = run.loads;
+    if (!lines || !loads || loads.length !== run.steps.length) {
+      lines = [];
+      loads = run.steps.map(() => ({ load: [], unload: [] }));
+      const open = [];
+      run.steps.forEach((step, si) => {
+        for (const a of step.actions) {
+          if (a.type === 'load') {
+            const i = lines.push(Object.assign({ cargo: a.cargo, qty: a.qty, contractID: a.contractID, to: '' }, a.package ? { package: true } : {})) - 1;
+            loads[si].load.push(i);
+            open.push(i);
+          }
+        }
+      });
+      run.steps.forEach((step, si) => {
+        for (const a of step.actions.filter((x) => x.type === 'unload')) {
+          const k = open.findIndex((i) => lines[i].contractID === a.contractID && lines[i].cargo === a.cargo && lines[i].qty === a.qty && loads.findIndex((l) => l.load.includes(i)) < si);
+          if (k < 0) continue;
+          const i = open.splice(k, 1)[0];
+          lines[i].to = step.stationID;
+          loads[si].unload.push(i);
+        }
+      });
+    }
+    return { ship, lines, steps: run.steps.map((step, si) => ({ stationID: step.stationID, leg: step.leg, load: loads[si].load, unload: loads[si].unload })) };
+  }
+
   function viewRun() {
     const run = state.run;
     const progress = runProgress();
@@ -444,7 +568,7 @@
     const checks = (step, si) =>
       step.actions.map((a, ai) =>
         '<label class="check' + (a.done ? ' done' : '') + '"><input type="checkbox" data-run="' + si + ':' + ai + '"' + (a.done ? ' checked' : '') + '>' +
-        '<span class="verb">' + (a.type === 'unload' ? 'Unload' : 'Load') + '</span><span>' + esc(fmt(a.qty)) + ' SCU ' + esc(a.cargo) +
+        '<span class="verb">' + (a.type === 'unload' ? 'Unload' : 'Load') + '</span><span>' + esc(amountText(a.qty, a.package)) + esc(a.cargo) +
         ' <span class="for">' + (a.type === 'load' ? 'for ' + esc(a.to) + ', ' : '') + esc(jobTitle(a.contractID)) + '</span></span></label>'
       ).join('');
     const where = (step) => (step.leg > 0 ? esc(scoring.formatDistance(step.leg)) + ' quantum, ' : '') + (step.external ? 'external elevator' : step.needsElevator ? 'elevator not confirmed' : 'hangar landing');
@@ -460,6 +584,26 @@
         '<div class="tile red span-3 on-colour"><div class="row"><div class="label">Stop ' + (nextIndex + 1) + ' of ' + run.steps.length + ', ' + where(step) + '</div>' +
         '<button class="btn small push" data-action="run-stop" data-id="' + nextIndex + '">Tick all</button></div>' +
         '<p class="headline" style="margin:18px 0 14px">' + esc(step.stationName) + '</p>' + checks(step, nextIndex) + '</div>';
+    }
+
+    // The hold at the next stop, as in the plan: the picture, which way to land, and the order to move the loads.
+    let holdTile = '';
+    const asPlan = nextIndex >= 0 ? runAsPlan(run) : null;
+    if (asPlan) {
+      const kit = holdKit(asPlan, new Map(state.contracts.map((c) => [c.id, c])));
+      const step = asPlan.steps[nextIndex];
+      // Ticked so far at this stop, as plan lines: the checklist lists unloads then loads, each in the plan's order.
+      const acts = run.steps[nextIndex].actions;
+      const done = new Set();
+      acts.filter((a) => a.type === 'unload').forEach((a, k) => { if (a.done && step.unload[k] != null) done.add(step.unload[k]); });
+      acts.filter((a) => a.type === 'load').forEach((a, k) => { if (a.done && step.load[k] != null) done.add(step.load[k]); });
+      if (kit.packed) {
+        holdTile = '<div class="tile ink span-4 route-tile run-hold"><div class="row"><h2>Hold at stop ' + (nextIndex + 1) + '</h2>' +
+          (kit.rampNote(nextIndex) ? '<span class="ramp push">' + esc(kit.rampNote(nextIndex)) + '</span>' : '') + '</div>' +
+          '<div class="stops"><div class="stop"><div class="manifest">' + kit.holdPicture(nextIndex, done) +
+          '<div class="moves"><div><div class="col-label">Unload</div>' + kit.moveList(step.unload, false, kit.unloadGroups(nextIndex).map((g) => Object.assign({}, g, { n: 0 })), done) + '</div>' +
+          '<div><div class="col-label">Load, in this order</div>' + kit.moveList(step.load, true, kit.loadGroups(nextIndex), done) + '</div></div></div></div></div></div>';
+      }
     }
 
     const others = run.steps
@@ -480,6 +624,10 @@
       stat('', 'Done so far', progress.done + '<small>of ' + progress.total + '</small>', esc(run.shipName),
         '<div class="bar"><div style="width:' + (progress.total ? Math.round((progress.done / progress.total) * 100) : 0) + '%"></div></div>' +
         (nextIndex < 0 ? '' : '<div class="row" style="margin-top:14px"><button class="btn small" data-action="run-end">End run early</button></div>')) +
+      // The same map as the plan. A run started before the start was kept begins at its first stop.
+      routeMapTile(run.startID || (run.steps[0] && run.steps[0].stationID), run.steps.map((step) => ({ stationID: step.stationID, leg: step.leg,
+        pick: step.actions.some((a) => a.type === 'load'), drop: step.actions.some((a) => a.type === 'unload') })), nextIndex < 0 ? '' : String(nextIndex + 1)).replace('map-tile', 'map-tile run-map') +
+      holdTile +
       '</div><div class="stack section">' + others + '</div>'
     );
   }
@@ -501,7 +649,7 @@
     const opt = (value, label, selected) => '<option value="' + esc(value) + '"' + (selected ? ' selected' : '') + '>' + esc(label) + '</option>';
     const atID = path ? station.locationID : '';
 
-    let html = '<label>I am in<select data-here="system">' + opt('', 'Not set', !here.system) +
+    let html = '<label>System<select data-here="system">' + opt('', 'Not set', !here.system) +
       locations.systemsOf(state.locations).map((s) => opt(s, systemLabel(s), s === here.system)).join('') + '</select></label>';
     if (!here.system) return html;
 
@@ -538,10 +686,606 @@
     if (level === 'system') ui.here = { system: value, bodyID: null };
     else if (level === 'place') ui.here = { system: ui.here.system, bodyID: value.startsWith('body:') ? value.slice(5) : null };
     state.currentLocationID = loc ? stationIDForLocation(loc) : 'auto';
+    state.hereFrom = 'you';
     if (loc) confirmHere();
   }
 
+  // ---- Game.log: followed while the app is open (see core/gamelog.js) -----------------
+  // ui.log: { status: 'off' | 'looking' | 'reading' | 'missing' | 'error', path, error,
+  //           place: { text, name, time } (the last place the log named), missions: Map of
+  //           missionId -> { title, company, contract }, unmatched: [{ missionId, title }] }
+  // The log tells where you last used a terminal, and which contracts you accepted,
+  // finished, failed or dropped. Jobs are matched by title, then by the game's mission ID.
+
+  const titleKey = (title) => String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+  async function startGameLog() {
+    if (!api.gameLogStart) return;
+    if (!state.gameLogOn) {
+      await api.gameLogStop();
+      ui.log = { status: 'off', missions: new Map(), unmatched: [] };
+      return;
+    }
+    const file = state.gameLogPath || (await api.gameLogDefault());
+    ui.log = { status: file ? 'looking' : 'missing', path: file || '', missions: new Map(), unmatched: [] };
+    if (!file) return;
+    const result = await api.gameLogStart(file);
+    if (!result || !result.ok) ui.log.status = 'missing';
+  }
+
+  function logPlace(event) {
+    const place = gamelog.placeFromCode(event.code);
+    const loc = gamelog.matchPlace(place, state.locations, locations);
+    ui.log.place = { text: place ? place.text : event.code, name: loc ? loc.name : '', time: event.time };
+    if (!loc) return false;
+    // A place you chose yourself after the log's last mention stays.
+    if (state.hereFrom === 'you' && state.hereConfirmedAt && event.time && new Date(state.hereConfirmedAt) > new Date(event.time)) return false;
+    const id = stationIDForLocation(loc);
+    const changed = state.currentLocationID !== id || state.hereFrom !== 'log';
+    state.currentLocationID = id;
+    state.hereFrom = 'log';
+    confirmHere();
+    return changed;
+  }
+
+  function logAccepted(event) {
+    const info = ui.log.missions.get(event.missionId) || {};
+    info.title = event.title;
+    ui.log.missions.set(event.missionId, info);
+    if (!event.missionId) return false;
+    const acceptedAt = event.time ? new Date(event.time).getTime() : 0;
+    if (Date.now() - acceptedAt < 15000) newestAccept = Math.max(newestAccept, acceptedAt);
+    // Only delivery work is tracked; other contracts are not jobs in this app.
+    const delivery = info.contract ? gamelog.isDeliveryJob(info) : true;
+    // ui.log.unmatched holds every delivery contract open in the game this session. The note shows
+    // the ones no job is linked to, worked out when it is drawn, so a job removed later shows up again.
+    if (delivery && !ui.log.unmatched.some((u) => u.missionId === event.missionId)) ui.log.unmatched.push({ missionId: event.missionId, title: event.title });
+    if (state.contracts.some((c) => c.missionId === event.missionId)) return false;
+    const key = titleKey(event.title);
+    const same = state.contracts.filter((c) => !c.missionId && !FINISHED.has(c.status) && titleKey(c.title) === key);
+    const job = same.find((c) => c.status === 'available') || same[0];
+    if (!job) {
+      if (!delivery) return false;
+      // Accepted just now (not a replay of the log when the app opens): read the contract off the screen.
+      const fresh = event.time && Date.now() - new Date(event.time).getTime() < 15000;
+      if (fresh && state.autoCapture && info.contract && api.captureSource) queueCapture(event, info);
+      return false;
+    }
+    job.missionId = event.missionId;
+    if (job.status === 'available') job.status = 'accepted';
+    return true;
+  }
+
+  // ---- Watching the game's screen ------------------------------------------------------
+  // While auto-reading is on and the game is running, a low-rate feed of the game window
+  // stays open (the same kind of capture OBS makes; nothing touches the game). Opening a
+  // feed of a 4K window took about 3.5 s (29 Nov 2026), too slow to start at each accept.
+  //
+  // When a contract is accepted, frames are kept from 2 to 6 s after it, one a second,
+  // and no longer once the next contract is accepted (the screen then shows that one).
+  // Reading comes afterwards from the kept frames, so a slow read never makes the app miss
+  // the screen. The newest kept frame that shows the right title is used: the mobiGlas
+  // types the objectives in letter by letter, so the newest is the most complete.
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const FEED_FPS = 2;
+  // The game window is at least this wide. The Easy Anti-Cheat splash, also called
+  // Star Citizen, is 1200 wide, and text at that size cannot be read.
+  const MIN_GAME_WIDTH = 1280;
+  const GRAB_AT_MS = [2000, 3000, 4000, 5000, 6000];
+  let feed = null; // { stream, video, source, close }
+  let feedOpening = null;
+  let newestAccept = 0; // time of the newest contract accepted while the app was watching
+
+  async function openFeed(source) {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: source.id, maxWidth: 7680, maxHeight: 4320, maxFrameRate: FEED_FPS } },
+    });
+    const video = document.createElement('video');
+    video.muted = true;
+    video.srcObject = stream;
+    await video.play();
+    for (let i = 0; i < 60 && !video.videoWidth; i++) await sleep(50);
+    return { stream, video, source, close: () => stream.getTracks().forEach((track) => track.stop()) };
+  }
+
+  // True when the frame is all black (the game window in fullscreen mode can come back black).
+  const probe = document.createElement('canvas');
+  function isBlack(video) {
+    probe.width = 64;
+    probe.height = 36;
+    const ctx = probe.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(video, 0, 0, 64, 36);
+    const data = ctx.getImageData(0, 0, 64, 36).data;
+    let total = 0;
+    for (let i = 0; i < data.length; i += 4) total += data[i] + data[i + 1] + data[i + 2];
+    return total / (data.length / 4) / 3 < 4;
+  }
+
+  const feedLive = () => feed && feed.stream.getVideoTracks().some((track) => track.readyState === 'live');
+  function closeFeed() {
+    if (feed) feed.close();
+    feed = null;
+  }
+  // Opens the feed on the game window if the game is running. Returns the feed, or null.
+  // check: also look again at which windows exist, and move to a better one (run every 20 s).
+  function ensureFeed(check) {
+    if (feedLive() && !check) return Promise.resolve(feed);
+    if (feedOpening) return feedOpening;
+    feedOpening = (async () => {
+      try {
+        let source = await api.captureSource(false, true);
+        // A lookup that found nothing at all (not even a screen) is tried once more.
+        if (source && !source.ok && !/not running/.test(source.error || '')) source = await api.captureSource(false, true);
+        if (!source || !source.ok) {
+          if (/not running/.test((source && source.error) || '')) closeFeed();
+          return feedLive() ? feed : null;
+        }
+        // Still on a game window that exists and is game sized: keep it.
+        if (feedLive() && feed.source.kind === 'window' && (source.ids || []).includes(feed.source.id) && feed.video.videoWidth >= MIN_GAME_WIDTH) return feed;
+        // Try each window called Star Citizen and keep the biggest that is game sized and not black.
+        let opened = null;
+        for (const id of source.ids || [source.id]) {
+          let tried = null;
+          try {
+            tried = await openFeed(Object.assign({}, source, { id }));
+          } catch (error) {
+            tried = null;
+          }
+          if (!tried) continue;
+          const good = tried.video.videoWidth >= MIN_GAME_WIDTH && !isBlack(tried.video);
+          if (good && (!opened || tried.video.videoWidth > opened.video.videoWidth)) {
+            if (opened) opened.close();
+            opened = tried;
+          } else {
+            tried.close();
+          }
+        }
+        // No game-sized window that shows a picture: either the game is still starting (only the
+        // splash is up) or it is in fullscreen mode and comes back black. Its screen is watched
+        // instead, if that is game sized; otherwise this is tried again in 20 s.
+        if (!opened) {
+          source = await api.captureSource(true, false);
+          if (source && !source.ok) source = await api.captureSource(true, false);
+          if (!source || !source.ok) return null;
+          opened = await openFeed(source);
+          if (opened.video.videoWidth < MIN_GAME_WIDTH || isBlack(opened.video)) {
+            opened.close();
+            return feedLive() ? feed : null;
+          }
+        }
+        closeFeed();
+        feed = opened;
+        return feed;
+      } catch (error) {
+        return null;
+      } finally {
+        feedOpening = null;
+      }
+    })();
+    return feedOpening;
+  }
+  // With the live view on: kept open while the game log is read and auto-reading is on. Every 20 s
+  // it is checked without any window lookup; only a view that closed, went black or shrank (the
+  // game restarted, or only the start-up splash was up) looks for the game window again.
+  // With the live view off: opened at each accept and closed once its frames are kept.
+  let capturing = 0;
+  function keepFeed() {
+    const wanted = state.gameLogOn && state.autoCapture && api.captureSource;
+    if (!wanted || (!state.liveView && !capturing)) { closeFeed(); return; }
+    if (!state.liveView) return;
+    const healthy = feedLive() && feed.video.videoWidth >= MIN_GAME_WIDTH && !isBlack(feed.video);
+    if (!healthy) ensureFeed(true);
+  }
+
+  // Sounds, made here so there are no sound files. Short square-wave blips through a filter,
+  // like a cockpit readout:
+  //   'start'    two quick blips: an accepted contract was seen, hold the screen on it
+  //   'tick'     one click a second while frames are kept, lower each time: the countdown
+  //   'captured' a rising two-tone chirp: the screen is kept, you can move on
+  //   'failed'   two low buzzes: nothing was added
+  let audio = null;
+  function blip(type, hz, at, length, level, filter, toHz) {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    const shape = audio.createBiquadFilter();
+    const start = audio.currentTime + at;
+    osc.type = type;
+    osc.frequency.setValueAtTime(hz, start);
+    if (toHz) osc.frequency.exponentialRampToValueAtTime(toHz, start + length);
+    shape.type = filter[0];
+    shape.frequency.value = filter[1];
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(level, start + 0.004);
+    gain.gain.setValueAtTime(level, start + length * 0.6);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    osc.connect(shape).connect(gain).connect(audio.destination);
+    osc.start(start);
+    osc.stop(start + length + 0.02);
+  }
+  function ping(kind, step) {
+    if (!state.captureSound) return;
+    try {
+      audio = audio || new AudioContext();
+      if (audio.state === 'suspended') audio.resume();
+      if (kind === 'start') {
+        blip('square', 1046, 0, 0.035, 0.07, ['lowpass', 3500]);
+        blip('square', 1046, 0.07, 0.035, 0.07, ['lowpass', 3500]);
+      } else if (kind === 'tick') {
+        // step counts down to 1: each tick a little lower, so you hear it running out.
+        blip('square', 1400 + 180 * (step || 1), 0, 0.018, 0.05, ['highpass', 900]);
+      } else if (kind === 'captured') {
+        blip('square', 1318, 0, 0.045, 0.08, ['lowpass', 4200]);
+        blip('square', 1975, 0.055, 0.09, 0.08, ['lowpass', 4200], 2350);
+      } else {
+        blip('sawtooth', 165, 0, 0.13, 0.12, ['lowpass', 900]);
+        blip('sawtooth', 130, 0.19, 0.2, 0.12, ['lowpass', 800]);
+      }
+    } catch (error) {
+      // No sound is fine.
+    }
+  }
+
+  // Frames for one accepted contract: one a second from 2 to 6 s after the accept, stopping
+  // when a newer contract is accepted. Each is { bitmap, afterMs }.
+  async function keepFrames(event) {
+    const acceptedAt = new Date(event.time).getTime();
+    const frames = [];
+    capturing++;
+    try {
+      const ready = await ensureFeed();
+      // Countdown: a sound and the seconds left in the status line, so you know when you can click away.
+      const lastAt = acceptedAt + GRAB_AT_MS[GRAB_AT_MS.length - 1];
+      const left = () => Math.max(1, Math.ceil((lastAt - Date.now()) / 1000));
+      if (ready) { ping('start'); setStatus('Contract accepted: keep it on screen, ' + left() + ' s'); }
+      for (const offset of ready ? GRAB_AT_MS : []) {
+        const wait = acceptedAt + offset - Date.now();
+        if (wait > 0) await sleep(wait);
+        if (newestAccept > acceptedAt && Date.now() >= newestAccept) break;
+        if (!feedLive() || isBlack(feed.video) || feed.video.videoWidth < MIN_GAME_WIDTH) continue;
+        frames.push({ bitmap: await createImageBitmap(feed.video), afterMs: Date.now() - acceptedAt, from: feed.source ? feed.source.from : '' });
+        // A tick for each second still to go; the last frame gets the "captured" chirp instead.
+        if (offset !== GRAB_AT_MS[GRAB_AT_MS.length - 1] && wait > -500) { ping('tick', left()); setStatus('Contract accepted: keep it on screen, ' + left() + ' s'); }
+      }
+    } finally {
+      capturing--;
+      if (!state.liveView && !capturing) closeFeed();
+    }
+    // A frame taken after the next accept shows that contract: dropped.
+    const kept = frames.filter((frame) => !(newestAccept > acceptedAt && acceptedAt + frame.afterMs >= newestAccept));
+    // Sound as soon as the frames are kept: the screen is no longer needed.
+    ping(kept.length ? 'captured' : 'failed');
+    if (kept.length) setStatus('Contract screen kept: you can move on. Reading it now.');
+    return kept;
+  }
+
+  async function readFrame(frame, title) {
+    const canvas = document.createElement('canvas');
+    canvas.width = frame.bitmap.width;
+    canvas.height = frame.bitmap.height;
+    canvas.getContext('2d').drawImage(frame.bitmap, 0, 0);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const meta = { from: frame.from || '', liveView: !!state.liveView, width: canvas.width, height: canvas.height, frameAfterAcceptMs: frame.afterMs };
+    const result = await api.readCapture(bytes, title, meta);
+    return Object.assign(result || { ok: false }, { capture: meta });
+  }
+
+  // The Capture button: one frame of the game screen now, read like a screenshot. For when the
+  // read after an accept failed, or for an offer you want to plan before taking it.
+  async function captureNow() {
+    if (!api.captureSource || !api.readCapture) return { ok: false, error: 'Capture works in the desktop app only.' };
+    setStatus('Capturing the game screen');
+    let frame = null;
+    capturing++;
+    try {
+      if (await ensureFeed() && feedLive() && !isBlack(feed.video) && feed.video.videoWidth >= MIN_GAME_WIDTH) {
+        frame = { bitmap: await createImageBitmap(feed.video), afterMs: 0, from: feed.source ? feed.source.from : '' };
+      }
+    } finally {
+      capturing--;
+      if (!state.liveView && !capturing) closeFeed();
+    }
+    if (!frame) { ping('failed'); return { ok: false, error: 'The game screen could not be captured. Is the game running? Borderless or windowed mode works.' }; }
+    ping('captured');
+    setStatus('Reading the captured screen');
+    try {
+      return await readFrame(frame, 'button');
+    } finally {
+      frame.bitmap.close();
+    }
+  }
+
+  // One read at a time, in the order contracts were accepted. Frames are kept at once.
+  let captureChain = Promise.resolve();
+  function queueCapture(event, info) {
+    const entry = ui.log.unmatched.find((u) => u.missionId === event.missionId);
+    if (entry) entry.reading = true;
+    const frames = keepFrames(event).catch(() => []);
+    captureChain = captureChain.then(() => captureContract(event, info, frames)).catch(() => {});
+  }
+
+  async function captureContract(event, info, framesPromise) {
+    const log = ui.log;
+    const entry = log.unmatched.find((u) => u.missionId === event.missionId);
+    const done = (message) => {
+      if (entry) entry.reading = false;
+      if (message) setStatus(message);
+      if (!$('#draft-dialog').open) render();
+    };
+    const frames = await framesPromise;
+    let result = null;
+    let draft = null;
+    try {
+      if (!frames.length) return done('The game screen could not be captured for "' + event.title + '". Borderless or windowed mode works. Add it from a screenshot.');
+      // Newest first; at most three reads, spread back through the kept frames.
+      const order = frames.length <= 3 ? frames.slice().reverse() : [frames[frames.length - 1], frames[Math.floor((frames.length - 1) / 2)], frames[0]];
+      for (const frame of order) {
+        result = await readFrame(frame, event.title);
+        if (!result || !result.ok || !result.lines || !result.lines.length) continue;
+        const read = parser.parse(result.lines);
+        if (gamelog.titleOnScreen(result.lines, event.title, read.title)) { draft = read; break; }
+      }
+    } finally {
+      frames.forEach((frame) => frame.bitmap.close());
+    }
+    if (!draft) {
+      ping('failed');
+      if (result && !result.ok && result.error) return done('Could not read the accepted contract off the screen: ' + result.error + ' Open it in the game and press Capture below.');
+      return done('"' + event.title + '" was not on screen in the seconds after it was accepted, so nothing was added. Open it in the game and press Capture below.');
+    }
+    // Already added another way while this was reading.
+    if (state.contracts.some((c) => c.missionId === event.missionId)) return done('');
+    // A courier or package job the reader found no loads in: one package row, places to check.
+    if (gamelog.isPackageJob(info) && !(draft.lines && draft.lines.length)) {
+      draft.lines = [{ cargo: 'Package', qty: null, package: true, from: draft.origin || '', to: draft.destination || '' }];
+    }
+    tidyDraftLocations(draft);
+    draft.title = event.title; // the log has the exact title
+    if (!draft.faction && info.company) draft.faction = info.company;
+    const fields = contractFields(Object.assign({}, draft, { status: 'accepted' }), draft.lines);
+    state.contracts.push(Object.assign({ id: newID(), notes: 'Read from the screen when accepted in the game' }, fields, { needsReview: true, missionId: event.missionId }));
+    save();
+    done('Added "' + event.title + '" from the game, read with ' + result.engine + '. Check its loads and places.');
+  }
+
+  function logEnded(event) {
+    ui.log.unmatched = ui.log.unmatched.filter((u) => u.missionId !== event.missionId);
+    const job = event.missionId && state.contracts.find((c) => c.missionId === event.missionId);
+    if (!job) return false;
+    const status = event.result === 'complete' ? 'completed' : 'abandoned';
+    if (job.status === status) return false;
+    job.status = status;
+    job.endedInGame = event.result; // 'complete' | 'failed' | 'abandoned'
+    return true;
+  }
+
+  function onGameLog(message) {
+    if (!ui.log || !ui.log.missions) ui.log = { missions: new Map(), unmatched: [] };
+    const log = ui.log;
+    const before = log.status + '|' + (log.place ? log.place.text : '') + '|' + log.unmatched.length;
+    log.status = message.status;
+    log.path = message.path || log.path;
+    log.error = message.error || '';
+    if (message.reset) { log.missions = new Map(); log.unmatched = []; }
+    let changed = false;
+    let lastPlace = null;
+    for (const event of message.events || []) {
+      if (event.type === 'location') lastPlace = event;
+      else if (event.type === 'contractInfo') log.missions.set(event.missionId, Object.assign(log.missions.get(event.missionId) || {}, { company: event.company, contract: event.contract }));
+      else if (event.type === 'accepted') changed = logAccepted(event) || changed;
+      else if (event.type === 'ended') changed = logEnded(event) || changed;
+    }
+    if (lastPlace) { log.lastPlace = lastPlace; changed = logPlace(lastPlace) || changed; }
+    if (changed) save();
+    const after = log.status + '|' + (log.place ? log.place.text : '') + '|' + log.unmatched.length;
+    if (!changed && before === after) return;
+    // Not while you are typing or a dialog is open: the redraw would take your place. The next redraw shows it.
+    const busy = $('#draft-dialog').open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+    if (!busy) render();
+  }
+
+  // Clearing jobs, or Dismiss on the note, means you are done with every contract the game
+  // log has shown so far: none of them is listed again, also after the app is reopened.
+  function dismissOpenGameContracts() {
+    const ids = ((ui.log && ui.log.unmatched) || []).map((u) => u.missionId);
+    state.dismissedMissions = [...new Set((state.dismissedMissions || []).concat(ids))].slice(-300);
+  }
+
+
+  // Contracts accepted in game that are not jobs here yet.
+  function unmatchedNote() {
+    const dismissed = new Set(state.dismissedMissions || []);
+    const list = ((ui.log && ui.log.unmatched) || []).filter((u) => !dismissed.has(u.missionId) && !state.contracts.some((c) => c.missionId === u.missionId));
+    if (!list.length) return '';
+    const reading = list.filter((u) => u.reading);
+    const waiting = list.filter((u) => !u.reading);
+    return '<div class="tile outline" style="margin-bottom:12px">' +
+      (reading.length ? '<p class="small" style="margin:0">Reading the screen for ' + reading.map((u) => '<strong>' + esc(u.title) + '</strong>').join(', ') + '.</p>' : '') +
+      (waiting.length ? '<p class="small" style="margin:' + (reading.length ? '6px' : '0') + ' 0 0">Accepted in the game, not in the app yet: ' +
+        waiting.map((u) => '<strong>' + esc(u.title) + '</strong>').join(', ') + '. Open each in the game and press Capture below to add it. ' +
+        '<button class="btn quiet small" data-action="dismiss-unmatched">Dismiss</button></p>' : '') + '</div>';
+  }
+
+  function viewGameLog() {
+    const log = ui.log || { status: state.gameLogOn ? 'looking' : 'off' };
+    const time = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+    const lines = {
+      off: 'Off.',
+      looking: 'Looking for the file.',
+      missing: state.gameLogPath ? 'The file is not there: ' + state.gameLogPath : 'Game.log is not in the usual place. Choose it below.',
+      error: 'Could not read the file. ' + (log.error || ''),
+      reading: 'Reading ' + (log.path || 'Game.log') + '.',
+    };
+    let place = '';
+    if (log.status === 'reading' && log.place) {
+      place = log.place.name
+        ? '<li><span>Last place</span><span class="amount">' + esc(log.place.name) + (log.place.time ? ', ' + esc(time(log.place.time)) : '') + '</span></li>'
+        : '<li><span>Last place</span><span class="amount">' + esc(log.place.text) + ' (not in the location list)</span></li>';
+    }
+    const tracked = state.contracts.filter((c) => c.missionId && !FINISHED.has(c.status)).length;
+    return '<div class="tile span-4"><h2>Game log</h2>' +
+      '<p class="muted small" style="max-width:70ch">While Citizen Ship is open it reads Star Citizen\'s Game.log, to know where you are and which jobs you accept, finish or drop. It only reads the file. The log has no reputation, rewards or wallet figures.</p>' +
+      '<ul class="list"><li><span>Status</span><span class="amount">' + esc(lines[log.status] || lines.looking) + '</span></li>' + place +
+      (log.status === 'reading' ? '<li><span>Open jobs matched to the game</span><span class="amount">' + tracked + '</span></li>' : '') + '</ul>' +
+      '<div class="row" style="margin-top:14px">' +
+      (state.gameLogOn ? '<button class="btn" data-action="gamelog-pick">Choose file</button>' : '') +
+      (state.gameLogOn && state.gameLogPath ? '<button class="btn" data-action="gamelog-default">Use the usual place</button>' : '') +
+      '<button class="btn" data-action="gamelog-toggle">' + (state.gameLogOn ? 'Turn off' : 'Turn on') + '</button></div>' +
+      (state.gameLogOn ? '<label class="inline small" style="margin-top:14px"><input type="checkbox" data-action="autocapture-toggle"' + (state.autoCapture ? ' checked' : '') + '> ' +
+        'Add hauling, courier and delivery contracts as you accept them, read off the screen. Windowed or borderless.</label>' : '') +
+      (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="liveview-toggle"' + (state.liveView ? ' checked' : '') + '> ' +
+        'Live view of the game. On: capturing starts the moment you accept. Uses roughly 1 to 3% of the processor while the game runs. Off: nothing runs between accepts, but capturing can start a few seconds late. Either way, stay on the contract until the countdown ends with the rising chirp.</label>' : '') +
+      (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="capturesound-toggle"' + (state.captureSound ? ' checked' : '') + '> ' +
+        'Sounds while a contract is captured: two blips when it is seen, a tick each second as a countdown, a rising chirp when you can move on, and a low buzz if it could not be added. <button class="btn quiet small" data-action="capturesound-test">Play</button></label>' : '') + '</div>';
+  }
+
   // ---- Plan: what to take, in which ship, in what order --------------------------------
+
+  // The route on a map: where the run starts, then every stop in order. Used by the plan and,
+  // once a run has started, by the run checklist. stops: [{ stationID, leg, pick, drop }].
+  // focus: the label of the stop to show first when the route crosses systems (the next stop during a run).
+  function routeMapTile(startID, stops, focus) {
+    const placeOf = (stationID) => {
+      const st = state.stations.find((x) => x.id === stationID);
+      return st && st.locationID ? state.locations.find((l) => l.id === st.locationID) : null;
+    };
+    const roleClass = (r) => (r.pick && r.drop ? 'both' : r.pick ? 'pick' : r.drop ? 'drop' : '');
+    // The planet, belt or kind of place a stop is at, for the legend.
+    const areaOf = (loc) => routeMap.areaOf(loc, state.locations, allJumps());
+    const mapStops = [{ label: 'Start', name: stationName(startID), loc: placeOf(startID), key: startID }]
+      .concat(stops.map((step, i) => ({ label: String(i + 1), name: stationName(step.stationID), loc: placeOf(step.stationID), key: step.stationID, pick: step.pick, drop: step.drop })));
+    // Drawn at the size shown, so the text stays full size. Numbers only on the map; the legend names them.
+    // One system at a time, full size. When the route crosses systems, a button for each panel switches between them.
+    // Where you are now, from the game log or your pick: marked on the map and in the list.
+    const hereID = state.currentLocationID && state.currentLocationID !== 'auto' ? state.currentLocationID : null;
+    const maps = routeMap.routeMaps(mapStops, state.locations, allJumps(), { width: 640, height: 520, numbersOnly: true, scenery: true,
+      here: hereID, hereLoc: hereID ? placeOf(hereID) : null, hereName: hereID ? stationName(hereID) : '' });
+    if (!maps.svg.length) return '';
+    const routeKey = mapStops.map((s) => s.key).join('>');
+    const focusAt = focus ? maps.labels.findIndex((ls) => ls.includes(focus)) : -1;
+    if (!ui.mapPick || ui.mapPick.key !== routeKey || ui.mapPick.focus !== focus) ui.mapPick = { key: routeKey, focus, index: Math.max(0, focusAt) };
+    const shown = Math.min(ui.mapPick.index, maps.svg.length - 1);
+    const stopsText = (ls) => ls.map((l) => (l === 'Start' ? 'start' : l)).join(', ');
+    const tabs = maps.svg.length > 1
+      ? '<div class="seg map-tabs">' + maps.systems.map((sys, i) => '<button class="btn small-btn' + (i === shown ? ' solid' : '') + '" data-action="map-panel" data-id="' + i + '">' +
+          esc(sys.charAt(0).toUpperCase() + sys.slice(1)) + (maps.labels[i].length ? ' <span class="map-tab-stops">' + esc(stopsText(maps.labels[i])) + '</span>' : ' <span class="map-tab-stops">passing through</span>') + '</button>').join('') + '</div>'
+      : '';
+    // Starting where the first stop is: one legend row, not two.
+    const startHere = stops.length && stops[0].stationID === startID;
+    const missing = mapStops.filter((s) => !s.loc).map((s) => s.name);
+    const keyMark = (cls, text) => '<span class="n' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</span>';
+    // The first row shown for where you are (the Start row is hidden when the first stop is the start).
+    const youRow = hereID ? mapStops.findIndex((t, i) => t.key === hereID && !(i === 0 && startHere)) : -1;
+    return '<div class="tile ink span-4 map-tile"><div class="row"><h2>Map</h2>' + tabs + '<span class="muted small push">Seen from above, to scale. Stops at one planet are spread around it so each can be read.</span></div>' +
+      '<div class="map-row"><div class="maps one">' + maps.svg[shown] + '</div><div>' +
+      '<div class="map-roles">' + keyMark('pick', '') + 'Pick up' + keyMark('drop', '') + 'Drop off' + keyMark('both', '') + 'Both</div><ol class="map-key">' +
+      (hereID && !mapStops.some((s) => s.key === hereID) ? '<li>' + keyMark('you', 'You') + '<span>' + esc(stationName(hereID)) + '<span class="you">You are here</span></span><span></span></li>' : '') +
+      mapStops.map((s, i) => (!i && startHere ? '' : '<li>' + (i ? keyMark(roleClass(s), s.label) : keyMark('start', 'Start')) + '<span>' + esc(s.name) + (i === 1 && startHere ? ' <span class="here">Start</span>' : '') +
+        (i === youRow ? '<span class="you">You are here</span>' : '') +
+        (areaOf(s.loc) ? '<div class="muted small">' + esc(areaOf(s.loc)) + '</div>' : '') + '</span><span class="muted num">' + (i && stops[i - 1].leg > 0 ? esc(scoring.formatDistance(stops[i - 1].leg)) : '') + '</span></li>')).join('') +
+      '</ol></div></div>' + (missing.length ? '<div class="warn">Not on the map, position unknown: ' + esc(missing.join(', ')) + '</div>' : '') + '</div>';
+  }
+
+  // The hold for a planned run: the packed layout, the picture after each stop, which way
+  // to land, and the loads in the order to move them. Used by the plan and by a run in
+  // progress. best: { ship, lines, steps } as the planner gives them; byID: jobs by id.
+  function holdKit(best, byID) {
+    const none = '<span class="muted">nothing</span>';
+      const styleOf = glyphs.distinctStyles(best.lines.map((l) => l.cargo));
+      const boxOf = (line) => { const c = byID.get(line.contractID); return line.box || (c ? c.containerSize : null); };
+      const block = (line, widthPercent) => {
+        const split = glyphs.boxes(line.qty, boxOf(line));
+        const boxes = split ? ', ' + split.count + (split.count === 1 ? ' box of ' : ' boxes of ') + boxOf(line) + ' SCU' : ', box size not known';
+        const title = amountText(line.qty, line.package) + line.cargo + (line.package ? ', no hold space needed' : boxes);
+        const open = '<span class="cargo-block" title="' + esc(title) + '" style="width:' + widthPercent + '%;--c:' + styleOf(line.cargo).colour + '">';
+        if (!split) return open + '<i></i></span>';
+        // Too many boxes to draw one by one: fine stripes instead.
+        if (split.count > 96) return open.replace('class="cargo-block"', 'class="cargo-block fine"').replace('">', ';--box:' + split.percent + '%">') + '</span>';
+        return open + '<i></i>'.repeat(split.count) + '</span>';
+      };
+      const hold = glyphs.holdRows(best);
+      // Where every box goes, stop by stop, when the ship's grid shape is known.
+      const gridRecord = cargoGrids.findGrid(best.ship.name, null, best.ship.cargoCapacity);
+      // The layout is planned for the whole run at once, and remembered: a big hold takes a moment.
+      const packKey = gridRecord ? JSON.stringify([gridRecord.name, best.lines.map((l, i) => [l.qty, l.package ? 1 : 0, boxOf(l)]), best.steps.map((st) => [st.load, st.unload])]) : '';
+      if (gridRecord && (!ui.packCache || ui.packCache.key !== packKey)) ui.packCache = { key: packKey, packed: cargoGrids.pack(best, gridRecord, (i) => boxOf(best.lines[i])) };
+      const packed = gridRecord ? ui.packCache.packed : null;
+      const exitsKnown = packed && packed.grids.some((g) => g.known);
+      // A frame ship is always drawn whole, every bay round the spine, so you can see where each load is.
+      const onFrame = packed && packed.grids.some((g) => g.top);
+      // Loads in the order they go on, and come off, at a stop: one numbered group per load.
+      // Numbers only when the order matters: one step means no numbers.
+      const loadGroups = (index) => {
+        const groups = packed ? cargoGrids.groupsOf(packed.stops[index].loadOrder) : [];
+        return groups.some((g) => g.n > 1) ? groups : groups.map((g) => Object.assign({}, g, { n: 0 }));
+      };
+      const unloadGroups = (index) => (packed ? cargoGrids.groupsOf(packed.stops[index].unloadOrder) : []);
+      // Only the bays this run uses are drawn, the same ones at every stop, so a small load is drawn large.
+      const usedBays = packed ? [...new Set(packed.stops.flatMap((st) => st.aboard.concat(st.unloaded).map((b) => b.grid)))] : [];
+      // Every bay is drawn, so you can see the whole hold; the ones this run leaves empty are pale.
+      const unusedBays = packed ? packed.grids.map((g) => g.index).filter((i) => !usedBays.includes(i)) : [];
+      // The drawing looks from the +x, +z side. When the main bay's ramp is on the far side, turn the ship round.
+      const mainBay = packed && usedBays.length ? packed.grids[usedBays.slice().sort((a, b) => packed.stops.reduce((n, st) => n + st.aboard.filter((x) => x.grid === b).length, 0) - packed.stops.reduce((n, st) => n + st.aboard.filter((x) => x.grid === a).length, 0))[0]] : null;
+      const rampAway = !!(mainBay && mainBay.known && mainBay.dir < 0);
+      // done: lines already ticked off at this stop during a run. Those loads are drawn as
+      // already aboard and lose their numbers; those unloads are gone from the picture.
+      const holdPicture = (index, done) => {
+        const was = packed.stops[index];
+        const at = done && done.size ? Object.assign({}, was, { loaded: was.loaded.filter((b) => !done.has(b.line)), unloaded: was.unloaded.filter((b) => !done.has(b.line)) }) : was;
+        const svg = holdView.holdSVG(packed.grids, at, {
+          faint: unusedBays,
+          turn: rampAway,
+          colourOf: (line) => styleOf(best.lines[line].cargo).colour,
+          title: (b, kind) => b.size + ' SCU ' + best.lines[b.line].cargo + ', for ' + stationName(best.lines[b.line].to) + (kind === 'new' ? ', loaded here' : kind === 'gone' ? ', comes off here' : ', already aboard'),
+          labels: loadGroups(index).filter((g) => g.n && !(done && done.has(g.line))).map((g) => ({ n: g.n, boxes: g.boxes })),
+          maxWidth: onFrame ? 520 : 460, maxHeight: onFrame ? 320 : unusedBays.length ? 260 : 210, label: 'Hold after stop ' + (index + 1),
+        });
+        const notes = [];
+        if (at.touching && at.touching.length) {
+          const name = (id) => { const c = byID.get(id); return c ? c.faction || c.title || 'a job' : 'a job'; };
+          notes.push('<div class="muted small">Not enough room to keep a gap between ' + at.touching.map(([a, b]) => esc(name(a)) + ' and ' + esc(name(b))).join(', ') + ' here. Check labels as you load.</div>');
+        }
+        if (at.offGrid.length) notes.push('<div class="warn">' + at.offGrid.length + (at.offGrid.length === 1 ? ' box has' : ' boxes have') + ' no spot that keeps every load reachable. Carry ' + (at.offGrid.length === 1 ? 'it' : 'them') + ' loose by the ramp, or drop a job.</div>');
+        // A frame ship also gets the end-on view, so each bay round the spine can be told apart.
+        const end = onFrame ? holdView.frameSVG(packed.grids, at, {
+          colourOf: (line) => styleOf(best.lines[line].cargo).colour,
+          title: (b, kind) => b.size + ' SCU ' + best.lines[b.line].cargo + ', for ' + stationName(best.lines[b.line].to) + (kind === 'new' ? ', loaded here' : kind === 'gone' ? ', comes off here' : ', already aboard'),
+          maxWidth: 420, maxHeight: 260, label: 'Bays after stop ' + (index + 1) + ', seen from the nose',
+        }) : '';
+        return '<div class="hold-pic">' + (end ? '<div class="hold-views">' + svg + end + '</div>' : svg) + notes.join('') + '</div>';
+      };
+      // Which way to land, from the ramp the cargo at this stop goes through.
+      const RAMP = { nose: 'Nose ramp: land nose toward the elevator', tail: 'Tail ramp: land tail toward the elevator', side: 'Side door: land side-on to the elevator', outside: 'Outside frame: tractor boxes on and off by hand, outermost first' };
+      const rampNote = (index) => (packed ? packed.stops[index].exits.map((e) => RAMP[e]).filter(Boolean).join('. ') : '');
+      const leavesAtStop = new Map();
+      best.steps.forEach((step, i) => step.unload.forEach((line) => { if (!leavesAtStop.has(line)) leavesAtStop.set(line, i); }));
+      const jobName = (line) => { const c = byID.get(best.lines[line].contractID); return c ? c.faction || c.title || '' : ''; };
+      const widest = Math.max(1, ...hold.map((row) => row.total));
+      // One load as a row of aligned cells: colour, SCU, cargo, box size and,
+      // when loading for more than one place, where it is going.
+      const lineText = (i, loading, n) => {
+        const line = best.lines[i];
+        const drop = leavesAtStop.has(i) ? ' (stop ' + (leavesAtStop.get(i) + 1) + ')' : '';
+        const detail = [jobName(i), loading ? 'for ' + stationName(line.to) + drop : ''].filter(Boolean).join(', ');
+        return (packed ? '<span class="order">' + (n ? n : '') + '</span>' : '') +
+          '<span class="swatch" style="background:' + styleOf(line.cargo).colour + '"></span>' +
+          '<span class="num">' + esc(line.package ? 'Package' : fmt(line.qty) + ' SCU') + '</span><span>' + esc(line.cargo) + '</span>' +
+          '<span class="muted">' + (line.package ? '' : boxOf(line) ? 'up to ' + esc(boxOf(line)) + ' SCU boxes' : '') + '</span>' +
+          '<span class="muted">' + esc(detail) + '</span>';
+      };
+      // With a planned layout, loads are listed in the order to move them, numbered
+      // like the boxes in the drawing. Packages and anything without a spot come last.
+      // done: lines ticked off during a run, shown dimmed.
+      const moveList = (indexes, loading, groups, done) => {
+        if (!indexes.length) return none;
+        const ordered = (groups || []).map((g) => [g.line, g.n]);
+        const seen = new Set(ordered.map(([line]) => line));
+        indexes.filter((i) => !seen.has(i)).forEach((i) => ordered.push([i, 0]));
+        return '<div class="lines' + (packed ? ' ordered' : '') + '">' + ordered.map(([i, n]) => (done && done.has(i) ? lineText(i, loading, n).replace(/<span class="/g, '<span class="is-done ').replace(/<span>/g, '<span class="is-done">') : lineText(i, loading, n))).join('') + '</div>';
+      };
+    return { styleOf, boxOf, block, hold, widest, packed, exitsKnown, onFrame, loadGroups, unloadGroups, unusedBays, holdPicture, rampNote, moveList, none };
+  }
 
   function viewPlan() {
     if (state.run) return viewRun();
@@ -553,13 +1297,13 @@
       '<label>Ship<select data-bind="selectedShipID">' + options(shipOptions, state.selectedShipID) + '</select></label>' +
       herePicker() +
       '</div>' +
-      '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune the plan</summary><div class="filters" style="margin-top:8px">' +
+      '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune</summary><div class="filters" style="margin-top:8px">' +
       '<label>How picky<select data-bind="planStyle">' +
       options([['best', 'Only the best rate'], ['balanced', 'Balanced'], ['everything', 'Everything that fits']], state.planStyle) + '</select></label>' +
       '<label>My minutes at an external elevator<input type="number" min="0" max="120" data-bind="minutesExternalStop" value="' + esc(state.minutesExternalStop) + '"></label>' +
       '<label>My minutes at a hangar stop<input type="number" min="0" max="120" data-bind="minutesHangarStop" value="' + esc(state.minutesHangarStop) + '"></label>' +
       '</div><p class="muted small" style="max-width:70ch">Offers are jobs marked "available". Anything else counts as already accepted and is always included. ' +
-      'Time is quantum travel plus your own stop times. Leave both at 0 to count travel only.</p></details>';
+      'Time is quantum travel plus your own stop times. Leave both at 0 to count travel only.</p></details>' + unmatchedNote();
 
     // No plan without knowing where you are: the route starts there.
     const liveJobs = state.contracts.some((c) => !FINISHED.has(c.status));
@@ -568,13 +1312,14 @@
     }
     const stillHere = hereStale()
       ? '<div class="tile outline" style="margin-bottom:12px"><div class="row" style="gap:12px;align-items:center"><span>Are you still at <strong>' + esc(stationName(state.currentLocationID)) + '</strong>?</span>' +
-        '<button class="btn small light" data-action="here-yes">Yes, still here</button><button class="btn small" data-action="here-no">No, I have moved</button></div></div>'
+        '<button class="btn small light" data-action="here-yes">Yes</button><button class="btn small" data-action="here-no">No</button></div></div>'
       : '';
 
     const built = buildPlans();
     if (built.empty) {
-      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>Nothing to plan yet</strong>' + esc(built.empty) +
-        '<div class="row" style="margin-top:16px"><button class="btn light" data-action="tab" data-id="jobs">Go to Jobs</button></div></div></div>';
+      // No live jobs: just the heading. Any other reason (no ships, too many ships) is said as it is.
+      const none = built.empty === 'No active contracts.';
+      return controls + stillHere + '<div class="tile outline"><div class="empty"><strong>' + (none ? 'No active contracts' : 'Nothing to plan yet') + '</strong>' + (none ? '' : esc(built.empty)) + '</div></div>';
     }
 
     const best = built.plans[0];
@@ -591,7 +1336,7 @@
 
     if (!best.ok) {
       return controls + stillHere + '<div class="bento"><div class="tile red hero span-2 on-colour"><div class="label">No workable plan</div><p class="headline" style="font-size:44px">' + esc(best.reason) + '</p><div></div></div>' +
-        '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div></div>';
+        '<div class="tile span-2"><h2>Ignored</h2>' + leftOut(best) + '</div></div>';
     }
 
     const timed = (Number(state.minutesExternalStop) || 0) + (Number(state.minutesHangarStop) || 0) > 0;
@@ -605,29 +1350,7 @@
     // The picture of the hold (see core/glyphs.js). Colour says which cargo,
     // width says how much, and every box is its own bar with a black cut
     // between bars. With no box size the block is one solid piece.
-    const styleOf = glyphs.distinctStyles(best.lines.map((l) => l.cargo));
-    const boxOf = (line) => { const c = byID.get(line.contractID); return line.box || (c ? c.containerSize : null); };
-    const block = (line, widthPercent) => {
-      const split = glyphs.boxes(line.qty, boxOf(line));
-      const title = fmt(line.qty) + ' SCU ' + line.cargo + (split ? ', ' + split.count + (split.count === 1 ? ' box of ' : ' boxes of ') + boxOf(line) + ' SCU' : ', box size not known');
-      const open = '<span class="cargo-block" title="' + esc(title) + '" style="width:' + widthPercent + '%;--c:' + styleOf(line.cargo).colour + '">';
-      if (!split) return open + '<i></i></span>';
-      // Too many boxes to draw one by one: fine stripes instead.
-      if (split.count > 96) return open.replace('class="cargo-block"', 'class="cargo-block fine"').replace('">', ';--box:' + split.percent + '%">') + '</span>';
-      return open + '<i></i>'.repeat(split.count) + '</span>';
-    };
-    const hold = glyphs.holdRows(best);
-    const widest = Math.max(1, ...hold.map((row) => row.total));
-    // One load as a row of aligned cells: colour, SCU, cargo, box size and,
-    // when loading for more than one place, where it is going.
-    const lineText = (i, loading) => {
-      const line = best.lines[i];
-      return '<span class="swatch" style="background:' + styleOf(line.cargo).colour + '"></span>' +
-        '<span class="num">' + esc(fmt(line.qty)) + ' SCU</span><span>' + esc(line.cargo) + '</span>' +
-        '<span class="muted">' + (boxOf(line) ? esc(boxOf(line)) + ' SCU boxes' : '') + '</span>' +
-        '<span class="muted">' + (loading && destinations.length > 1 ? 'for ' + esc(stationName(line.to)) : '') + '</span>';
-    };
-    const moveList = (indexes, loading) => (indexes.length ? '<div class="lines">' + indexes.map((i) => lineText(i, loading)).join('') + '</div>' : none);
+    const { block, hold, widest, packed, exitsKnown, onFrame, loadGroups, unloadGroups, unusedBays, holdPicture, rampNote, moveList, none } = holdKit(best, byID);
     const mixups = [];
     // An external-only ship is planned through stops whose elevators are unknown, with this warning.
     if (shipExternalOnly(best.ship)) {
@@ -653,19 +1376,25 @@
       const external = externalCargoAt(state.stations.find((st) => st.id === stationID)) === true;
       return external ? 'External elevator' : shipExternalOnly(best.ship) ? 'Elevator not confirmed' : 'Hangar landing';
     };
-    const none = '<span class="muted">nothing</span>';
     const stops = best.steps.map((step, index) =>
       '<div class="stop"><div class="n">' + (index + 1) + '</div>' +
       '<div class="where"><div class="name">' + esc(stationName(step.stationID)) + '</div>' +
       '<div>' + (step.leg > 0 ? esc(scoring.formatDistance(step.leg)) + ', ' : '') + esc(stopKind(step.stationID)) + '</div>' +
-      '<div>' + fmt(step.holdAfter) + ' SCU aboard</div></div>' +
+      '<div>' + fmt(step.holdAfter) + ' SCU aboard</div>' + (rampNote(index) ? '<div class="ramp">' + esc(rampNote(index)) + '</div>' : '') + '</div>' +
       '<div class="manifest">' +
-      '<div class="strip" role="img" aria-label="Hold after this stop: ' + fmt(step.holdAfter) + ' SCU">' +
-      (hold[index].segments.length ? hold[index].segments.map((seg) => block(seg, (seg.qty / widest) * 100)).join('') : '<span class="empty-hold">Hold empty</span>') + '</div>' +
-      '<div class="moves"><div><div class="col-label">Unload</div>' + moveList(step.unload, false) + '</div>' +
-      '<div><div class="col-label">Load</div>' + moveList(step.load, true) + '</div></div>' +
+      (packed
+        ? holdPicture(index)
+        : '<div class="strip" role="img" aria-label="Hold after this stop: ' + fmt(step.holdAfter) + ' SCU">' +
+          (hold[index].segments.length ? hold[index].segments.map((seg) => block(seg, (seg.qty / widest) * 100)).join('') : '<span class="empty-hold">Hold empty</span>') + '</div>') +
+      '<div class="moves"><div><div class="col-label">Unload</div>' + moveList(step.unload, false, unloadGroups(index).map((g) => Object.assign({}, g, { n: 0 }))) + '</div>' +
+      '<div><div class="col-label">Load</div>' + moveList(step.load, true, loadGroups(index)) + '</div></div>' +
       '</div></div>'
     ).join('');
+
+    const mapTile = routeMapTile(state.currentLocationID, best.steps.map((step) => ({ stationID: step.stationID, leg: step.leg, pick: step.load.length > 0, drop: step.unload.length > 0 })));
+    const holdNote = packed
+      ? 'The hold after each stop, planned for the whole run so nothing is ever in the way. ' + (unusedBays.length ? 'Pale bays are not used on this run. ' : '') + 'Each job is kept as its own block with an empty cell around it when there is room. Load in the numbered order, ' + (onFrame ? 'from the spine outwards' : 'back to front') + '; loads with the same number can go in any order. Bright boxes go on at that stop, pale ones are already aboard, dashed ones come off. ' + (onFrame ? 'The shaded face is the side against the spine. Beside it, the same bays seen from the nose, numbered. ' : exitsKnown ? 'The heavy line is the ramp. ' : '') + 'Box sizes are the largest each contract allows, so the game may split loads differently.'
+      : 'Hold after each stop. One bar is one box. The widest row is ' + fmt(widest) + ' of ' + fmt(best.ship.cargoCapacity) + ' SCU.';
 
     const compare = built.plans.length > 1
       ? '<details class="fold section"><summary>Compare ships</summary><div class="tile" style="margin-top:6px"><table><thead><tr><th>Ship</th><th class="num">Jobs</th><th class="num">Reward</th><th class="num">Quantum travel</th><th class="num">Quantum fuel</th>' +
@@ -678,7 +1407,7 @@
         ).join('') + '</tbody></table><p class="muted small">Ranked by value per minute. Fuel is shown for comparison and is not priced in.</p></div></details>'
       : '';
 
-    const headline = best.acceptIDs.length ? 'Take ' + best.acceptIDs.length + ' of ' + offerCount + ' offers' : kept.length === 1 ? 'Fly your accepted job' : 'Fly your ' + kept.length + ' accepted jobs';
+    const headline = best.acceptIDs.length ? 'Take ' + best.acceptIDs.length + ' of ' + offerCount + ' offers' : kept.length === 1 ? 'Take your accepted job' : 'Take your ' + kept.length + ' accepted jobs';
 
     return (
       controls + stillHere +
@@ -690,27 +1419,36 @@
       stat('yellow', 'Reward', short(best.credits) + '<small>aUEC</small>', timed && best.creditsPerHour != null ? short(best.creditsPerHour) + ' per hour at your stop times' : '') +
       stat('pink', 'Reputation', '+' + short(best.rep), '') +
       stat('olive', 'Quantum travel', esc(time), esc(scoring.formatDistance(best.distance)) + ', ' + best.steps.length + ' stops' + (best.stopMinutes ? ', plus ' + esc(scoring.formatMinutes(best.stopMinutes)) + ' at stops' : '')) +
-      stat('', 'Fullest the hold gets', fmt(best.peakLoad) + '<small>of ' + fmt(best.ship.cargoCapacity) + ' SCU</small>', '',
+      stat('', 'Cargo capacity', fmt(best.peakLoad) + '<small>of ' + fmt(best.ship.cargoCapacity) + ' SCU</small>', '',
         '<div class="bar"><div style="width:' + Math.min(100, Math.round((best.peakLoad / Math.max(1, best.ship.cargoCapacity)) * 100)) + '%"></div></div>') +
-      '<div class="tile ink span-4"><div class="row"><h2>Route</h2><span class="muted small push">Hold after each stop. One bar is one box. The widest row is ' + fmt(widest) + ' of ' + fmt(best.ship.cargoCapacity) + ' SCU.</span></div>' + mixups.map((m) => '<div class="warn">' + esc(m) + '</div>').join('') + '<div class="stops">' + stops + '</div>' +
+      mapTile +
+      '<div class="tile ink span-4 route-tile"><div class="row"><h2>Route</h2><span class="muted small push">' + esc(holdNote) + '</span></div>' + mixups.map((m) => '<div class="warn">' + esc(m) + '</div>').join('') + '<div class="stops">' + stops + '</div>' +
       '</div>' +
-      '<div class="tile fog span-2 on-colour"><h2>' + (best.acceptIDs.length ? 'Take these' : 'Your jobs') + '</h2><ul class="list">' +
+      '<div class="tile fog span-2 on-colour take-tile"><h2>' + (best.acceptIDs.length ? 'Take these' : 'Your jobs') + '</h2><ul class="list">' +
       best.acceptIDs.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits) })).join('') +
       kept.map((id) => jobLine(id, { amount: byID.get(id).rewardKnown === false ? '?' : short(byID.get(id).credits), note: best.acceptIDs.length ? 'Already accepted' : '' })).join('') + '</ul></div>' +
-      '<div class="tile span-2"><h2>Left out</h2>' + leftOut(best) + '</div>' +
+      '<div class="tile span-2"><h2>Ignored</h2>' + leftOut(best) + '</div>' +
       '</div>' + compare
     );
   }
 
   // ---- Jobs: every contract you have added ------------------------------------------------
 
-  function viewJobs(scored) {
+  // Deliveries: add jobs at the top, the plan (or the run in progress) next, then the list of jobs.
+  function viewDeliveries(scored) {
+    const jobs = viewJobs(scored, true);
+    // Adding jobs by hand or from saved images sits at the very bottom: most jobs come in from the game log or Ctrl+V.
+    if (!scored.length) return jobs.body + jobs.bar; // nothing to plan until there is a job
+    return viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body + jobs.bar;
+  }
+
+  function viewJobs(scored, parts) {
+    const together = (top, body) => (parts ? { bar: top, body } : top + body);
     const bar =
-      '<div class="row" style="margin-bottom:10px"><button class="btn light" data-action="paste">Paste screenshot</button>' +
-      '<button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Add by hand</button>' +
+      '<div class="row jobs-bar" style="margin-top:14px"><button class="btn" data-action="capture-screen" title="Read the contract on the game screen now">Capture</button><button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Manual</button>' +
       (scored.length ? '<button class="btn quiet push" data-action="clear-contracts">Clear all</button>' : '') + '</div>';
     if (!scored.length) {
-      return bar + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.</div></div>';
+      return together(bar, unmatchedNote() + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it and press Ctrl+V here, or choose Open images below. Several saved images can be opened at once.</div></div>');
     }
 
     const cards = scored
@@ -727,19 +1465,18 @@
           '<div class="tile job ' + colour + '"><div><div class="route">' + routeHTML(scoring.routeStopIDs(c)) + '</div>' +
           '<div class="small"><span class="muted">' + esc([c.title, c.faction].filter(Boolean).join(', ')) + '</span>' +
           (c.status === 'available' ? '<span class="chip lilac">Offer</span>' : '') + (pickupIsHere(c) ? '<span class="chip green">Pick up here</span>' : '') +
-          (c.needsReview ? '<span class="chip red">Check fields</span>' : '') + '</div></div>' +
+          '</div></div>' +
           '<div class="money"><div class="numeral">' + (c.rewardKnown === false ? '?' : short(c.credits)) + '<small>aUEC</small></div></div>' +
-          '<div class="facts"><span><b>' + fmt(c.quantity) + ' SCU</b> ' + (cargo.length ? cargo.length + ' loads, ' + (cargoKinds === 1 ? esc(cargo[0].cargo) : cargoKinds + ' cargo types') : esc(c.cargoName)) + (c.containerSize ? ', ' + esc(c.containerSize) + ' SCU boxes' : '') + '</span>' +
+          '<div class="facts"><span>' + (packageOnly(c) ? '<b>Package</b> ' : '<b>' + fmt(c.quantity) + ' SCU</b> ') + (packageOnly(c) && !cargo.length && /^package$/i.test(c.cargoName || '') ? '' : cargo.length ? cargo.length + ' loads, ' + (cargoKinds === 1 ? esc(cargo[0].cargo) : cargoKinds + ' cargo types') : esc(c.cargoName)) + (c.containerSize ? ', ' + esc(c.containerSize) + ' SCU boxes' : '') + '</span>' +
           (rep.source === 'none' ? '<span>Rep unknown</span>' : '<span><b>+' + short(rep.rep) + '</b> rep</span>') +
           '<span>' + (quantum ? '<b>' + esc(quantum) + '</b>' : 'Travel time unknown') + '</span>' +
           '<span>' + esc(r.chosen.shipName) + '</span></div>' +
           '<div class="tools"><select aria-label="Status" data-status="' + esc(c.id) + '">' + options(STATUSES.map((st) => [st, st]), c.status) + '</select>' +
-          '<button class="btn small quiet" data-action="toggle" data-id="' + esc(c.id) + '">' + (open ? 'Hide detail' : 'Why this ship') + '</button>' +
           '<button class="btn small quiet" data-action="edit" data-id="' + esc(c.id) + '">Edit</button>' +
           '<button class="btn small quiet" data-action="remove" data-id="' + esc(c.id) + '">Remove</button></div>';
         if (cargo.length) {
           const sameRoute = cargo.every((l) => l.from === cargo[0].from && l.to === cargo[0].to);
-          html += '<div class="chips full">' + cargo.map((l) => '<span class="chip' + (mine ? ' ink' : '') + '">' + (l.quantity == null ? '?' : fmt(l.quantity)) + ' ' + esc(l.cargo) + (sameRoute ? '' : ' to ' + esc(l.to || '?')) + '</span>').join('') + '</div>';
+          html += '<div class="chips full">' + cargo.map((l) => '<span class="chip' + (mine ? ' ink' : '') + '">' + (l.package ? '' : (l.quantity == null ? '?' : fmt(l.quantity)) + ' ') + esc(l.cargo) + (sameRoute ? '' : ' to ' + esc(l.to || '?')) + '</span>').join('') + '</div>';
         }
         if (c.rewardKnown === false) html += '<div class="warn full">Reward was not read. Edit the job to enter it.</div>';
         const trips = (r.chosen.reasons || []).find((reason) => reason.startsWith('Too small for one trip'));
@@ -751,7 +1488,7 @@
         if (open) {
           const top = r.shipScores.slice(0, 8);
           html +=
-            '<div class="why full"><strong>' + esc(r.chosen.shipName) + ', score ' + r.chosen.score.toFixed(1) + '</strong>' + reasonsList(r.chosen.reasons) +
+            '<div class="why full' + (ui.motion === c.id ? ' enter' : '') + '"><strong>' + esc(r.chosen.shipName) + ', score ' + r.chosen.score.toFixed(1) + '</strong>' + reasonsList(r.chosen.reasons) +
             (rep.source === 'entered' || !rep.rep ? '' : '<p class="small muted">Rep is ' + esc(rep.label) + '.</p>') +
             '<table style="margin-top:8px"><tbody>' +
             top.map((sh) =>
@@ -762,7 +1499,7 @@
         return html + '</div>';
       })
       .join('');
-    return bar + '<div class="stack">' + cards + '</div>';
+    return together(bar, '<div class="stack">' + cards + '</div>');
   }
 
   // ---- Fleet --------------------------------------------------------------------------------
@@ -774,9 +1511,9 @@
     const ships = state.ships.filter((s) => (!ui.ownedOnly || owned.has(s.id)) && (!query || s.name.toLowerCase().includes(query)));
     if (!ships.length) return '<div class="empty">' + (state.ships.length ? 'No ships match.' : 'No ships yet. Choose Sync now in Settings while online.') + '</div>';
     return (
-      '<table><thead><tr><th>Mine</th><th>Ship</th><th class="num">Cargo SCU</th><th class="num">Largest box</th></tr></thead><tbody>' +
+      '<table class="fleet">' + cols([10, 54, 18, 18]) + '<thead><tr><th>Owned</th><th>Ship</th><th class="num">Cargo SCU</th><th class="num">Largest box</th></tr></thead><tbody>' +
       ships.map((s) =>
-        '<tr><td><input type="checkbox" aria-label="Mine: ' + esc(s.name) + '" data-own="' + esc(s.id) + '"' + (owned.has(s.id) ? ' checked' : '') + '></td>' +
+        '<tr><td><input type="checkbox" aria-label="Owned: ' + esc(s.name) + '" data-own="' + esc(s.id) + '"' + (owned.has(s.id) ? ' checked' : '') + '></td>' +
         '<td>' + esc(s.name) + (fresh.has(s.id) ? '<span class="chip green">New</span>' : '') + (s.notes ? '<div class="muted small">' + esc(s.notes) + '</div>' : '') + '</td>' +
         '<td class="num">' + fmt(s.cargoCapacity) + '</td><td class="num">' + (s.maxContainerSCU == null ? 'n/a' : esc(s.maxContainerSCU) + ' SCU') + '</td>' +
         '</tr>'
@@ -798,15 +1535,514 @@
       '<div class="bento">' + tiles + '</div>' +
       '<div class="tile section"><div class="row"><h2>All ships</h2>' +
       '<input type="search" id="fleet-search" placeholder="Search" value="' + esc(ui.fleetSearch) + '" style="width:220px;margin-left:10px">' +
-      '<label class="inline small"><input type="checkbox" id="owned-only"' + (ui.ownedOnly ? ' checked' : '') + '> Mine only</label>' +
+      '<label class="inline small"><input type="checkbox" id="owned-only"' + (ui.ownedOnly ? ' checked' : '') + '> Owned only</label>' +
       '<span class="muted small push">' + state.ships.length + ' ships</span></div>' +
       '<div class="fleet-list" id="fleet-list">' + fleetRows() + '</div>' +
       '</div>'
     );
   }
 
+  // ---- Loadout: a ship's weapons, what they do and where to buy them ------------------
+  //
+  // Everything shown comes from a loadout record fetched for that ship (see
+  // core/loadout.js). Damage figures are the wiki's own. A missing value is
+  // shown as "not known", never filled in.
+
+  const DAMAGE_COLOURS = { energy: '#01adff', physical: '#f7b41b', distortion: '#9a6be0', thermal: '#ff7c00', biochemical: '#00b57e', stun: '#ff7aac' };
+  const damageColour = (type) => DAMAGE_COLOURS[type] || '#d2d2d2';
+  const known = (value, unit) => (value == null ? '-' : fmt(value) + (unit || ''));
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  const capital = (word) => String(word).replace(/^./, (c) => c.toUpperCase());
+  // What the wiki's labels mean in plain words. These explain the label; the label itself is data.
+  const MOUNT_WORDS = { Gimbal: 'Gimbal mount, which swivels to help you aim', Rack: 'Missile rack', Turret: 'Turret, which rotates to follow a target' };
+  const MOUNT_UNIT = { Rack: 'rack', Turret: 'turret' };
+  const OPERATOR_WORDS = { Pilot: 'fired by the pilot', InTurret: 'fired by a gunner sitting in it', Crew: 'fired by a crew member' };
+  const SIGNAL_WORDS = { Electromagnetic: 'electromagnetic signature', Infrared: 'heat (infrared signature)', CrossSection: 'cross-section signature' };
+
+  function loadoutShips() {
+    const owned = new Set(state.ownedShipIDs);
+    // "(saved)" only for a ship whose build you saved as equipped, not one whose stock loadout was fetched.
+    const mark = (id) => { const b = state.builds[id]; return b && b.equipped && Object.keys(b.equipped).length ? ' (saved)' : ''; };
+    const saved = (s) => mark(s.id);
+    const mine = state.ships.filter((s) => owned.has(s.id));
+    const rest = state.ships.filter((s) => !owned.has(s.id));
+    const group = (label, ships) => (ships.length ? '<optgroup label="' + label + '">' + ships.map((s) =>
+      '<option value="' + esc(s.id) + '"' + (s.id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(s.name) + saved(s) + '</option>').join('') + '</optgroup>' : '');
+    // A saved loadout whose ship is no longer in the catalogue is still offered.
+    const orphans = Object.keys(state.loadouts).filter((id) => !state.ships.some((s) => s.id === id));
+    return '<option value="">Choose a ship</option>' + group('My ships', mine) + group('All ships', rest) +
+      orphans.map((id) => '<option value="' + esc(id) + '"' + (id === ui.loadoutShipID ? ' selected' : '') + '>' + esc(state.loadouts[id].shipName || id) + mark(id) + '</option>').join('');
+  }
+
+  // ---- The build: what is in each slot. Stock unless you fit something else. ---------
+
+  const ammoText = (g) => (g.rounds != null ? fmt(g.rounds) + ' rounds' : g.capacitor && g.capacitor.shots != null ? 'None needed' : 'not known');
+  const SIGNAL_SHORT = { Electromagnetic: 'Electromagnetic', Infrared: 'Heat', CrossSection: 'Cross-section' };
+  const sizeText = (slot) => (slot && slot.maxSize != null ? (slot.minSize === slot.maxSize ? 'S' + slot.maxSize : 'S' + slot.minSize + '-' + slot.maxSize) : 'S?');
+  const cols = (widths) => '<colgroup>' + widths.map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
+  const versus = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from stock' : 'Stock');
+
+  // A build saved by the earlier goal-based version (it has a goal) starts again at stock.
+  // picks: the part you chose for a slot. equipped: the picks you have confirmed are bought and fitted.
+  const buildFor = (shipID) => { const saved = state.builds[shipID]; const ok = saved && saved.goal === undefined; return { picks: (ok && saved.picks) || {}, equipped: (ok && saved.equipped) || {} }; };
+  // The location id of where you are, when it has a starmap position.
+  function hereLocationID() {
+    if (!hereKnown()) return null;
+    const station = state.stations.find((st) => st.id === state.currentLocationID);
+    return station ? station.locationID : null;
+  }
+  // "You are here", "228 km", "24 Gm" or "1 jump away".
+  const whereText = (v, hereID) => (v.placeID && v.placeID === hereID ? 'You are here' : v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e8 ? fmt(v.distance / 1000) + ' km' : scoring.formatDistance(v.distance));
+
+  // Everything the Loadout tab needs about the build, worked out once per draw.
+  // Every slot holds its stock part unless you have fitted another one.
+  function buildContext(lo) {
+    const ctx = { ready: false, needsRefresh: false, rowsByKey: new Map() };
+    if (!state.weapons.length || !lo || !lo.known) return ctx;
+    const hereID = hereLocationID();
+    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules, heads: state.heads, scrapers: state.scrapers };
+    const distanceTo = hereID ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, allJumps()) : null;
+    const build = buildFor(ui.loadoutShipID);
+    const options_ = { soldOnly: true, buy: state.buyFrom, distanceTo, owned: build.equipped };
+    const picks = build.picks;
+    const r = loadout.evaluate(lo, parts, picks, options_);
+    if (r.needsRefresh) { ctx.needsRefresh = true; return ctx; }
+    r.rows.forEach((row) => ctx.rowsByKey.set(row.key, row));
+    return Object.assign(ctx, { ready: true, r, hereID, distanceTo, changed: r.rows.filter((row) => row.choice).length, toBuy: r.rows.filter((row) => row.choice && !row.owned).length });
+  }
+
+  // How each kind of part is shown: the figure on its line, its facts when opened, and its row in "all that fit".
+  const fact = (label, value) => '<div><div class="col-label">' + label + '</div><div>' + value + '</div></div>';
+  const td = (value, cls) => '<td' + (cls === undefined ? ' class="num"' : cls ? ' class="' + cls + '"' : '') + '>' + value + '</td>';
+  const mms = (speed) => (speed == null ? '-' : fmt(speed / 1e6) + ' Mm/s');
+  const KIND_SPEC = {
+    gun: { plural: 'guns', figure: (p, n) => '<b>' + fmt(p.gun.sustained60 * n) + '</b> sustained', does: (p) => fmt(p.gun.sustained60) + ' sustained each',
+      facts: (p) => fact('Sustained, each', known(p.gun.sustained60)) + fact('Burst, each', known(p.gun.burst)) + fact('Per shot', known(p.gun.alpha)) + fact('Range', known(p.gun.range, ' m')) + fact('Shot speed', known(p.gun.speed, ' m/s')) + fact('Ammunition', ammoText(p.gun)),
+      about: (p) => [p.maker, p.gun.typeLabel, p.gun.damageType ? capital(p.gun.damageType) + ' damage' : ''],
+      head: '<th>Gun</th><th class="num">Sustained</th><th class="num">Burst</th><th class="num">Per shot</th><th class="num">Range, m</th><th>Ammunition</th>', widths: [32, 11, 10, 10, 10, 13, 8, 6],
+      cells: (p) => td(known(p.gun.sustained60)) + td(known(p.gun.burst)) + td(known(p.gun.alpha)) + td(known(p.gun.range)) + td(ammoText(p.gun), '') },
+    missile: { plural: 'missiles', figure: (p, n) => '<b>' + short(p.missile.damage * n) + '</b> damage', does: (p) => fmt(p.missile.damage) + ' damage each',
+      facts: (p) => fact('Damage, each', known(p.missile.damage)) + fact('Homes on', esc(SIGNAL_SHORT[p.missile.signal] || p.missile.signal || '-')) + fact('Lock time', known(p.missile.lockTime, ' s')) + fact('Lock range', known(p.missile.lockRangeMax, ' m')) + fact('Speed', known(p.missile.speed, ' m/s')),
+      about: (p) => [p.maker],
+      head: '<th>Missile</th><th class="num">Damage</th><th>Homes on</th><th class="num">Lock time</th><th class="num">Speed</th>', widths: [36, 12, 18, 11, 11, 6, 6],
+      cells: (p) => td(known(p.missile.damage)) + td(esc(SIGNAL_SHORT[p.missile.signal] || p.missile.signal || '-'), '') + td(known(p.missile.lockTime, ' s')) + td(known(p.missile.speed, ' m/s')) },
+    shield: { plural: 'shields', title: 'Shield', figure: (p, n) => '<b>' + short(p.comp.hp) + '</b> shield' + (n > 1 ? ' each' : ''), does: (p) => short(p.comp.hp) + ' shield, regains ' + fmt(p.comp.regen) + ' a second',
+      facts: (p) => fact('Shield health', known(p.comp.hp)) + fact('Regains', known(p.comp.regen, ' a second')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Shield</th><th class="num">Health</th><th class="num">Regains</th><th>Class</th><th>Grade</th>', widths: [34, 13, 13, 16, 8, 9, 7],
+      cells: (p) => td(known(p.comp.hp)) + td(known(p.comp.regen)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    power: { plural: 'power plants', title: 'Power plant', figure: (p, n) => '<b>' + known(p.comp.power) + '</b> power' + (n > 1 ? ' each' : ''), does: (p) => known(p.comp.power) + ' power',
+      facts: (p) => fact('Power', known(p.comp.power)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Power plant</th><th class="num">Power</th><th>Class</th><th>Grade</th>', widths: [40, 14, 20, 10, 9, 7],
+      cells: (p) => td(known(p.comp.power)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    cooler: { plural: 'coolers', title: 'Cooler', figure: (p, n) => '<b>' + known(p.comp.cooling) + '</b> cooling' + (n > 1 ? ' each' : ''), does: (p) => known(p.comp.cooling) + ' cooling',
+      facts: (p) => fact('Cooling', known(p.comp.cooling)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Cooler</th><th class="num">Cooling</th><th>Class</th><th>Grade</th>', widths: [40, 14, 20, 10, 9, 7],
+      cells: (p) => td(known(p.comp.cooling)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') },
+    quantum: { plural: 'quantum drives', title: 'Quantum drive', figure: (p) => '<b>' + fmt(p.comp.speed / 1e6) + '</b> Mm/s', does: (p) => mms(p.comp.speed),
+      facts: (p) => fact('Speed', mms(p.comp.speed)) + fact('10 Gm takes', known(p.comp.time10Gm, ' s')) + fact('Spool up', known(p.comp.spool, ' s')) + fact('Cooldown', known(p.comp.cooldown, ' s')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+      about: (p) => [p.maker],
+      head: '<th>Quantum drive</th><th class="num">Mm/s</th><th class="num">10 Gm, s</th><th class="num">Spool, s</th><th>Class</th>', widths: [32, 11, 12, 11, 18, 9, 7],
+      cells: (p) => td(fmt(p.comp.speed / 1e6)) + td(known(p.comp.time10Gm)) + td(known(p.comp.spool)) + td(esc(p.partClass || '-'), '') },
+  };
+  // Mining figures are percentages the laser or module adds or takes away. 0 shows as a dash.
+  const pct = (v) => (v == null || v === 0 ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%');
+  const MOD_WORDS = [['Resistance', 'resistance'], ['Instability', 'instability'], ['Window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge', 'overcharge']];
+  // A module's two biggest changes, in words.
+  const moduleEffect = (p) => MOD_WORDS.filter(([, key]) => p.mining.mods[key]).sort((a, b) => Math.abs(p.mining.mods[b[1]]) - Math.abs(p.mining.mods[a[1]])).slice(0, 2).map(([label, key]) => label + ' ' + pct(p.mining.mods[key])).join(', ');
+  const oreLabel = (name) => String(name || '').replace(/ \((Ore|Raw|R)\)$/, '').replace(/^Raw /, '');
+  KIND_SPEC.laser = { plural: 'mining lasers', title: 'Mining laser', figure: (p) => '<b>' + fmt(p.mining.power) + '</b> power', does: (p) => [fmt(p.mining.power) + ' power', p.mining.mods.instability ? 'instability ' + pct(p.mining.mods.instability) : '', p.mining.mods.resistance ? 'resistance ' + pct(p.mining.mods.resistance) : '', p.mining.slots ? p.mining.slots + ' module slot' + (p.mining.slots > 1 ? 's' : '') : 'no module slots'].filter(Boolean).join(', '),
+    facts: (p) => fact('Laser power', known(p.mining.power)) + fact('Extraction', known(p.mining.extract)) + fact('Instability', pct(p.mining.mods.instability)) + fact('Resistance', pct(p.mining.mods.resistance)) + fact('Optimal window', pct(p.mining.mods.window)) +
+      fact('Charge rate', pct(p.mining.mods.chargeRate)) + fact('Waste rock', pct(p.mining.mods.inert)) + fact('Module slots', fmt(p.mining.slots)) + fact('Best range', known(p.mining.optimalRange, ' m')),
+    about: (p) => [p.maker],
+    head: '<th>Laser</th><th class="num">Power</th><th class="num">Extraction</th><th class="num">Instability</th><th class="num">Resistance</th><th class="num">Window</th><th class="num">Slots</th>', widths: [28, 9, 11, 11, 11, 9, 7, 8, 6],
+    cells: (p) => td(known(p.mining.power)) + td(known(p.mining.extract)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.window)) + td(fmt(p.mining.slots)) };
+  KIND_SPEC.module = { plural: 'modules', title: 'Module', figure: (p) => moduleEffect(p), does: (p) => moduleEffect(p),
+    facts: (p) => fact('Kind', p.mining.active ? 'Active, you switch it on' : 'Passive, always on') + (p.mining.active ? fact('Uses', known(p.mining.charges)) + fact('Lasts', known(p.mining.duration, ' s')) : '') +
+      [['Resistance', 'resistance'], ['Instability', 'instability'], ['Optimal window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge rate', 'overcharge']].filter(([, key]) => p.mining.mods[key]).map(([label, key]) => fact(label, pct(p.mining.mods[key]))).join(''),
+    about: (p) => [p.maker],
+    head: '<th>Module</th><th>Kind</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Waste rock</th>', widths: [24, 10, 11, 11, 10, 11, 10, 7, 6],
+    cells: (p) => td(p.mining.active ? 'Active' : 'Passive', '') + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.inert)) };
+  // Salvage. A scraper has three figures, each a multiplier on the ship's own beam. They are shown as they are.
+  const times = (v) => (v == null ? '-' : '×' + (Math.round(v * 100) / 100));
+  const kept = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
+  KIND_SPEC.head = { plural: 'salvage heads', title: 'Salvage head', figure: (p) => (p.salvage.range ? '<b>' + fmt(p.salvage.range) + '</b> m reach' : ''), does: () => '',
+    facts: (p) => fact('Reach', known(p.salvage.range, ' m')), about: (p) => [p.maker], head: '<th>Head</th><th class="num">Reach</th>', widths: [60, 20, 12, 8], cells: (p) => td(known(p.salvage.range, ' m')) };
+  KIND_SPEC.scraper = { plural: 'modules', title: 'Scraper', figure: (p) => (p.salvage.tractor ? 'Tractor beam' : 'Beam <b>' + times(p.salvage.radius) + '</b> keeps <b>' + kept(p.salvage.efficiency) + '</b>'),
+    does: (p) => (p.salvage.tractor ? 'a tractor beam in place of a scraper' : 'beam ' + times(p.salvage.radius) + ', keeps ' + kept(p.salvage.efficiency)),
+    facts: (p) => (p.salvage.tractor ? fact('Kind', 'Tractor beam, for moving things') : fact('Beam width', times(p.salvage.radius)) + fact('Material kept', kept(p.salvage.efficiency)) + fact('Speed figure', times(p.salvage.speed))),
+    about: (p) => [p.maker === 'Unknown' ? '' : p.maker],
+    head: '<th>Module</th><th class="num">Beam width</th><th class="num">Material kept</th><th class="num">Speed figure</th>', widths: [38, 16, 16, 16, 8, 6],
+    cells: (p) => td(times(p.salvage.radius)) + td(kept(p.salvage.efficiency)) + td(times(p.salvage.speed)) };
+  const hasFigures = (kind, p) => !!p && (kind === 'gun' ? !!p.gun : kind === 'missile' ? !!p.missile : kind === 'head' || kind === 'scraper' ? !!p.salvage && p.salvage.kind === kind : kind === 'laser' || kind === 'module' ? !!p.mining && p.mining.kind === kind : !!p.comp && p.comp.kind === kind);
+
+  // One line: size, what is in the slot, what it does. Click it for the rest.
+  function slotShell(o) {
+    const isOpen = !o.still && ui.open.has(o.openKey);
+    const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span><span class="type">' + (o.type || '') + (o.who ? '<small>' + o.who + '</small>' : '') + '</span>' +
+      '<span class="what' + (o.quiet ? ' muted' : '') + '"' + (o.openKey ? ' data-m="w:' + esc(o.openKey) + '"' : '') + '>' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
+      '<span class="does"' + (o.openKey ? ' data-m="d:' + esc(o.openKey) + '"' : '') + '>' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
+    return '<div class="slot' + (isOpen ? ' open' : '') + (o.indent ? ' sub' : '') + '">' + line + (isOpen ? '<div class="more' + (ui.motion === o.openKey ? ' enter' : '') + '">' + o.detail() + '</div>' : '') + '</div>';
+  }
+
+  // Who fires a weapon, in one word, from the operators the ship record lists.
+  const WHO_WORDS = { Pilot: 'Pilot', InTurret: 'Gunner', Crew: 'Crew' };
+  const WHO_FIRES = (operators) => [...new Set((operators || []).map((o) => WHO_WORDS[o] || o))].join(' or ');
+
+  // A weapon position.
+  function slotLine(group, lo, ctx) {
+    const m = group.mount;
+    const first = m.items[0];
+    if (!first) {
+      if (loadout.unusable(m)) return ''; // a position the game does not let you fill
+      const emptyRow = ctx.ready ? ctx.rowsByKey.get(m.id + '|empty') : null;
+      const size = sizeText({ minSize: m.minSize, maxSize: m.maxSize });
+      if (!emptyRow) return slotShell({ still: true, quiet: true, size, type: 'Weapon', what: 'Empty' });
+      const chosen = emptyRow.choice;
+      return slotShell({ openKey: 'part:' + m.id, size, type: 'Gun', who: WHO_FIRES(m.operators), quiet: !chosen, what: chosen ? emptyRow.count + ' × ' + esc(chosen.name) : 'Empty', state: chosen ? (emptyRow.owned ? 'equipped' : 'planned') : '',
+        figure: chosen ? KIND_SPEC.gun.figure(chosen, emptyRow.count) : '', detail: () => slotDetail({ kind: 'gun', row: emptyRow, part: chosen, stockPart: null, count: emptyRow.count, where: 'Nothing fitted' }, ctx) });
+    }
+    const isMissile = first.missileDamage != null || /^Missile/.test(first.kind);
+    const isGun = !isMissile && (first.burst != null || first.alpha != null);
+    const count = group.count * m.items.length;
+    const held = first.slot && first.slot.maxSize != null ? first.slot : { minSize: first.size != null ? first.size : m.minSize, maxSize: first.size != null ? first.size : m.maxSize };
+    // A mining laser on its arm is drawn in the Mining group, not here.
+    if (!isGun && !isMissile && lo.mining && lo.mining.length && m.items.some((i) => /^WeaponMining/.test(i.kind))) return '';
+    // Salvage heads are drawn in the Salvage group. The game's unnamed salvage fixtures are not parts at all.
+    if (!isGun && !isMissile && m.items.some((i) => /^Salvage/.test(i.kind)) && (lo.salvage && lo.salvage.length || m.items.every((i) => !i.name || /PLACEHOLDER/.test(i.name)))) return '';
+    if (!isGun && !isMissile) return slotShell({ still: true, size: sizeText(held), type: /mining/i.test(first.kind) ? 'Mining tool' : /salvage/i.test(first.kind) ? 'Salvage tool' : /tractor/i.test(first.kind) ? 'Tractor beam' : 'Tool', what: count + ' × ' + esc(first.name), note: 'Not covered yet' });
+    const kind = isGun ? 'gun' : 'missile';
+    const spec = KIND_SPEC[kind];
+    const row = ctx.ready ? ctx.rowsByKey.get(m.id + '|' + (first.uuid || first.name)) : null;
+    const stockPart = (row && row.fitted) || (lo.items && lo.items[first.uuid]) || null;
+    const part = (row && row.choice) || stockPart;
+    const n = row ? row.count : count;
+    const others = [...new Set(m.items.map((i) => i.name))].filter((name) => name !== first.name); // a position that mixes parts, if the data ever has one
+    // With no item record, the figures the ship record gives for the position still show.
+    const fallback = isGun ? (first.sustained == null ? '' : '<b>' + fmt(first.sustained * n) + '</b> sustained') : first.missileDamage == null ? '' : '<b>' + short(first.missileDamage * n) + '</b> damage';
+    const unit = MOUNT_UNIT[m.mountType] || 'position';
+    const mountLine = [MOUNT_WORDS[m.mountType] || esc(m.mountType || 'Mount'), m.items.length > 1 ? m.items.length + ' per ' + unit : '', group.count > 1 ? group.count + ' ' + unit + 's' : '',
+      m.operators.length ? m.operators.map((o) => OPERATOR_WORDS[o] || esc(o)).join(' or ') : ''].filter(Boolean).join(', ');
+    return slotShell({ openKey: 'part:' + m.id, size: sizeText(held), type: isGun ? 'Gun' : 'Missile', what: n + ' × ' + esc(part ? part.name : first.name) + (others.length ? ' + ' + esc(others.join(' + ')) : ''), who: WHO_FIRES(m.operators), state: row && row.choice ? (row.owned ? 'equipped' : 'planned') : 'stock',
+      note: row && !row.open ? 'Locked' : '', figure: hasFigures(kind, part) ? spec.figure(part, n) : fallback,
+      detail: () => slotDetail({ kind, row, part, stockPart, count: n, where: mountLine, missing: isMissile && !state.missiles.length }, ctx) });
+  }
+
+  // A shield, power plant, cooler or quantum drive.
+  function componentLine(row) {
+    const spec = KIND_SPEC[row.kind];
+    const part = row.choice || row.fitted;
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, what: (row.count > 1 ? row.count + ' × ' : '') + esc(part ? part.name : row.fittedName), state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock',
+      note: !row.open ? 'Locked' : '', figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: row.item.empty && !part ? 'Nothing fitted' : spec.title }, buildCtx) });
+  }
+  let buildCtx = null; // the build being drawn, for componentLine's detail
+
+  // A salvage head, or one of the modules it holds.
+  function salvageLine(row) {
+    const isModule = row.kind === 'scraper';
+    const part = row.choice || row.fitted;
+    const spec = KIND_SPEC[row.kind];
+    const type = isModule ? (part && part.salvage && part.salvage.tractor ? 'Tractor' : part ? 'Scraper' : 'Module') : spec.title;
+    const name = part ? part.name : row.fittedName;
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type, quiet: !!row.item.empty && !row.choice, indent: isModule,
+      what: (row.count > 1 ? row.count + ' × ' : '') + esc(name), state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock',
+      figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? 'Sits in the salvage head' : (row.count > 1 ? row.count + ' heads, each with the same modules' : 'Salvage head') }, buildCtx) });
+  }
+
+  // A mining laser, or one of its module slots.
+  function miningLine(row) {
+    const spec = KIND_SPEC[row.kind];
+    const part = row.choice || row.fitted;
+    const isModule = row.kind === 'module';
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, indent: isModule,
+      what: part ? (row.count > 1 ? row.count + ' × ' : '') + esc(part.name) : row.count > 1 ? row.count + ' × empty' : 'Empty',
+      state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock', note: !row.open ? 'Locked' : '',
+      figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) + (!isModule && row.choice && hasFigures('laser', row.fitted) && row.fitted.mining.power !== part.mining.power ? ' <span class="was">was ' + fmt(row.fitted.mining.power) + '</span>' : '') : '',
+      detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? (part ? 'Mining module' : 'Nothing fitted') : 'Mining laser' }, buildCtx) });
+  }
+
+  // The opened slot: the part's figures, the recommended part, where to buy, and every part that fits.
+  function slotDetail(d, ctx) {
+    const { kind, row, part, stockPart, count } = d;
+    const spec = KIND_SPEC[kind];
+    const about = (hasFigures(kind, part) ? '<div class="facts-row">' + spec.facts(part) + '</div>' : '') +
+      '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>';
+    if (!ctx.ready || !row) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
+    if (!row.open) return about + (kind === 'head' ? '<p class="muted small">No other head is sold, so this one stays.</p>' : '');
+    if (d.missing) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
+
+    const fit = (uuid) => ' data-action="build-pick" data-id="' + esc(row.key + '@@' + uuid) + '"';
+    // Two lasers share the name "Arbor MH1", so lasers are told apart by id alone.
+    const isStock = (p) => (kind === 'laser' ? loadout.sameLaser(p, row.fitted || row.item) : p.name === row.fittedName || p.uuid === (row.fitted && row.fitted.uuid));
+    const isInstalled = (p) => (row.choice ? p.uuid === row.choice.uuid : isStock(p));
+    const listed = (row.candidates.some(isStock) || !row.fitted ? row.candidates : [row.fitted].concat(row.candidates)).filter((p) => hasFigures(kind, p));
+    const wasEmpty = !!row.item.empty;
+    if (listed.length < (wasEmpty ? 1 : 2)) return about + '<p class="muted small">' + (wasEmpty ? 'Nothing fits.' : 'Nothing else fits.') + '</p>';
+
+    // Recommended. For guns, also the best of the other kind (energy or ballistic).
+    const recos = [];
+    const add = (goalID, label) => {
+      const pick = loadout.goalChoice(row, goalID);
+      // No pick for the main recommendation means the stock part is already the best that fits.
+      const target = pick || (goalID === 'sustained' ? stockPart : null);
+      if (!target || !hasFigures(kind, target) || recos.some((x) => x.part.uuid === target.uuid)) return;
+      recos.push({ part: target, label, stock: !pick });
+    };
+    // A recommended component can do more and still be more fragile than the stock one. Say so.
+    const weaker = (x) => {
+      const a = (x.part.body || {}).health;
+      const b = ((stockPart || {}).body || {}).health;
+      return !x.stock && KIND_SPEC[kind].title && !['laser', 'scraper'].includes(kind) && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
+    };
+    if (kind === 'laser') {
+      // One rule each. With an ore chosen, the first row follows the rule that suits that ore.
+      const ore = state.ores.find((o) => o.name === state.ore) || null;
+      const put = (rule, label) => {
+        const pick = loadout.laserChoice(row, rule);
+        const target = pick || stockPart;
+        if (!target || !hasFigures(kind, target)) return;
+        const same = recos.find((x) => x.part.uuid === target.uuid);
+        if (same) { if (!same.label.includes(label)) same.label += ', ' + label.toLowerCase(); return; }
+        recos.push({ part: target, label, stock: !pick });
+      };
+      if (ore) { const rule = loadout.oreRule(ore, state.ores); put(rule, 'For ' + esc(oreLabel(ore.name))); }
+      put('power', 'Most power');
+      put('control', 'Easiest to control');
+    } else if (kind === 'scraper') {
+      // One figure each. Nothing is recommended in place of the tractor module.
+      for (const [rule, label] of [['wide', 'Widest beam'], ['clean', 'Wastes least']]) {
+        const fittedNow = stockPart && stockPart.salvage && !stockPart.salvage.tractor ? stockPart : null;
+        const pick = loadout.scraperChoice(row, rule);
+        const target = pick || fittedNow;
+        if (!target) continue;
+        const same = recos.find((x) => x.part.uuid === target.uuid);
+        if (same) { same.label += ', ' + label.toLowerCase(); continue; }
+        recos.push({ part: target, label, stock: !pick });
+      }
+    } else if (kind !== 'module' && kind !== 'head') {
+      add('sustained', 'Recommended');
+      if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
+    }
+    const recoHTML = recos.map((x) => '<div class="reco"><span class="col-label">' + x.label + '</span>' +
+      (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
+      '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + weaker(x) + '</span></div>').join('') +
+      // The same on the main figure, dearer, with something extra: said in full so the choice is yours.
+      (() => {
+        const alt = recos.length && KIND_SPEC[kind].title && !['laser', 'module', 'head', 'scraper'].includes(kind) ? loadout.alternativeFor(row, recos[0].part) : null;
+        if (!alt) return '';
+        const sturdier = alt.sturdier;
+        return '<div class="reco"><span class="col-label">' + (sturdier ? 'Same, but sturdier' : 'Same, but harder to detect') + '</span>' +
+          (isInstalled(alt.part) ? '<span class="fitted">' + esc(alt.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn back"' + fit(isStock(alt.part) ? '' : alt.part.uuid) + '>Fit ' + esc(alt.part.name) + '</button>') +
+          '<span class="muted small">' + (alt.part.grade ? 'Grade ' + esc(alt.part.grade) + '. ' : '') + alt.why.map(esc).join('. ') + '.' + (alt.extra > 0 ? ' ' + short(alt.extra) + ' more.' : '') + '</span></div>';
+      })();
+
+    // A part that is not the stock one is planned until you confirm it is fitted. Planned parts show where to buy.
+    let buy = '';
+    const putBack = wasEmpty ? 'Leave it empty' : 'Put the stock ' + esc(row.fittedName) + ' back';
+    if (row.choice && row.owned) {
+      buy = '<div class="buy"><div class="row" style="gap:10px"><span class="mark done" style="margin:0">Equipped</span><span class="muted small">Bought and fitted. Not on the shopping list.</span></div>' +
+        '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn back" data-action="build-unequip" data-id="' + esc(row.key) + '">Not fitted yet</button><button class="btn small-btn back"' + fit('') + '>' + putBack + '</button></div></div>';
+    } else if (row.choice) {
+      const want = [{ gun: row.choice, count }];
+      const cheap = loadout.shop(want, { buy: 'cheapest', distanceTo: ctx.distanceTo }).visits[0];
+      const near = ctx.distanceTo ? loadout.shop(want, { buy: 'nearest', distanceTo: ctx.distanceTo }) : null;
+      const close = near && near.rule === 'nearest' ? near.visits[0] : null;
+      const shopLine = (label, v) => '<div class="shop"><span class="col-label">' + label + '</span><span><b>' + esc(v.place) + '</b>' + (v.system ? ', ' + esc(v.system) : '') + '</span><span>' + whereText(v, ctx.hereID) + '</span><span class="num">' + short(v.items[0].priceEach) + (count > 1 ? ' each' : '') + '</span><span class="num">' + (count > 1 ? '<b>' + short(v.subtotal) + '</b> for ' + count : '') + '</span></div>';
+      const stale = !Array.isArray(row.choice.offers);
+      buy = '<div class="buy">' + (!cheap ? '<p class="muted small">Not sold in shops.</p>'
+        // The closest shop at the cheapest price is the only line needed.
+        : close && close.items[0].priceEach === cheap.items[0].priceEach ? shopLine('Cheapest and closest', close)
+          : shopLine('Cheapest', cheap) + (close ? shopLine('Closest', close)
+            : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh.' : !state.locations.length ? 'Sync in Settings first.' : 'Choose where you are.') + '</span></div>')) +
+        '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn fit" data-action="build-equip" data-id="' + esc(row.key) + '">I have fitted it</button><button class="btn small-btn back"' + fit('') + '>' + putBack + '</button></div></div>';
+    }
+
+    // Everything that fits, one level further down.
+    const allKey = 'all:' + row.key;
+    const allOpen = ui.open.has(allKey);
+    let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' All ' + listed.length + ' ' + spec.plural + ' that fit</button>';
+    if (allOpen) {
+      const body = listed.map((p) => '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + esc(p.name) + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
+        '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>').join('');
+      all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
+    }
+    return about + (recoHTML ? '<div class="recos">' + recoHTML + '</div>' : '') + buy + all;
+  }
+
+  // What to buy for the whole build, shown only when something is not stock.
+  function shoppingHTML(ctx) {
+    if (!ctx.ready || !ctx.toBuy) return '';
+    const r = ctx.r;
+    const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
+    const stops = r.shopping.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td><td><div class="clip">' + i.count + ' × ' + esc(i.name) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
+    const fellBack = state.buyFrom === 'nearest' && r.buyRule !== 'nearest';
+    const note = fellBack ? (r.staleOffers ? 'Press Refresh at the top to find the closest shops. Showing the cheapest.' : !state.locations.length ? 'Sync in Settings to get the starmap. Showing the cheapest.' : 'Choose where you are at the top to find the closest shops. Showing the cheapest.')
+      : state.buyFrom === 'nearest' && r.cost > r.cheapestCost ? short(r.cost - r.cheapestCost) + ' more than the cheapest shops.' : '';
+    return '<div class="tile fog on-colour span-4" data-m-new="buy"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+      (stops ? '<div class="scroll-x"><table class="shops">' + cols([30, 14, 34, 10, 12]) + '<tbody>' + stops + '<tr class="sum"><td colspan="4">Total</td><td class="num"><b>' + short(r.cost) + '</b></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
+      (r.unpriced.length ? '<p class="small note">No shop price for: ' + esc(r.unpriced.join(', ')) + '.</p>' : '') + (note ? '<p class="small note">' + note + '</p>' : '') +
+      '<div class="row" style="margin-top:12px;gap:8px"><button class="btn small-btn solid" data-action="build-equip-all">I have fitted all of these</button><button class="btn small-btn" data-action="build-reset">Put everything back to stock</button></div></div>';
+  }
+
+  function viewLoadout() {
+    const ship = state.ships.find((s) => s.id === ui.loadoutShipID);
+    const lo = ui.loadoutShipID ? state.loadouts[ui.loadoutShipID] : null;
+    const name = (ship && ship.name) || (lo && lo.shipName) || '';
+    const controls =
+      '<div class="filters steady"><label>Ship<select data-loadout-ship>' + loadoutShips() + '</select></label>' +
+      '<button class="btn light" data-action="loadout-sync"' + (!ui.loadoutShipID || ui.loadoutBusy ? ' disabled' : '') + '>' + (ui.loadoutBusy ? 'Getting it' : lo ? 'Refresh' : 'Get loadout') + '</button>' +
+      (lo && lo.known ? herePicker() : '') + '</div>';
+    if (!ui.loadoutShipID) {
+      return controls + '<div class="tile outline"><div class="empty"><strong>Choose a ship</strong></div></div>';
+    }
+    if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>' + (ui.loadoutBusy ? 'Getting the ' + esc(name) + ' loadout' : 'No loadout for the ' + esc(name) + ' yet.') + '</strong>' + (ui.loadoutBusy ? '' : 'Press Get loadout to try again.') + '</div></div>';
+    if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>No weapon data for this ship.</strong></div></div>';
+
+    const ctx = buildContext(lo);
+    buildCtx = ctx;
+    const t = lo.totals || {};
+    const stockGuns = ['alpha', 'burst', 'sustained'].reduce((sum, f) => Object.assign(sum, { [f]: ((t.pilot && t.pilot[f]) || 0) + ((t.turret && t.turret[f]) || 0) }), {});
+    const now = ctx.ready ? ctx.r.now : { sustained: stockGuns.sustained, burst: stockGuns.burst, alpha: stockGuns.alpha, missiles: t.missileDamage || 0 };
+    const next = ctx.ready ? ctx.r.next : now;
+    // The app's own cross-check goes to the developer console, not the screen.
+    loadout.check(lo).forEach((line) => console.warn('Loadout check, ' + name + ': ' + line));
+    const hasWeapons = lo.mounts.length > 0;
+    const weaponLines = hasWeapons ? loadout.groupMounts(lo.mounts).map((g) => slotLine(g, lo, ctx)).join('') : '';
+    // A mining ship with no guns shows no empty weapons block.
+    const showWeapons = !!weaponLines || !((lo.mining && lo.mining.length) || (lo.salvage && lo.salvage.length));
+    // Component figures, from the parts fitted. Shields and cooling add up across parts (Erkul shows the same
+    // totals on the M80 and the Hull C). Power does not add up to a ship's own figure, so it is shown per plant.
+    const compTiles = (() => {
+      if (!ctx.ready) return '';
+      const t = loadout.componentTotals(ctx.r.rows);
+      const sub = (pair) => (pair.build == null ? '' : pair.stock == null ? '' : !pair.stock ? (pair.build ? 'Was empty' : '') : versus(pair.stock, pair.build));
+      const value = (pair, show) => (pair.build == null ? '-' : show(pair.build));
+      // A shield swap can leave the health the same and change how fast it comes back. Only the change is said:
+      // a ship does not regain at the sum of its shields.
+      const faster = t.regen.stock && t.regen.build != null ? Math.round((t.regen.build / t.regen.stock - 1) * 100) : 0;
+      const shieldSub = t.shield.build != null && t.shield.build === t.shield.stock && faster ? 'Regains ' + Math.abs(faster) + '% ' + (faster > 0 ? 'faster' : 'slower') + ' than stock' : sub(t.shield);
+      return stat('ink', 'Shields', value(t.shield, short), shieldSub) +
+        stat('ink', 'Power, per plant', value(t.power, fmt), sub(t.power)) +
+        stat('ink', 'Cooling', value(t.cooling, fmt), sub(t.cooling)) +
+        stat('ink', 'Quantum speed', t.speed.build == null ? '-' : fmt(t.speed.build / 1e6) + '<small>Mm/s</small>', sub(t.speed));
+    })();
+    const componentRows = ctx.ready ? ctx.r.rows.filter((row) => loadout.MAIN_FIGURE[row.kind]) : [];
+    const componentsHTML = lo.components === undefined || (ctx.ready && !state.components.length) || !ctx.ready
+      ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see components.</p>'
+      : componentRows.length ? '<div class="slots">' + componentRows.map(componentLine).join('') + '</div>' : '<p class="muted small" style="margin:10px 0 0">No component data for this ship.</p>';
+    // Mining: only on a ship with a mining laser. Lasers, and under each its own module slots.
+    const miningHTML = (() => {
+      if (!lo.mining || !lo.mining.length) return '';
+      const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'laser' || row.kind === 'module') : [];
+      const ore = state.ores.find((o) => o.name === state.ore) || null;
+      const picker = state.ores.length ? '<label class="push ore">Mining for<select data-bind="ore">' + options([['', 'Anything']].concat(state.ores.map((o) => [o.name, oreLabel(o.name)])), ore ? ore.name : '') + '</select></label>' : '';
+      // The ore in plain words, from the wiki's two figures for it.
+      const rule = ore ? loadout.oreRule(ore, state.ores) : '';
+      const oreLine = ore ? '<p class="muted small" style="margin:8px 0 0">' + esc(oreLabel(ore.name)) + ': ' +
+        (rule === 'control' ? 'unstable rock, so a steady laser helps most.' : rule === 'soften' ? 'hard rock, so a laser that softens it helps most.' : 'soft, steady rock, so raw power helps most.') +
+        (ore.systems.length ? ' Found in ' + esc(ore.systems.join(', ')) + '.' : '') + '</p>' : '';
+      const body = !ctx.ready || !state.lasers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see mining parts.</p>' : '<div class="slots">' + rows.map(miningLine).join('') + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2>' + picker + '</div>' + oreLine + body + '</div>';
+    })();
+    // Salvage: only on a ship with a salvage head. Each head, and under it the modules it holds.
+    const salvageHTML = (() => {
+      if (!lo.salvage || !lo.salvage.length) return '';
+      const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'head' || row.kind === 'scraper') : [];
+      const body = !ctx.ready || !state.scrapers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see salvage parts.</p>' : '<div class="slots">' + rows.map(salvageLine).join('') + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' salvage</h2></div>' + body + '</div>';
+    })();
+    return (
+      controls +
+      '<div class="bento loadout-grid">' +
+      // Two columns on a wide screen (stats and the shopping list, then the lists of parts); one bento otherwise, in this order: see .loadout-grid in styles.css.
+      '<div class="lo-col lo-col1">' +
+      (showWeapons ? '<div class="lo-a">' +
+      stat('ink', 'Guns, sustained per second', hasWeapons ? fmt(next.sustained) : '-', hasWeapons ? versus(now.sustained, next.sustained) : '') +
+      stat('ink', 'Guns, burst per second', hasWeapons ? fmt(next.burst) : '-', hasWeapons ? versus(now.burst, next.burst) : '') +
+      stat('ink', 'Guns, per volley', hasWeapons && next.alpha ? fmt(next.alpha) : '-', hasWeapons && next.alpha ? versus(now.alpha, next.alpha) : '') +
+      stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') + '</div>' : '') +
+      '<div class="lo-d">' + compTiles + '</div>' +
+      '<div class="lo-f">' + shoppingHTML(ctx) + '</div>' +
+      '</div><div class="lo-col lo-col2">' +
+      (showWeapons ? '<div class="tile ink span-4 lo-list lo-b"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
+      (weaponLines ? '<div class="slots">' + weaponLines + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' : '') +
+      '<div class="lo-c">' + miningHTML + salvageHTML + '</div>' +
+      '<div class="tile ink span-4 lo-list lo-e"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
+      '</div>' +
+      '<div class="tile outline span-4 lo-notes"><details class="fold"><summary>Notes</summary><ul class="reasons" style="max-width:86ch">' +
+      '<li><b>Pilot, Gunner, Crew:</b> who fires a weapon. A gunner sits in the turret; crew fire it from a station.</li>' +
+      '<li><b>Stock, Planned and Equipped:</b> Stock is the part the ship is sold with. A part you choose is Planned and goes on the shopping list. Press "I have fitted it" once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
+      '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
+      '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
+      '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
+      '<li><b>Same, but sturdier or harder to detect:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
+      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
+      (lo.mining && lo.mining.length ? '<li><b>Mining lasers:</b> Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki\'s two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.</li>' +
+        '<li><b>Mining modules:</b> they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.</li>' +
+        '<li><b>Instability, resistance, window:</b> lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.</li>' : '') +
+      (lo.salvage && lo.salvage.length ? '<li><b>Salvage modules:</b> each head holds scraper modules, and often a tractor module. Beam width is how much hull one pass covers. Material kept is how much of the scraped hull you keep. Widest beam and Wastes least each go by that one figure. The speed figure is the game\'s own number and is shown as it is: a narrow beam has a high one and still takes longer to clear a hull, so nothing is ranked by it.</li>' +
+        '<li><b>Salvage figures:</b> these are the module\'s own. Each ship scales them, so compare modules on one ship, not across ships.</li>' +
+        '<li><b>Salvage heads:</b> no other head is sold, so the head stays as it is.</li>' : '') +
+      '<li><b>S4, S5:</b> the size of a slot. S1-2 is a slot that takes either size.</li>' +
+      '<li><b>Sustained:</b> damage per second averaged over a minute of firing. <b>Burst:</b> damage per second while firing flat out.</li>' +
+      '<li><b>Energy and ballistic:</b> energy guns fire from a charge that refills. Ballistic guns carry a set number of rounds.</li>' +
+      '<li><b>Homes on:</b> what a missile tracks to find its target.</li>' +
+      '<li><b>Class and grade:</b> the game\'s own labels for a part. Grade A is the highest.</li>' +
+      '<li><b>Component figures:</b> shields and cooling are the fitted parts added up. Power is shown per plant, because a ship\'s usable power is not the plants added together.</li>' +
+      '<li><b>Data:</b> figures, prices and shops are from api.star-citizen.wiki' + (lo.version ? ', game data ' + esc(lo.version) : '') + '. Prices are UEX listings copied by the wiki.</li></ul></details></div>' +
+      '</div>'
+    );
+  }
+
+  // Each colour has one meaning across the app. `token` is its name in styles.css,
+  // `tiles` the blocks filled with it, whose text must stay readable on it.
+  const COLOUR_ROLES = [
+    { id: 'plan', label: 'The plan and stock parts', token: '--lilac', tiles: '.tile.lilac, .mark.stock', normal: '#017eff' },
+    { id: 'money', label: 'Money and cost', token: '--yellow', tiles: '.tile.yellow, .mark.mine', normal: '#f7b41b' },
+    { id: 'rep', label: 'Reputation', token: '--pink', tiles: '.tile.pink', normal: '#ff7aac' },
+    { id: 'travel', label: 'Travel', token: '--olive', tiles: '.tile.olive', normal: '#01adff' },
+    { id: 'next', label: 'The next thing to do', token: '--orange', tiles: '.tile.red', normal: '#ff7c00' },
+    { id: 'done', label: 'Done and ticks', token: '--green', tiles: '.tile.green, .chip.green, .mark.done', normal: '#00b57e' },
+    { id: 'lists', label: 'Your lists and what to buy', token: '--fog', tiles: '.tile.fog', normal: '#c89d70' },
+    { id: 'warn', label: 'Warning chips', token: '--red', tiles: '.chip.red', normal: '#ee1c25' },
+    { id: 'offer', label: 'Offer chip', token: '--purple', tiles: '.chip.lilac', normal: '#5f3a97' },
+  ];
+  const isHex = (value) => /^#[0-9a-f]{6}$/i.test(String(value || ''));
+  // Is black or white text easier to read on this colour? (WCAG relative luminance.)
+  function inkOn(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#0a0a0a' : '#f8f8f8';
+  }
+  function applyColours(colours) {
+    const root = document.documentElement;
+    if (!root || !root.style || typeof root.style.setProperty !== 'function' || !document.head) return; // no real page (the smoke check)
+    let css = '';
+    for (const role of COLOUR_ROLES) {
+      const chosen = colours && isHex(colours[role.id]) ? colours[role.id] : '';
+      if (!chosen) { root.style.removeProperty(role.token); continue; }
+      root.style.setProperty(role.token, chosen);
+      // Text, quiet text and rules on that block follow whichever of black or white reads better.
+      const ink = inkOn(chosen);
+      const tint = ink === '#0a0a0a' ? '10, 10, 10' : '248, 248, 248';
+      css += role.tiles + ' { color: ' + ink + '; --ink: ' + ink + '; --paper: ' + (ink === '#0a0a0a' ? '#f8f8f8' : '#0a0a0a') + '; --dim: rgba(' + tint + ', .74); --rule: rgba(' + tint + ', .3); }\n';
+    }
+    let sheet = document.getElementById('your-colours');
+    if (!sheet) { sheet = document.createElement('style'); sheet.id = 'your-colours'; document.head.appendChild(sheet); }
+    sheet.textContent = css;
+  }
   function applyAppearance() {
     document.documentElement.dataset.ground = state.ground === 'dark' ? 'dark' : 'light';
+    if (window.hc && window.hc.setGround) window.hc.setGround(state.ground === 'dark');
+    if (window.hc && window.hc.setZoom) window.hc.setZoom(state.size === 'big' ? 1.35 : 1);
+    if (window.hc && window.hc.setFocusable && ui.focusApplied !== !!state.keepGameFocus) { ui.focusApplied = !!state.keepGameFocus; window.hc.setFocusable(!state.keepGameFocus); }
+    if (window.hc && window.hc.setDebug && ui.debugApplied !== !!state.debug) { ui.debugApplied = !!state.debug; window.hc.setDebug(state.debug); }
+    ui.debugAvailable = !!state.debug;
+    applyColours(state.colours);
   }
 
   function viewSettings() {
@@ -825,14 +2061,27 @@
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
       '<div class="tile"><h2>Start over</h2><p class="muted small">Clearing keeps your synced ships and ticks.</p>' +
       '<div class="row"><button class="btn" data-action="clear-contracts">Clear jobs</button><button class="btn" data-action="clear-all">Clear jobs and stations</button></div></div>' +
-      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label></div></div>' +
+      viewGameLog() +
+      '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label>' +
+        '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big, for a touch screen']], state.size) + '</select></label></div>' +
+      '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.keepGameFocus ? ' solid' : '') + '" data-action="toggle-game-focus">' + (state.keepGameFocus ? 'Keeping the game focused: on' : 'Keep the game focused: off') + '</button>' +
+      '<span class="muted small" style="max-width:70ch">When on, clicking or touching the app leaves Star Citizen focused, so its sound keeps playing and your controls keep going to the game. Pressing in a text box hands the keyboard to the app while you type; click back into the game afterwards.</span></div>' +
+      '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.debug ? ' solid' : '') + '" data-action="toggle-debug">' + (state.debug ? 'Debug mode: on' : 'Debug mode: off') + '</button>' +
+      '<span class="muted small" style="max-width:70ch">For testing. Keeps what was read from each contract, with the screenshot (the latest 30), and shows the Debug report button. When off, screenshots are deleted once read.</span></div>' +
+      '<h3 class="group on-plain">Colours</h3><div class="colours">' + COLOUR_ROLES.map((role) => {
+        const mine = isHex(state.colours[role.id]);
+        // The Reset button sits outside the label: inside it, a click would also reopen the picker and save the old colour back.
+        return '<div class="colour"><label><input type="color" data-colour="' + role.id + '" value="' + (mine ? state.colours[role.id] : role.normal) + '"><span>' + role.label + '</span></label>' +
+          (mine ? '<button class="btn quiet" data-action="colour-reset" data-id="' + role.id + '">Reset</button>' : '') + '</div>';
+      }).join('') + '</div>' +
+      (Object.keys(state.colours).length ? '<div class="row" style="margin-top:12px"><button class="btn small-btn" data-action="colour-reset">Reset all colours</button></div>' : '') + '</div>' +
       '<div class="tile span-4"><h2>Demo job</h2><p class="muted small" style="max-width:70ch">Adds one made-up accepted job that uses every part of the hold picture: seven cargo types, each box size from 1 to 32 SCU, one load with no box size, two pick ups and two drop offs. It uses real stations from your synced list so it can be planned.</p>' +
       '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
-      (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Jobs and Plan tabs into the checks/reports folder in the project. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
+      (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Deliveries, Loadout and Settings tabs into a checks/reports folder. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
         '<div class="row"><button class="btn" data-action="debug-report"' + (ui.debugBusy ? ' disabled' : '') + '>' + (ui.debugBusy ? 'Saving' : 'Save debug report') + '</button></div></div>' : '') +
-      '<div class="tile outline span-4">' +
-      '<p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>' +
-      '</div>'
+      '</div>' +
+      '<h2 class="part-title">Fleet</h2>' + viewFleet() +
+      '<div class="tile outline" style="margin-top:3px"><p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>'
     );
   }
 
@@ -840,12 +2089,29 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', state.run ? 'Run' : 'Plan'], ['jobs', 'Jobs'], ['fleet', 'Fleet'], ['settings', 'Settings']];
+    const tabs = [['plan', 'Deliveries'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
-    $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewPlan, jobs: viewJobs, fleet: viewFleet, settings: viewSettings };
-    $('#view').innerHTML = views[ui.tab](scored);
-    $('#status').textContent = ui.status;
+    $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
+    const views = { plan: viewDeliveries, loadout: viewLoadout, settings: viewSettings };
+    // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
+    // What changed is found by comparing the watched pieces (data-m) before and after the redraw.
+    const view = $('#view');
+    const scene = ui.tab + '|' + (ui.tab === 'loadout' ? ui.loadoutShipID : state.run ? 'run' : '');
+    const before = new Map();
+    const hadNew = new Set();
+    if (view.dataset.scene === scene) {
+      view.querySelectorAll('[data-m]').forEach((el) => before.set(el.dataset.m, el.textContent));
+      view.querySelectorAll('[data-m-new]').forEach((el) => hadNew.add(el.dataset.mNew));
+    }
+    const sameScene = view.dataset.scene === scene;
+    view.innerHTML = (ui.motion === 'tab' ? '<div class="enter-view">' : '<div>') + views[ui.tab](scored) + '</div>';
+    if (sameScene && ui.motion !== 'tab') {
+      view.querySelectorAll('[data-m]').forEach((el) => { if (before.has(el.dataset.m) && before.get(el.dataset.m) !== el.textContent) el.classList.add('changed'); });
+      view.querySelectorAll('[data-m-new]').forEach((el) => { if (!hadNew.has(el.dataset.mNew)) el.classList.add('enter'); });
+    }
+    view.dataset.scene = scene;
+    ui.motion = '';
+    showStatus();
   }
 
   // ---- Contract draft dialog ---------------------------------------------------
@@ -863,6 +2129,8 @@
     if (!raw || !state.locations.length) return { name: raw, id: '', status: '', raw };
     const match = locations.matchLocation(raw, state.locations, hint);
     if (!match) return { name: raw, id: '', status: 'unknown', raw };
+    // A region ("Keeger Belt") stays a stop of its own; only its distance borrows a place inside it.
+    if (match.how === 'region') return { name: match.region, id: '', status: 'region', raw };
     // A name that exists in more than one system means the one in the system you are in.
     const pick = locations.sameNameChoice(match.location, state.locations, hereSystem());
     return { name: pick.location.name, id: pick.location.id, status: match.how === 'exact' && !pick.ambiguous ? 'known' : 'guess', raw: pick.ambiguous ? pick.location.name + ' (this name is in more than one system)' : raw };
@@ -879,6 +2147,7 @@
 
   const rowNote = (status, was) =>
     status === 'known' ? '<span class="ok">Known location</span>'
+      : status === 'region' ? '<span class="muted">An area, not one place. Distance is approximate.</span>'
       : status === 'guess' ? '<span class="warn">Matched from "' + esc(was) + '". Check it.</span>'
       : status === 'unknown' ? '<span class="warn">' + (was ? 'Read as "' + esc(was) + '", which is not a known location. ' : '') + 'Choose the right one.</span>' : '';
 
@@ -902,7 +2171,10 @@
   // The status of one location cell: known, a guess to check, or still to choose.
   function cellStatus(row, field) {
     if (row[field + 'ID']) return row[field + 'Was'] ? 'guess' : 'known';
-    return String(row[field] || '').trim() ? 'unknown' : '';
+    const text = String(row[field] || '').trim();
+    if (!text) return '';
+    const match = state.locations.length ? locations.matchLocation(text, state.locations) : null;
+    return match && match.how === 'region' ? 'region' : 'unknown';
   }
 
   function rowsHTML() {
@@ -919,17 +2191,17 @@
           const id = r[field + 'ID'] || '';
           // Known locations only. Free text is offered only before the first sync, when there is no list to choose from.
           const control = strict
-            ? '<select data-row="' + i + '" data-field="' + field + 'ID" data-value="' + esc(id) + '" aria-label="' + label + '"><option value="">Choose a location</option>' +
+            ? '<select data-row="' + i + '" data-field="' + field + 'ID" data-value="' + esc(id) + '" aria-label="' + label + '"><option value="">' + (!id && cellStatus(r, field) === 'region' ? esc(r[field]) + ' (an area)' : 'Choose a location') + '</option>' +
               (id && !ui.draft.places.ids.has(id) ? '<option value="' + esc(id) + '">' + esc(r[field]) + '</option>' : '') + ui.draft.places.html + '</select>'
             : '<input type="text" data-row="' + i + '" data-field="' + field + '" value="' + esc(r[field]) + '" aria-label="' + label + '">';
           return '<td>' + control + '<div class="note" id="note-' + field + '-' + i + '">' + (strict ? rowNote(cellStatus(r, field), r[field + 'Was'] || (id ? '' : r[field])) : '') + '</div></td>';
         };
         const cargo = cargoList.length
           ? '<select data-row="' + i + '" data-field="cargo" data-value="' + esc(r.cargo) + '" aria-label="Cargo, row ' + (i + 1) + '"><option value="">Choose cargo</option>' +
-            [...new Set(cargoList.concat(r.cargo ? [r.cargo] : []))].sort((a, b) => a.localeCompare(b)).map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') + '</select>'
+            [...new Set(cargoList.concat(['Package'], r.cargo ? [r.cargo] : []))].sort((a, b) => a.localeCompare(b)).map((n) => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('') + '</select>'
           : '<input type="text" data-row="' + i + '" data-field="cargo" value="' + esc(r.cargo) + '" aria-label="Cargo, row ' + (i + 1) + '">';
         return '<tr><td>' + cargo + '</td>' +
-          '<td><input type="text" inputmode="numeric" data-row="' + i + '" data-field="qty" value="' + esc(r.qty == null ? '' : r.qty) + '" aria-label="SCU, row ' + (i + 1) + '"></td>' +
+          '<td><input type="text" inputmode="numeric" data-row="' + i + '" data-field="qty" value="' + esc(r.qty == null ? '' : r.qty) + '"' + (r.package || PACKAGE_NAME.test(r.cargo || '') ? ' placeholder="none"' : '') + ' aria-label="SCU, row ' + (i + 1) + '"></td>' +
           cell('from') + cell('to') +
           '<td><button class="btn quiet small" data-action="draft-row-remove" data-id="' + i + '" aria-label="Remove row ' + (i + 1) + '"' + (rows.length < 2 ? ' disabled' : '') + '>&times;</button></td></tr>';
       }).join('') + '</tbody></table>' +
@@ -1015,13 +2287,19 @@
   function contractFields(values, rows) {
     const lines = (rows || [])
       .filter((r) => r && (String(r.cargo || '').trim() || String(r.from || '').trim() || String(r.to || '').trim() || parseInt(digits(r.qty), 10)))
-      .map((r) => ({
-        cargo: String(r.cargo || '').trim(),
-        qty: parseInt(digits(r.qty), 10) || null,
-        box: r.box || null,
-        fromStationID: stationIDFor(r.fromID, r.from),
-        toStationID: stationIDFor(r.toID, r.to),
-      }));
+      .map((r) => {
+        const cargo = String(r.cargo || '').trim();
+        const amount = parseInt(digits(r.qty), 10) || null;
+        // A package: read as one, or typed with no amount and a package-like name. It needs no hold space.
+        const isPackage = amount == null && (!!r.package || PACKAGE_NAME.test(cargo));
+        return Object.assign({
+          cargo: cargo || (isPackage ? 'Package' : ''),
+          qty: isPackage ? 0 : amount,
+          box: isPackage ? null : r.box || null,
+          fromStationID: stationIDFor(r.fromID, r.from),
+          toStationID: stationIDFor(r.toID, r.to),
+        }, isPackage ? { package: true } : {});
+      });
     const fields = {
       title: String(values.title || '').trim(),
       faction: String(values.faction || '').trim(),
@@ -1056,6 +2334,7 @@
       ui.draft.rows
     );
     fields.needsReview = false;
+    if (ui.draft.meta.missionId) fields.missionId = ui.draft.meta.missionId;
     const editingID = ui.draft.meta.editingID;
     if (editingID) {
       Object.assign(state.contracts.find((c) => c.id === editingID), fields);
@@ -1066,7 +2345,7 @@
       setStatus('Job added');
     }
     closeDraft();
-    ui.tab = 'jobs';
+    ui.tab = 'plan';
     save();
     render();
   }
@@ -1084,7 +2363,7 @@
       // Jobs saved before rows existed are turned into rows the same way the planner reads them.
       lines: planner.cargoRows(c).map((l) => {
         const locationOf = (stationID) => { const st = state.stations.find((x) => x.id === stationID); return (st && st.locationID) || ''; };
-        return { cargo: l.cargo, qty: l.qty == null ? '' : l.qty, box: l.box || null, from: stationName(l.fromStationID), to: stationName(l.toStationID), fromID: locationOf(l.fromStationID), toID: locationOf(l.toStationID) };
+        return Object.assign({ cargo: l.cargo, qty: l.qty == null || l.package ? '' : l.qty, box: l.box || null, from: stationName(l.fromStationID), to: stationName(l.toStationID), fromID: locationOf(l.fromStationID), toID: locationOf(l.toStationID) }, l.package ? { package: true } : {});
       }),
     };
   }
@@ -1114,14 +2393,14 @@
       // A row that uses the contract's own pick up or drop off shares its match, cut-off hint included.
       const from = locations.cleanName(line.from) === rawOrigin ? fromText(origin) : resolve(line.from);
       const to = locations.cleanName(line.to) === rawDestination ? fromText(destination) : resolve(line.to);
-      return { cargo: line.cargo, qty: line.qty, from: from.name, to: to.name, fromID: from.id, toID: to.id, fromWas: from.status === 'guess' ? from.raw : '', toWas: to.status === 'guess' ? to.raw : '' };
+      return Object.assign({ cargo: line.cargo, qty: line.qty, from: from.name, to: to.name, fromID: from.id, toID: to.id, fromWas: from.status === 'guess' ? from.raw : '', toWas: to.status === 'guess' ? to.raw : '' }, line.package ? { package: true } : {});
     });
     draft.warnings = [...new Set(draft.warnings)];
   }
 
   async function readContract(source) {
-    setStatus('Reading screenshot');
-    const result = source === 'file' ? await api.readImageFileContract() : source === 'selftest' ? await api.selfTestOcr() : await api.readClipboardContract();
+    if (source !== 'capture') setStatus('Reading screenshot');
+    const result = source === 'capture' ? await captureNow() : source === 'file' ? await api.readImageFileContract() : source === 'selftest' ? await api.selfTestOcr() : await api.readClipboardContract();
     if (!result.ok) {
       setStatus(result.cancelled ? 'Ready' : result.error);
       return;
@@ -1144,7 +2423,7 @@
         added++;
       }
       save();
-      ui.tab = 'jobs';
+      ui.tab = 'plan';
       const readers = [...new Set(result.results.filter((one) => one.ok).map((one) => one.engine))].join(' and ');
       setStatus('Added ' + added + ' of ' + result.results.length + ' screenshots as offers' + (readers ? ', read with ' + readers : '') + '.' +
         (result.notRead ? ' ' + result.notRead + ' more were not read: 20 at a time is the limit.' : '') + (finishedJobs ? ' ' + finishedJobs + ' already delivered, not added.' : '') + (notContracts ? ' ' + notContracts + ' not a contract, not added.' : '') + ' Check the fields on each card.');
@@ -1165,7 +2444,11 @@
     }
     draft.status = state.defaultStatus;
     tidyDraftLocations(draft);
-    openDraft(draft, { engine: result.engine, seconds: result.seconds, problems: result.problems, preview: result.preview });
+    // A contract accepted in the game that never made it in: the job is linked to it, as accepted.
+    const dismissed = new Set(state.dismissedMissions || []);
+    const waiting = ((ui.log && ui.log.unmatched) || []).find((u) => !dismissed.has(u.missionId) && !state.contracts.some((c) => c.missionId === u.missionId) && gamelog.titleOnScreen(result.lines, u.title, draft.title));
+    if (waiting) { draft.title = waiting.title; draft.status = 'accepted'; }
+    openDraft(draft, { engine: result.engine, seconds: result.seconds, problems: result.problems, preview: result.preview, missionId: waiting ? waiting.missionId : null });
   }
 
   // ---- Ship sync ------------------------------------------------------------------
@@ -1232,12 +2515,32 @@
 
   // ---- Events ------------------------------------------------------------------------
 
+  // Fetches the gun list. Returns true when it was saved.
+  async function fetchWeapons() {
+    const result = await api.syncWeapons();
+    if (!result || !result.ok || !result.guns.length) return false;
+    state.weapons = result.guns;
+    if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
+    if (Array.isArray(result.components) && result.components.length) state.components = result.components;
+    const gotMining = !!(result.mining && result.mining.lasers && result.mining.lasers.length);
+    if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; }
+    if (Array.isArray(result.ores) && result.ores.length) state.ores = result.ores;
+    const gotSalvage = !!(result.salvage && result.salvage.scrapers && result.salvage.scrapers.length);
+    if (gotSalvage) { state.heads = result.salvage.heads || []; state.scrapers = result.salvage.scrapers; }
+    // What could not be fetched, in plain words, for the status line.
+    ui.missilesError = [Array.isArray(result.missiles) && result.missiles.length ? '' : 'missiles', Array.isArray(result.components) && result.components.length ? '' : 'components', gotMining ? '' : 'mining parts', gotSalvage ? '' : 'salvage parts'].filter(Boolean).join(' and ');
+    state.weaponsVersion = result.version || '';
+    save();
+    return true;
+  }
+
   const actions = {
-    tab: (id) => { ui.tab = id; render(); },
+    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); },
     paste: () => readContract('clipboard'),
     'open-image': () => readContract('file'),
+    'capture-screen': () => readContract('capture'),
     'new-contract': () => openDraft({ status: state.defaultStatus, riskLevel: 0, warnings: [], rawText: '' }, {}),
-    toggle: (id) => { ui.open.has(id) ? ui.open.delete(id) : ui.open.add(id); render(); },
+    toggle: (id) => { if (ui.open.has(id)) ui.open.delete(id); else { ui.open.add(id); ui.motion = id; } render(); },
     edit: (id) => { const c = state.contracts.find((x) => x.id === id); if (c) openDraft(draftFromContract(c), { editingID: id }); },
     remove: (id) => { state.contracts = state.contracts.filter((c) => c.id !== id); pruneStations(); save(); setStatus('Job removed'); render(); },
     // Folds a look-alike job into its twin: the one with more cargo read is kept,
@@ -1259,15 +2562,46 @@
     'debug-report': () => debugReport(),
     'here-yes': () => { confirmHere(); save(); render(); },
     // Moved: where you are is cleared (the system is kept), so the plan waits for the new place.
-    'here-no': () => { state.currentLocationID = 'auto'; ui.here = { system: (ui.here && ui.here.system) || '', bodyID: null }; save(); setStatus('Choose where you are now'); render(); },
-    'clear-contracts': () => { state.contracts = []; state.run = null; pruneStations(); ui.open.clear(); save(); setStatus('Jobs cleared'); render(); },
-    'clear-all': () => { state.contracts = []; state.run = null; state.stations = []; state.routeLegs = []; state.currentLocationID = 'auto'; ui.open.clear(); save(); setStatus('Jobs and stations cleared'); render(); },
+    'here-no': () => { state.currentLocationID = 'auto'; state.hereFrom = ''; ui.here = { system: (ui.here && ui.here.system) || '', bodyID: null }; save(); setStatus('Choose where you are now'); render(); },
+    'dismiss-unmatched': () => { dismissOpenGameContracts(); save(); render(); },
+    'clear-contracts': () => { dismissOpenGameContracts(); state.contracts = []; state.run = null; pruneStations(); ui.open.clear(); save(); setStatus('Jobs cleared'); render(); },
+    // Where you are is not a job or a station you added, so it stays.
+    'clear-all': () => {
+      dismissOpenGameContracts();
+      state.contracts = []; state.run = null; state.routeLegs = [];
+      state.stations = state.stations.filter((s) => s.id === state.currentLocationID);
+      if (!state.stations.length) state.currentLocationID = 'auto';
+      if (state.currentLocationID === 'auto' && ui.log && ui.log.lastPlace) logPlace(ui.log.lastPlace);
+      ui.open.clear(); save(); setStatus('Jobs and stations cleared'); render();
+    },
     sync: () => syncData(false),
+    'gamelog-pick': async () => {
+      const file = await api.gameLogPick();
+      if (!file) return;
+      state.gameLogPath = file;
+      save();
+      await startGameLog();
+      render();
+    },
+    'gamelog-default': async () => { state.gameLogPath = ''; save(); await startGameLog(); render(); },
+    'liveview-toggle': () => { state.liveView = !state.liveView; save(); keepFeed(); render(); },
+    'capturesound-toggle': () => { state.captureSound = !state.captureSound; save(); render(); },
+    'capturesound-test': () => {
+      const was = state.captureSound; state.captureSound = true;
+      // The whole sequence, sped up: seen, the countdown, captured, then the failure buzz.
+      ping('start');
+      [4, 3, 2, 1].forEach((n, i) => setTimeout(() => ping('tick', n), 500 + i * 450));
+      setTimeout(() => ping('captured'), 500 + 4 * 450);
+      setTimeout(() => { ping('failed'); state.captureSound = was; }, 500 + 4 * 450 + 900);
+    },
+    'autocapture-toggle': () => { state.autoCapture = !state.autoCapture; save(); keepFeed(); render(); },
+    'gamelog-toggle': async () => { state.gameLogOn = !state.gameLogOn; save(); await startGameLog(); keepFeed(); render(); },
     'run-start': () => {
       const built = buildPlans();
       const best = built.plans && built.plans[0];
       if (!best || !best.ok) return;
       startRun(best);
+      ui.motion = 'tab';
       save(); setStatus('Run started in the ' + best.ship.name); render();
     },
     'run-stop': (index) => {
@@ -1280,6 +2614,7 @@
     'run-end': () => {
       const progress = runProgress();
       state.run = null;
+      ui.motion = 'tab';
       save(); setStatus(progress.done === progress.total ? 'Run finished' : 'Run ended with ' + (progress.total - progress.done) + ' actions not ticked'); render();
     },
     'plan-accept': () => {
@@ -1321,6 +2656,47 @@
       save(); ui.tab = 'plan'; setStatus('Demo job added. Remove it in Settings.'); render();
     },
     'demo-remove': () => { state.contracts = state.contracts.filter((x) => !x.demo); save(); setStatus('Demo job removed'); render(); },
+    'build-pick': (arg) => {
+      const [key, uuid] = String(arg).split('@@');
+      const build = buildFor(ui.loadoutShipID);
+      if (uuid) build.picks[key] = uuid; else delete build.picks[key]; // no part means back to stock
+      delete build.equipped[key]; // a new choice is planned until you confirm it
+      state.builds[ui.loadoutShipID] = build;
+      save(); render();
+    },
+    'build-equip': (key) => { const build = buildFor(ui.loadoutShipID); if (build.picks[key]) build.equipped[key] = build.picks[key]; state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
+    'build-unequip': (key) => { const build = buildFor(ui.loadoutShipID); delete build.equipped[key]; state.builds[ui.loadoutShipID] = build; save(); render(); },
+    'build-equip-all': () => { const build = buildFor(ui.loadoutShipID); build.equipped = Object.assign({}, build.picks); state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
+    'map-panel': (id) => { if (ui.mapPick) ui.mapPick.index = Number(id) || 0; render(); },
+    'toggle-debug': () => { state.debug = !state.debug; save(); render(); },
+    'toggle-game-focus': () => { state.keepGameFocus = !state.keepGameFocus; save(); render(); },
+    'colour-reset': (id) => { if (id) delete state.colours[id]; else state.colours = {}; save(); render(); },
+    'build-reset': () => { delete state.builds[ui.loadoutShipID]; save(); render(); },
+    'buy-from': (id) => { state.buyFrom = id === 'nearest' ? 'nearest' : 'cheapest'; save(); render(); },
+    'weapons-sync': async () => {
+      if (ui.loadoutBusy) return;
+      ui.loadoutBusy = true; setStatus('Getting guns and missiles from the wiki'); render();
+      const ok = await fetchWeapons();
+      ui.loadoutBusy = false;
+      setStatus(!ok ? "Couldn't reach the wiki. Check your connection." : ui.missilesError ? 'Parts saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Parts saved for offline use');
+      render();
+    },
+    'loadout-sync': async () => {
+      const id = ui.loadoutShipID;
+      if (!id || ui.loadoutBusy) return;
+      ui.loadoutBusy = true; setStatus('Getting the loadout from the wiki'); render();
+      const result = await api.syncLoadout(id);
+      await fetchWeapons(); // Refresh also brings the latest guns, missiles and shop prices
+      ui.loadoutBusy = false;
+      if (result && result.ok) {
+        state.loadouts[id] = result.loadout;
+        save();
+        setStatus(!result.loadout.known ? 'No weapon data for this ship' : ui.missilesError ? 'Loadout saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Loadout saved for offline use');
+      } else {
+        setStatus("Couldn't reach the wiki. Check your connection.");
+      }
+      render();
+    },
     'draft-cancel': closeDraft,
     'draft-save': saveDraft,
     'draft-row-add': () => { ui.draft.rows.push({ cargo: '', qty: '', from: '', to: '', fromID: '', toID: '' }); showRows(); },
@@ -1345,13 +2721,36 @@
     if (target && actions[target.dataset.action]) actions[target.dataset.action](target.dataset.id);
   });
 
+  // Dragging in the colour picker previews the colour live. Letting go saves it.
+  document.addEventListener('input', (event) => {
+    const el = event.target;
+    if (el.dataset && el.dataset.colour && isHex(el.value)) applyColours(Object.assign({}, state.colours, { [el.dataset.colour]: el.value }));
+  });
+
   document.addEventListener('change', (event) => {
     const el = event.target;
+    if (el.dataset.colour) {
+      if (isHex(el.value)) state.colours[el.dataset.colour] = el.value.toLowerCase();
+      save(); render();
+      return;
+    }
     if (el.dataset.bind) {
       state[el.dataset.bind] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value;
       save(); render();
     } else if (el.dataset.field && ui.draft) {
       draftRowEdited(el, true);
+    } else if (el.dataset.ui) {
+      ui[el.dataset.ui] = el.value;
+      render();
+    } else if (el.dataset.uiCheck) {
+      ui[el.dataset.uiCheck] = el.checked;
+      render();
+    } else if (el.dataset.loadoutShip !== undefined) {
+      ui.loadoutShipID = el.value;
+      ui.motion = 'tab';
+      render();
+      // A ship with nothing fetched yet loads straight away; Refresh is still there to update it.
+      if (el.value && !state.loadouts[el.value]) actions['loadout-sync']();
     } else if (el.dataset.here) {
       pickHere(el.dataset.here, el.value);
       save(); render();
@@ -1367,15 +2766,39 @@
       el.checked ? owned.add(el.dataset.own) : owned.delete(el.dataset.own);
       state.ownedShipIDs = [...owned];
       save();
+      // Redraw so the ship tiles and plans follow the tick, keeping the list where it was scrolled.
+      const list = $('#fleet-list'), top = list ? list.scrollTop : 0, y = window.scrollY;
+      render();
+      const again = $('#fleet-list'); if (again) again.scrollTop = top;
+      window.scrollTo(0, y);
     } else if (el.id === 'owned-only') {
       ui.ownedOnly = el.checked;
       $('#fleet-list').innerHTML = fleetRows();
     }
   });
 
+  // "Keep the game focused" stops the window taking the keyboard, so text boxes cannot be typed in.
+  // Pressing in a text box lets the window take focus while you type; leaving the box hands it back.
+  const typable = (el) => !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|range|color|file|image)$/i.test(el.type)));
+  document.addEventListener('pointerdown', (event) => {
+    if (!state.keepGameFocus || !window.hc || !window.hc.setFocusable) return;
+    const el = event.target && event.target.closest ? event.target.closest('input, textarea') : null;
+    if (!typable(el)) return;
+    ui.typingFocus = true;
+    Promise.resolve(window.hc.setFocusable(true)).then(() => el.isConnected && el.focus());
+  }, true);
+  document.addEventListener('focusout', () => {
+    if (!ui.typingFocus) return;
+    setTimeout(() => {
+      if (typable(document.activeElement)) return; // moved to another box, or the box was redrawn
+      ui.typingFocus = false;
+      if (state.keepGameFocus && window.hc && window.hc.setFocusable) window.hc.setFocusable(false);
+    }, 250);
+  }, true);
+
   document.addEventListener('toggle', (event) => {
     const key = event.target && event.target.dataset && event.target.dataset.fold;
-    if (key) ui[key] = event.target.open;
+    if (key) { ui[key] = event.target.open; if (event.target.open) event.target.classList.add('enter'); }
   }, true);
 
   document.addEventListener('input', (event) => {
@@ -1423,7 +2846,7 @@
         const rep = repInfo(c);
         return {
           id: c.id, title: c.title, faction: c.faction, status: c.status, needsReview: !!c.needsReview, notes: c.notes,
-          credits: c.credits, rewardKnown: c.rewardKnown !== false, rep: rep.rep, repSource: rep.source, containerSize: c.containerSize, quantity: c.quantity, cargoName: c.cargoName,
+          credits: c.credits, rewardKnown: c.rewardKnown !== false, rep: rep.rep, repSource: rep.source, missionId: c.missionId || null, endedInGame: c.endedInGame || null, containerSize: c.containerSize, quantity: c.quantity, cargoName: c.cargoName,
           loads: planner.cargoRows(c).map((l) => ({ cargo: l.cargo, qty: l.qty, box: l.box, from: place(l.fromStationID), to: place(l.toStationID) })),
           route: scoring.routeStopIDs(c).map(stationName), distance: r.distance, jumps: r.jumps, quantumMinutes: r.quantumMinutes, noTravelTimeBecause: r.distance == null ? missingDistanceReason(c) : '',
           ship: { name: r.chosen.shipName, score: r.chosen.score, eligible: r.chosen.eligible, reasons: r.chosen.reasons },
@@ -1446,7 +2869,8 @@
         note: 'Citizen Ship debug report. Holds your real jobs. Stays in this folder.',
         window: { width: window.innerWidth, height: window.innerHeight, status: ui.status },
         settings: { priority: state.priority, planStyle: state.planStyle, selectedShip: state.selectedShipID, considerAllShips: state.considerAllShips, whereIAm: state.currentLocationID === 'auto' ? null : place(state.currentLocationID),
-          systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground },
+          systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground, size: state.size, keepGameFocus: !!state.keepGameFocus,
+          loadoutShip: ui.loadoutShipID ? (state.ships.find((x) => x.id === ui.loadoutShipID) || {}).name || ui.loadoutShipID : null, tabWhenSaved: wasTab },
         data: { ships: state.ships.length, ownedShips: state.ships.filter((s) => state.ownedShipIDs.includes(s.id)).map((s) => ({ name: s.name, cargoCapacity: s.cargoCapacity, maxContainerSCU: s.maxContainerSCU, quantumSpeed: s.quantumSpeed })),
           locations: state.locations.length, locationsWithPosition: state.locations.filter((l) => typeof l.x === 'number').length, jumps: state.jumps.length, missions: state.missions.length, commodities: state.commodities.length,
           stations: state.stations.length, unmatchedStations: state.stations.filter((s) => !s.locationID).map((s) => s.name), lastSync: state.lastSync, catalogueVersion: state.catalogueVersion },
@@ -1458,11 +2882,12 @@
       if (!saved || !saved.ok) throw new Error((saved && saved.error) || 'could not save');
       // Pictures: each tab from the top, one picture per screenful, eight at most.
       const settle = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 250)));
-      for (const tab of ['jobs', 'plan']) {
+      // Every tab: Deliveries (jobs, plan or the run), Loadout for the ship picked there, and Settings.
+      for (const [tab, label] of [['plan', 'deliveries'], ['loadout', 'loadout'], ['settings', 'settings']]) {
         ui.tab = tab; render(); window.scrollTo(0, 0); await settle();
         const step = Math.max(200, window.innerHeight - 80);
         for (let n = 1; n <= 8; n++) {
-          if (!(await api.debugShot(stamp, tab + '-' + n))) problems.push('picture ' + tab + '-' + n);
+          if (!(await api.debugShot(stamp, label + '-' + n))) problems.push('picture ' + label + '-' + n);
           if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2) break;
           window.scrollTo(0, window.scrollY + step); await settle();
         }
@@ -1480,8 +2905,74 @@
   // ---- Start ---------------------------------------------------------------------------
 
   async function selfTest(info) {
+    document.documentElement.classList.add('still'); // pictures are taken of the finished screen, not mid-move
     const shot = async (name) => { await new Promise((r) => setTimeout(r, 300)); await api.selfTestShot(name); };
+    if (info.loadoutOnly) {
+      // Each saved loadout, top to bottom, one picture per screen.
+      for (const id of Object.keys(state.loadouts)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; render();
+        for (let i = 0, y = 0; i < 6 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('L-' + id.slice(0, 6) + '-' + i); }
+      }
+      ui.tab = 'settings'; render();
+      for (let i = 0, y = 0; i < 8 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('T-' + i); }
+      await api.selfTestDone();
+      return;
+    }
+    if (info.planOnly) {
+      // The plan as saved, top to bottom, one picture per screen.
+      ui.tab = 'plan'; render();
+      for (let i = 0, y = 0; i < 12 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('P-' + String(i).padStart(2, '0')); }
+      await api.selfTestDone();
+      return;
+    }
     if (info.vehicles) applyVehicles(info.vehicles);
+    if (info.loadouts) {
+      state.loadouts = info.loadouts;
+      if (Array.isArray(info.weapons)) state.weapons = info.weapons;
+      else if (info.weapons) { state.weapons = info.weapons.guns || []; state.missiles = info.weapons.missiles || []; state.components = info.weapons.components || []; state.lasers = info.weapons.lasers || []; state.modules = info.weapons.modules || []; state.ores = info.weapons.ores || []; state.heads = info.weapons.heads || []; state.scrapers = info.weapons.scrapers || []; }
+      state.ores = (info.weapons && info.weapons.ores) || [];
+      for (const id of Object.keys(info.loadouts).filter((k) => (info.loadouts[k].mining || []).length)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; state.ore = ''; ui.open.clear(); render(); await shot('M-' + id);
+        const laser = () => document.querySelector('.slot .line[data-action]');
+        laser().click(); await shot('M-' + id + '-laser-open');
+        state.ore = 'Quantainium (Raw)'; render(); await shot('M-' + id + '-quantainium');
+        state.ore = 'Borase (Ore)'; render(); const fitB = document.querySelector('.reco button'); if (fitB) fitB.click(); await shot('M-' + id + '-borase-fitted');
+        const all = document.querySelector('.fold-btn'); if (all) { all.click(); await shot('M-' + id + '-all-lasers'); }
+        ui.open.clear(); render(); const mod = document.querySelector('.slot.sub .line'); if (mod) { mod.click(); const allM = document.querySelector('.fold-btn'); if (allM) allM.click(); const fitM = document.querySelector('.slot.open table .btn.try'); if (fitM) fitM.click(); await shot('M-' + id + '-module'); window.scrollTo(0, document.body.scrollHeight); await shot('M-' + id + '-to-buy'); }
+        state.ore = ''; ui.open.clear(); state.builds = {}; window.scrollTo(0, 0);
+      }
+      for (const id of Object.keys(info.loadouts).filter((k) => (info.loadouts[k].salvage || []).length)) {
+        ui.loadoutShipID = id; ui.tab = 'loadout'; ui.open.clear(); render(); await shot('S-' + id); window.scrollTo(0, 420); await shot('S-' + id + '-lower');
+        const mods = () => [...document.querySelectorAll('.slot.sub .line')];
+        const last = mods().pop(); if (last) { last.click(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 200); await shot('S-' + id + '-module-open');
+          const fitS = document.querySelector('.slot.open .reco button'); if (fitS) { fitS.click(); await shot('S-' + id + '-module-fitted'); }
+          const allS = document.querySelector('.slot.open .fold-btn'); if (allS) { allS.click(); await shot('S-' + id + '-all-modules'); } }
+        ui.open.clear(); render(); const head = [...document.querySelectorAll('.slot .line[data-action]')].find((l) => /Salvage head/.test(l.textContent)); if (head) { head.click(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 200); await shot('S-' + id + '-head-open'); }
+        ui.open.clear(); state.builds = {}; window.scrollTo(0, 0);
+      }
+      for (const id of Object.keys(info.loadouts).filter((k) => !(info.loadouts[k].mining || []).length && !(info.loadouts[k].salvage || []).length)) { ui.loadoutShipID = id; ui.tab = 'loadout'; render(); await shot('L-' + id); window.scrollTo(0, 460); await shot('L-' + id + '-lower');
+        const lines = () => [...document.querySelectorAll('.slot .line[data-action]')];
+        if (lines().length) {
+          const hereBefore = state.currentLocationID;
+          const at = (name) => { const l = state.locations.find((x) => x.name === name); if (l) pickHere('place', 'loc:' + l.id); return !!l; };
+          at('Area18'); render(); window.scrollTo(0, 0); await shot('L-' + id + '-closed');
+          lines().forEach((l) => ui.open.add(l.dataset.id)); render(); await shot('L-' + id + '-every-row-open'); ui.open.clear(); render();
+          at('Orison'); lines()[0].click(); const fitFirst = document.querySelector('.reco button'); if (fitFirst) { fitFirst.click(); await shot('L-' + id + '-same-price'); document.querySelector('.buy .back').click(); }
+          at('Area18'); render(); await shot('L-' + id + '-open-stock');
+          const reco = [...document.querySelectorAll('.reco button')]; if (reco[1]) { reco[1].click(); await shot('L-' + id + '-fitted-energy'); }
+          const all = document.querySelector('.fold-btn'); if (all) { all.click(); await shot('L-' + id + '-all-that-fit'); document.querySelector('.fold-btn').click(); }
+          lines()[0].click();
+          if (lines()[1]) { lines()[1].click(); const r2 = document.querySelector('.reco button'); if (r2) r2.click(); await shot('L-' + id + '-missile'); lines()[1].click(); }
+          const comp = lines().filter((l) => /\|/.test(l.dataset.id));
+          const powerLine = comp.find((l) => /Power plant/.test(l.textContent)); if (powerLine) { ui.open.add(powerLine.dataset.id); render(); const el = document.querySelector('.slot.open'); window.scrollTo(0, el.offsetTop + el.closest('.tile').offsetTop - 200); await shot('L-' + id + '-power-open'); ui.open.clear(); render(); }
+          if (comp.length) { window.scrollTo(0, 330); await shot('L-' + id + '-components'); const shieldLine = comp[0].dataset.id; ui.open.add(shieldLine); render(); const fitShield = document.querySelector('.slot.open .reco button'); if (fitShield) fitShield.click(); const iHave = document.querySelector('.slot.open [data-action="build-equip"]'); if (iHave) iHave.click();
+            const q = lines().filter((l) => /\|/.test(l.dataset.id)).pop(); ui.open.add(q.dataset.id); render(); const fitQ = [...document.querySelectorAll('.slot.open .reco button')].pop(); if (fitQ) fitQ.click(); const openSlots = document.querySelectorAll('.slot.open'); if (openSlots[0]) window.scrollTo(0, openSlots[0].offsetTop + openSlots[0].closest('.tile').offsetTop - 130); await shot('L-' + id + '-components-open'); window.scrollTo(0, 0); await shot('L-' + id + '-top-after-shield'); ui.open.clear(); render(); }
+          state.buyFrom = 'nearest'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('L-' + id + '-to-buy-closest');
+          const was = state.ground; state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; render(); window.scrollTo(0, 0); await shot('L-' + id + '-dark'); state.ground = was; document.documentElement.dataset.ground = was;
+          state.buyFrom = 'cheapest'; ui.open.clear(); state.builds = {}; state.currentLocationID = hereBefore; ui.here = { system: '', bodyID: null };
+        }
+        window.scrollTo(0, 0); }
+    }
     if (info.locations) { state.locations = info.locations.locations; state.jumps = info.locations.jumps; rematchStations(); }
     ui.tab = 'plan'; render(); await shot('1-plan');
     if (state.locations.some((l) => l.id === 'P1')) {
@@ -1493,10 +2984,28 @@
     window.scrollTo(0, document.body.scrollHeight); await shot('2-plan-lower'); window.scrollTo(0, 0);
     state.contracts.forEach((c) => { if (c.status !== 'available') c.status = 'completed'; }); actions['demo-add']();
     const routeTile = document.querySelector('.tile.ink'); if (routeTile) { window.scrollTo(0, routeTile.offsetTop - 70); await shot('2b-route'); window.scrollTo(0, 0); }
-    ui.tab = 'jobs'; render(); await shot('3-jobs');
-    if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); await shot('4-jobs-why'); ui.open.clear(); }
-    ui.tab = 'fleet'; render(); await shot('5-fleet');
+    ui.tab = 'plan'; render(); { const t = [...document.querySelectorAll('h2.part-title')].find((h) => h.textContent === 'Jobs'); if (t) { t.scrollIntoView(); window.scrollBy(0, -70); } } await shot('3-jobs');
+    if (state.contracts[0]) { ui.open.add(state.contracts[0].id); render(); { const t = [...document.querySelectorAll('h2.part-title')].find((h) => h.textContent === 'Jobs'); if (t) { t.scrollIntoView(); window.scrollBy(0, -70); } } await shot('4-jobs-why'); ui.open.clear(); }
     ui.tab = 'settings'; render(); await shot('7-settings');
+    { const title = document.querySelector('h2.part-title'); if (title) { title.scrollIntoView(); window.scrollBy(0, -70); await shot('7g-fleet-in-settings'); { const first = document.querySelector('[data-own]'); if (first) first.click(); const pos = () => [...document.querySelectorAll('table.fleet th')].map((th) => Math.round(th.getBoundingClientRect().left)).join(','); const before = pos(); const only = document.getElementById('owned-only'); only.click(); const after = pos(); setStatus('Self-test: fleet columns before ' + before + ' / owned only ' + after); document.querySelector('h2.part-title').scrollIntoView(); window.scrollBy(0, -70); await shot('7i-fleet-owned-only'); document.getElementById('owned-only').click(); const again = document.querySelector('[data-own]'); if (again && !again.checked) again.click(); }
+      const box = document.getElementById('fleet-search'); if (box) { box.value = 'huge'; box.dispatchEvent(new Event('input', { bubbles: true })); await shot('7h-fleet-search'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); } window.scrollTo(0, 0); } }
+    window.scrollTo(0, 260); await shot('7a-settings-colours');
+    state.colours = { plan: '#1d1a5c', money: '#b7ff3c', lists: '#2f4f4f' }; render(); window.scrollTo(0, 260); await shot('7b-settings-my-colours'); ui.tab = 'plan'; render(); window.scrollTo(0, 0); await shot('7c-plan-my-colours');
+    ui.tab = 'plan'; render(); await shot('7d-jobs-my-colours');
+    state.colours = {}; ui.tab = 'settings'; render();
+    // The picker itself: dragging previews, letting go saves.
+    const swatch = document.querySelector('[data-colour="next"]');
+    if (swatch) {
+      swatch.value = '#3a0d0d'; swatch.dispatchEvent(new Event('input', { bubbles: true }));
+      const live = getComputedStyle(document.documentElement).getPropertyValue('--orange').trim();
+      swatch.dispatchEvent(new Event('change', { bubbles: true }));
+      setStatus('Self-test: picker live = ' + live + ', saved = ' + state.colours.next); await shot('7e-picker');
+      const resetOne = document.querySelector('[data-action="colour-reset"][data-id="next"]'); if (resetOne) resetOne.click();
+      const afterOne = JSON.stringify(state.colours); state.colours = { next: '#3a0d0d', money: '#111111' }; render();
+      const resetAll = document.querySelector('[data-action="colour-reset"]:not([data-id])'); if (resetAll) resetAll.click();
+      setStatus('Self-test: reset one = ' + afterOne + ', reset all = ' + JSON.stringify(state.colours) + ', --orange now = "' + getComputedStyle(document.documentElement).getPropertyValue('--orange').trim() + '"'); await shot('7f-reset');
+      state.colours = { next: '#3a0d0d', lists: '#2f4f4f', money: '#40105a' };
+    }
     if (info.image) { await readContract('selftest'); await shot('8-draft'); closeDraft(); }
     else if (state.contracts[0]) {
       // Opening a job saved by an older version and saving it unchanged must not change the plan.
@@ -1509,13 +3018,14 @@
         'Deliver 0/3 SCU of Waste to TEST Gamm', 'Collect Scrap from TEST Alpha Station.', 'Deliver 0/2 SCU of Scrap to Mystery Depot.'];
       const draft = parser.parse(text.map((t, i) => ({ text: t, x: 0.6, y: 0.1 + i * 0.03, w: 0.3, h: 0.02 })));
       tidyDraftLocations(draft); openDraft(draft, { engine: 'self-test text', seconds: 0.1 }); await shot('8b-draft-rows'); closeDraft();
-      const mine = state.contracts.length; openDraft(draft, {}); saveDraft(); setStatus('Self-test: saved rows = ' + JSON.stringify((state.contracts[mine] || {}).lines)); ui.tab = 'jobs'; render(); await shot('8c-saved');
+      const mine = state.contracts.length; openDraft(draft, {}); saveDraft(); setStatus('Self-test: saved rows = ' + JSON.stringify((state.contracts[mine] || {}).lines)); ui.tab = 'plan'; render(); await shot('8c-saved');
     }
     ui.tab = 'plan'; actions['run-start']();
     if (state.run) { actions['run-stop']('0'); if (state.run.steps[1]) state.run.steps[1].actions[0].done = true; syncRunProgress(); render(); }
     await shot('9-run');
     if (state.run) { state.run.steps.forEach((st) => st.actions.forEach((a) => { a.done = true; })); syncRunProgress(); render(); }
     await shot('10-run-complete');
+    if (Object.keys(state.loadouts).length) { const id = Object.keys(state.loadouts)[0]; ui.loadoutShipID = id; ui.tab = 'loadout'; const slots0 = loadout.slotsOf(state.loadouts[id], { guns: state.weapons, missiles: state.missiles, components: state.components }).slots.filter((x) => x.candidates.length > 1); state.builds[id] = { picks: Object.fromEntries(slots0.slice(0, 3).map((x) => [x.key, x.candidates.find((c) => c.name !== x.item.name).uuid])) }; render(); window.scrollTo(0, document.body.scrollHeight); await shot('11-loadout-my-colours'); state.ground = 'dark'; render(); window.scrollTo(0, document.body.scrollHeight); await shot('12-loadout-my-colours-dark'); }
     await api.selfTestDone();
   }
 
@@ -1529,14 +3039,19 @@
       state.minutesExternalStop = saved.minutesPerStop;
       state.minutesHangarStop = saved.minutesPerStop;
     }
+    if (api.platform) document.documentElement.dataset.platform = api.platform;
     if (state.locations.length) rematchStations();
     pruneStations();
     render();
     const info = await api.selfTest();
     if (info) return selfTest(info);
-    // The debug report button shows only while the project has a checks folder.
-    try { ui.debugAvailable = !!(api.debugAvailable && (await api.debugAvailable())); } catch (error) { ui.debugAvailable = false; }
-    if (ui.debugAvailable && ui.tab === 'settings') render();
+    if (api.appVersion) api.appVersion().then((version) => { $('header .role').textContent = version ? 'v' + version : ''; }).catch(() => {});
+    if (api.onGameLog) {
+      api.onGameLog(onGameLog);
+      startGameLog().then(() => { if (ui.tab === 'settings') render(); });
+      keepFeed();
+      setInterval(keepFeed, 20000);
+    }
     const stale = !state.lastSync || Date.now() - new Date(state.lastSync).getTime() > DAY_MS;
     if (!state.ships.length || !state.locations.length || !Object.keys(state.amenities || {}).length || !state.missions.length || !state.commodities.length || stale) syncData(true);
   }

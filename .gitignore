@@ -1,5 +1,5 @@
 # Downloaded or built on each machine
-node_modules/
+node_modules
 ocr/bin/
 
 # Wiki data dump. Fetch it with: npm run fetch-reference
@@ -24,3 +24,8 @@ _before_*/
 # player's handle copied from a public video. EXPECTED.md describes each one.
 checks/screenshots/*.png
 checks/screenshots/*.jpg
+ocr-trial/
+
+# Installers made by build-installer.bat
+dist/
+checks/kiosk/

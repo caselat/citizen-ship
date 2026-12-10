@@ -19,7 +19,7 @@ const saved = { ships: [ship], ownedShipIDs: ['s1'], locations: locs, jumps: [],
   contracts: [job('j1', {}), job('j2', { title: '' }), job('j3', { credits: 0, rewardKnown: false, title: 'No Reward Job' }), job('j4', { title: 'Split Job', credits: 5000, quantity: 12, lines: [{ cargo: 'Stims', qty: 6, fromStationID: 'pt', toStationID: 'nb' }, { cargo: 'Waste', qty: 6, fromStationID: 'pt', toStationID: 'nb' }] })] };
 const calls = [];
 global.hc = new Proxy({}, { get: (t, k) => (...a) => { calls.push([k, a]); return Promise.resolve(k === 'loadState' ? saved : k === 'selfTest' ? null : k === 'debugAvailable' ? true : k === 'debugSave' ? { ok: true, folder: 'checks/reports/x' } : k === 'debugShot' ? true : k === 'onSyncProgress' ? undefined : { ok: false, cancelled: true }); } });
-for (const m of ['scoring', 'catalogue', 'parser', 'locations', 'planner', 'missions', 'glyphs']) require(root + '/src/core/' + m + '.js');
+for (const m of ['scoring', 'catalogue', 'parser', 'locations', 'planner', 'missions', 'glyphs', 'loadout']) require(root + '/src/core/' + m + '.js');
 require(root + '/src/app.js');
 const click = (action, id) => listeners.click.forEach((f) => f({ target: { closest: () => ({ dataset: { action, id } }) }, preventDefault() {} }));
 process.on('unhandledRejection', (e) => { console.log('UNHANDLED', e && e.stack); process.exit(1); });

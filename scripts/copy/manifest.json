@@ -1,0 +1,5105 @@
+[
+ {
+  "id": "687efd",
+  "file": "src/app.js",
+  "section": "ui",
+  "text": "Ready",
+  "places": 1
+ },
+ {
+  "id": "c1b34d",
+  "file": "src/app.js",
+  "section": "stationIDForName",
+  "text": "Not matched to a known location, travel time unknown.",
+  "places": 1
+ },
+ {
+  "id": "28329f",
+  "file": "src/app.js",
+  "section": "missingDistanceReason",
+  "text": "No position data yet. Press Sync now in Settings while online.",
+  "places": 1
+ },
+ {
+  "id": "a4507c",
+  "file": "src/app.js",
+  "section": "missingDistanceReason",
+  "text": "No known location matches:",
+  "places": 1
+ },
+ {
+  "id": "d6dfb0",
+  "file": "src/app.js",
+  "section": "missingDistanceReason",
+  "text": ". Edit the contract to correct the name.",
+  "places": 1
+ },
+ {
+  "id": "766483",
+  "file": "src/app.js",
+  "section": "missingDistanceReason",
+  "text": "Needs pick up and a drop off.",
+  "places": 1
+ },
+ {
+  "id": "1b4a10",
+  "file": "src/app.js",
+  "section": "missingDistanceReason",
+  "text": "No position or jump route is known between these locations.",
+  "places": 1
+ },
+ {
+  "id": "8a0f44",
+  "file": "src/app.js",
+  "section": "catalogueSummary",
+  "text": "No ships yet. Click Sync Data while online.",
+  "places": 1
+ },
+ {
+  "id": "81f922",
+  "file": "src/app.js",
+  "section": "catalogueSummary",
+  "text": "unknown date",
+  "places": 1
+ },
+ {
+  "id": "0e42cc",
+  "file": "src/app.js",
+  "section": "catalogueSummary",
+  "text": "ships, game data",
+  "places": 1
+ },
+ {
+  "id": "1b197c",
+  "file": "src/app.js",
+  "section": "routeHTML",
+  "text": "Route unknown",
+  "places": 1
+ },
+ {
+  "id": "bb879e",
+  "file": "src/app.js",
+  "section": "quantumText",
+  "text": "jump",
+  "places": 1
+ },
+ {
+  "id": "c94312",
+  "file": "src/app.js",
+  "section": "quantumText",
+  "text": "jumps",
+  "places": 1
+ },
+ {
+  "id": "dd2d2f",
+  "file": "src/app.js",
+  "section": "buildPlans",
+  "text": "No active contracts.",
+  "places": 1
+ },
+ {
+  "id": "70ca36",
+  "file": "src/app.js",
+  "section": "buildPlans",
+  "text": "No cargo ship to plan with. Sync data and tick your ships in Settings, under Fleet.",
+  "places": 1
+ },
+ {
+  "id": "5805a4",
+  "file": "src/app.js",
+  "section": "buildPlans",
+  "text": "Planning compares up to",
+  "places": 1
+ },
+ {
+  "id": "541be1",
+  "file": "src/app.js",
+  "section": "buildPlans",
+  "text": "ships. Tick the ships you own in Settings, under Fleet, or pick one ship above.",
+  "places": 1
+ },
+ {
+  "id": "d380d9",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Unload",
+  "places": 1
+ },
+ {
+  "id": "ae7d2a",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Load",
+  "places": 1
+ },
+ {
+  "id": "0f355a",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "SCU",
+  "places": 1
+ },
+ {
+  "id": "0a011b",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "for",
+  "places": 1
+ },
+ {
+  "id": "f4a69f",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "quantum,",
+  "places": 1
+ },
+ {
+  "id": "095387",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "external elevator",
+  "places": 1
+ },
+ {
+  "id": "6680a4",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "elevator not confirmed",
+  "places": 1
+ },
+ {
+  "id": "b8e361",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "hangar landing",
+  "places": 1
+ },
+ {
+  "id": "0c20cf",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Every load and unload is ticked",
+  "places": 1
+ },
+ {
+  "id": "2de5bf",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Run complete",
+  "places": 1
+ },
+ {
+  "id": "e16c34",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Finish run",
+  "places": 1
+ },
+ {
+  "id": "c47611",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Stop",
+  "places": 1
+ },
+ {
+  "id": "ad4e66",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "of",
+  "places": 2
+ },
+ {
+  "id": "bf9700",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Tick all",
+  "places": 2
+ },
+ {
+  "id": "fc29fd",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Done",
+  "places": 1
+ },
+ {
+  "id": "80c5ef",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Untick all",
+  "places": 1
+ },
+ {
+  "id": "2041df",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Show what was done here",
+  "places": 1
+ },
+ {
+  "id": "491736",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "Done so far",
+  "places": 1
+ },
+ {
+  "id": "8dd9f9",
+  "file": "src/app.js",
+  "section": "viewRun",
+  "text": "End run early",
+  "places": 1
+ },
+ {
+  "id": "ad1633",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "Not set",
+  "places": 2
+ },
+ {
+  "id": "079c40",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "I am at",
+  "places": 1
+ },
+ {
+  "id": "910362",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "System",
+  "places": 1
+ },
+ {
+  "id": "747ef8",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "Choose",
+  "places": 2
+ },
+ {
+  "id": "19d571",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "Stations",
+  "places": 1
+ },
+ {
+  "id": "1b2fdd",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "Planets and moons",
+  "places": 1
+ },
+ {
+  "id": "ae1801",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "Station or planet",
+  "places": 1
+ },
+ {
+  "id": "dedaa5",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "Outpost",
+  "places": 1
+ },
+ {
+  "id": "b89664",
+  "file": "src/app.js",
+  "section": "herePicker",
+  "text": "At",
+  "places": 1
+ },
+ {
+  "id": "3560c9",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Compare my ships",
+  "places": 1
+ },
+ {
+  "id": "759365",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Only the best rate",
+  "places": 1
+ },
+ {
+  "id": "bdef23",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Balanced",
+  "places": 1
+ },
+ {
+  "id": "3a8a1e",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Everything that fits",
+  "places": 1
+ },
+ {
+  "id": "941663",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Priority",
+  "places": 1
+ },
+ {
+  "id": "b88739",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Ship",
+  "places": 2
+ },
+ {
+  "id": "09196c",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Tune",
+  "places": 1
+ },
+ {
+  "id": "11c6d8",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "How picky",
+  "places": 1
+ },
+ {
+  "id": "3a248e",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "My minutes at an external elevator",
+  "places": 1
+ },
+ {
+  "id": "97cb8d",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "My minutes at a hangar stop",
+  "places": 1
+ },
+ {
+  "id": "c99deb",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Offers are jobs marked \"available\". Anything else counts as already accepted and is always included.",
+  "places": 1
+ },
+ {
+  "id": "383292",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Time is quantum travel plus your own stop times. Leave both at 0 to count travel only.",
+  "places": 1
+ },
+ {
+  "id": "fd90e4",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Where are you?",
+  "places": 1
+ },
+ {
+  "id": "e7eb9f",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Choose where you are in the lists above. The plan starts from there, and a place name found in two systems is read as the one in your system.",
+  "places": 1
+ },
+ {
+  "id": "2a7de7",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Are you still at",
+  "places": 1
+ },
+ {
+  "id": "d8edc5",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Yes",
+  "places": 1
+ },
+ {
+  "id": "342295",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "No",
+  "places": 1
+ },
+ {
+  "id": "b8688a",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Nothing to plan yet",
+  "places": 1
+ },
+ {
+  "id": "1114ea",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Pick up here",
+  "places": 1
+ },
+ {
+  "id": "eb353c",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "SCU",
+  "places": 4
+ },
+ {
+  "id": "a8213d",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Nothing was left out.",
+  "places": 1
+ },
+ {
+  "id": "7b5fc8",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "No workable plan",
+  "places": 1
+ },
+ {
+  "id": "d71892",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Ignored",
+  "places": 2
+ },
+ {
+  "id": "e9221c",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "box of",
+  "places": 1
+ },
+ {
+  "id": "6960bc",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "boxes of",
+  "places": 1
+ },
+ {
+  "id": "a41a89",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": ", box size not known",
+  "places": 1
+ },
+ {
+  "id": "ef71c9",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "SCU boxes",
+  "places": 1
+ },
+ {
+  "id": "f7de18",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "for",
+  "places": 1
+ },
+ {
+  "id": "2b8a0a",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "The",
+  "places": 1
+ },
+ {
+  "id": "c51e00",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "loads only at external freight elevators. Not confirmed at:",
+  "places": 1
+ },
+ {
+  "id": "75d1f5",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": ". Check before you fly.",
+  "places": 1
+ },
+ {
+  "id": "6217e3",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "SCU for",
+  "places": 1
+ },
+ {
+  "id": "4647b6",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "At",
+  "places": 1
+ },
+ {
+  "id": "891d57",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "goes to different places:",
+  "places": 1
+ },
+ {
+  "id": "1b831a",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": ". Bring each load up separately and tell them apart by SCU total.",
+  "places": 1
+ },
+ {
+  "id": "807c7d",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "External elevator",
+  "places": 1
+ },
+ {
+  "id": "c3fd1f",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Elevator not confirmed",
+  "places": 1
+ },
+ {
+  "id": "d28a5d",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Hangar landing",
+  "places": 1
+ },
+ {
+  "id": "27e19c",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "nothing",
+  "places": 1
+ },
+ {
+  "id": "8e7f42",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "SCU aboard",
+  "places": 1
+ },
+ {
+  "id": "52875c",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Hold after this stop:",
+  "places": 1
+ },
+ {
+  "id": "e8adc5",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Hold empty",
+  "places": 1
+ },
+ {
+  "id": "23c8d8",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Unload",
+  "places": 1
+ },
+ {
+  "id": "909126",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Load",
+  "places": 1
+ },
+ {
+  "id": "a62693",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "unknown",
+  "places": 1
+ },
+ {
+  "id": "f402ff",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Compare ships",
+  "places": 1
+ },
+ {
+  "id": "9bc671",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Jobs",
+  "places": 1
+ },
+ {
+  "id": "cfd727",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Reward",
+  "places": 2
+ },
+ {
+  "id": "112f19",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Quantum travel",
+  "places": 2
+ },
+ {
+  "id": "91be56",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Quantum fuel",
+  "places": 1
+ },
+ {
+  "id": "2e1b1e",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "aUEC per hour",
+  "places": 1
+ },
+ {
+  "id": "1b9f04",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Ranked by value per minute. Fuel is shown for comparison and is not priced in.",
+  "places": 1
+ },
+ {
+  "id": "93c195",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Take",
+  "places": 1
+ },
+ {
+  "id": "90d054",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "of",
+  "places": 3
+ },
+ {
+  "id": "281042",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "offers",
+  "places": 1
+ },
+ {
+  "id": "800bd3",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Take your accepted job",
+  "places": 1
+ },
+ {
+  "id": "746189",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Take your",
+  "places": 1
+ },
+ {
+  "id": "29154d",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "accepted jobs",
+  "places": 1
+ },
+ {
+  "id": "380048",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "aUEC",
+  "places": 1
+ },
+ {
+  "id": "e002b8",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "per hour at your stop times",
+  "places": 1
+ },
+ {
+  "id": "1ed87c",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Reputation",
+  "places": 1
+ },
+ {
+  "id": "8eb65b",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "stops",
+  "places": 1
+ },
+ {
+  "id": "72e0f8",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "at stops",
+  "places": 1
+ },
+ {
+  "id": "42d137",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Cargo capacity",
+  "places": 1
+ },
+ {
+  "id": "8e6607",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Already accepted",
+  "places": 1
+ },
+ {
+  "id": "818bd0",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Best plan for",
+  "places": 1
+ },
+ {
+  "id": "89ab99",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "in the",
+  "places": 1
+ },
+ {
+  "id": "3c39a5",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Start this run",
+  "places": 1
+ },
+ {
+  "id": "0343f3",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Mark as accepted",
+  "places": 1
+ },
+ {
+  "id": "e17305",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Route",
+  "places": 1
+ },
+ {
+  "id": "d75717",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Hold after each stop. One bar is one box. The widest row is",
+  "places": 1
+ },
+ {
+  "id": "1d89a4",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "SCU.",
+  "places": 1
+ },
+ {
+  "id": "363e7b",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Take these",
+  "places": 1
+ },
+ {
+  "id": "b9c9ea",
+  "file": "src/app.js",
+  "section": "viewPlan",
+  "text": "Your jobs",
+  "places": 1
+ },
+ {
+  "id": "92001c",
+  "file": "src/app.js",
+  "section": "viewDeliveries",
+  "text": "Jobs",
+  "places": 1
+ },
+ {
+  "id": "fc8650",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Paste screenshot",
+  "places": 1
+ },
+ {
+  "id": "f001bc",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Open images",
+  "places": 1
+ },
+ {
+  "id": "2790fe",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Manual",
+  "places": 1
+ },
+ {
+  "id": "3ec554",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Clear all",
+  "places": 1
+ },
+ {
+  "id": "bb18dc",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "No jobs yet",
+  "places": 1
+ },
+ {
+  "id": "9891e4",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Open a contract in the game, copy a screenshot of it, then choose Paste screenshot. Several saved images can be opened at once.",
+  "places": 1
+ },
+ {
+  "id": "45dee5",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Offer",
+  "places": 1
+ },
+ {
+  "id": "85fcc4",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Pick up here",
+  "places": 1
+ },
+ {
+  "id": "ca2abe",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Check fields",
+  "places": 1
+ },
+ {
+  "id": "9936fd",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "aUEC",
+  "places": 1
+ },
+ {
+  "id": "9d7a5d",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "SCU",
+  "places": 1
+ },
+ {
+  "id": "1dc363",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "loads,",
+  "places": 1
+ },
+ {
+  "id": "7a20c2",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "cargo types",
+  "places": 1
+ },
+ {
+  "id": "a765cf",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "SCU boxes",
+  "places": 1
+ },
+ {
+  "id": "acbee5",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Rep unknown",
+  "places": 1
+ },
+ {
+  "id": "5ab066",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "rep",
+  "places": 1
+ },
+ {
+  "id": "fccc74",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Travel time unknown",
+  "places": 1
+ },
+ {
+  "id": "91eda2",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Status",
+  "places": 1
+ },
+ {
+  "id": "4c5380",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Hide detail",
+  "places": 1
+ },
+ {
+  "id": "f84b46",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Why this ship",
+  "places": 1
+ },
+ {
+  "id": "7164b9",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Edit",
+  "places": 1
+ },
+ {
+  "id": "22ca6a",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Remove",
+  "places": 1
+ },
+ {
+  "id": "0dbebf",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "to",
+  "places": 1
+ },
+ {
+  "id": "fc5ce9",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Reward was not read. Edit the job to enter it.",
+  "places": 1
+ },
+ {
+  "id": "d53fc9",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Looks like a second copy of a job already here (same reward, contractor and cargo).",
+  "places": 1
+ },
+ {
+  "id": "7ce661",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Keeps the copy with more cargo and removes the other",
+  "places": 1
+ },
+ {
+  "id": "45fe88",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Merge the two",
+  "places": 1
+ },
+ {
+  "id": "45d284",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": ", score",
+  "places": 1
+ },
+ {
+  "id": "1a94f8",
+  "file": "src/app.js",
+  "section": "viewJobs",
+  "text": "Rep is",
+  "places": 1
+ },
+ {
+  "id": "38ec32",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "No ships match.",
+  "places": 1
+ },
+ {
+  "id": "3cccbc",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "No ships yet. Choose Sync now in Settings while online.",
+  "places": 1
+ },
+ {
+  "id": "ff996a",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "Owned:",
+  "places": 1
+ },
+ {
+  "id": "971abd",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "New",
+  "places": 1
+ },
+ {
+  "id": "e9539d",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "n/a",
+  "places": 1
+ },
+ {
+  "id": "94b1bb",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "SCU",
+  "places": 1
+ },
+ {
+  "id": "2af308",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "Owned",
+  "places": 1
+ },
+ {
+  "id": "bb85ce",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "Ship",
+  "places": 1
+ },
+ {
+  "id": "2c2100",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "Cargo SCU",
+  "places": 1
+ },
+ {
+  "id": "82cf6c",
+  "file": "src/app.js",
+  "section": "fleetRows",
+  "text": "Largest box",
+  "places": 1
+ },
+ {
+  "id": "7fa108",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "SCU",
+  "places": 1
+ },
+ {
+  "id": "60beb5",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "Box size unknown",
+  "places": 1
+ },
+ {
+  "id": "f2d8bd",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "Boxes up to",
+  "places": 1
+ },
+ {
+  "id": "10b391",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "s benchmark jump",
+  "places": 1
+ },
+ {
+  "id": "c82a31",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "Tick the ships you own",
+  "places": 1
+ },
+ {
+  "id": "935a94",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "Plans and recommendations then come from your own fleet instead of every ship in the game.",
+  "places": 1
+ },
+ {
+  "id": "c6b667",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "All ships",
+  "places": 1
+ },
+ {
+  "id": "34641f",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "Search",
+  "places": 1
+ },
+ {
+  "id": "cd6484",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "Owned only",
+  "places": 1
+ },
+ {
+  "id": "356ee3",
+  "file": "src/app.js",
+  "section": "viewFleet",
+  "text": "ships",
+  "places": 1
+ },
+ {
+  "id": "381846",
+  "file": "src/app.js",
+  "section": "MOUNT_WORDS",
+  "text": "Gimbal mount, which swivels to help you aim",
+  "places": 1
+ },
+ {
+  "id": "65654a",
+  "file": "src/app.js",
+  "section": "MOUNT_WORDS",
+  "text": "Missile rack",
+  "places": 1
+ },
+ {
+  "id": "dcacb3",
+  "file": "src/app.js",
+  "section": "MOUNT_WORDS",
+  "text": "Turret, which rotates to follow a target",
+  "places": 1
+ },
+ {
+  "id": "688d04",
+  "file": "src/app.js",
+  "section": "OPERATOR_WORDS",
+  "text": "fired by the pilot",
+  "places": 1
+ },
+ {
+  "id": "478e86",
+  "file": "src/app.js",
+  "section": "OPERATOR_WORDS",
+  "text": "fired by a gunner sitting in it",
+  "places": 1
+ },
+ {
+  "id": "3110b1",
+  "file": "src/app.js",
+  "section": "OPERATOR_WORDS",
+  "text": "fired by a crew member",
+  "places": 1
+ },
+ {
+  "id": "2be84d",
+  "file": "src/app.js",
+  "section": "SIGNAL_WORDS",
+  "text": "electromagnetic signature",
+  "places": 1
+ },
+ {
+  "id": "05c752",
+  "file": "src/app.js",
+  "section": "SIGNAL_WORDS",
+  "text": "heat (infrared signature)",
+  "places": 1
+ },
+ {
+  "id": "5af377",
+  "file": "src/app.js",
+  "section": "SIGNAL_WORDS",
+  "text": "cross-section signature",
+  "places": 1
+ },
+ {
+  "id": "006b54",
+  "file": "src/app.js",
+  "section": "loadoutShips",
+  "text": "My ships",
+  "places": 1
+ },
+ {
+  "id": "b053fb",
+  "file": "src/app.js",
+  "section": "loadoutShips",
+  "text": "All ships",
+  "places": 1
+ },
+ {
+  "id": "627e32",
+  "file": "src/app.js",
+  "section": "loadoutShips",
+  "text": "(saved)",
+  "places": 1
+ },
+ {
+  "id": "2ae887",
+  "file": "src/app.js",
+  "section": "loadoutShips",
+  "text": "Choose a ship",
+  "places": 1
+ },
+ {
+  "id": "9d3350",
+  "file": "src/app.js",
+  "section": "ammoText",
+  "text": "rounds",
+  "places": 1
+ },
+ {
+  "id": "e2bee4",
+  "file": "src/app.js",
+  "section": "ammoText",
+  "text": "None needed",
+  "places": 1
+ },
+ {
+  "id": "537cb9",
+  "file": "src/app.js",
+  "section": "ammoText",
+  "text": "not known",
+  "places": 1
+ },
+ {
+  "id": "d7ed37",
+  "file": "src/app.js",
+  "section": "SIGNAL_SHORT",
+  "text": "Electromagnetic",
+  "places": 1
+ },
+ {
+  "id": "5f22f7",
+  "file": "src/app.js",
+  "section": "SIGNAL_SHORT",
+  "text": "Heat",
+  "places": 1
+ },
+ {
+  "id": "f2b994",
+  "file": "src/app.js",
+  "section": "versus",
+  "text": "Up",
+  "places": 1
+ },
+ {
+  "id": "1f3f35",
+  "file": "src/app.js",
+  "section": "versus",
+  "text": "Down",
+  "places": 1
+ },
+ {
+  "id": "782672",
+  "file": "src/app.js",
+  "section": "versus",
+  "text": "% from stock",
+  "places": 1
+ },
+ {
+  "id": "050b89",
+  "file": "src/app.js",
+  "section": "versus",
+  "text": "Stock",
+  "places": 1
+ },
+ {
+  "id": "486111",
+  "file": "src/app.js",
+  "section": "whereText",
+  "text": "You are here",
+  "places": 1
+ },
+ {
+  "id": "b92fb7",
+  "file": "src/app.js",
+  "section": "whereText",
+  "text": "away",
+  "places": 1
+ },
+ {
+  "id": "72780f",
+  "file": "src/app.js",
+  "section": "whereText",
+  "text": "km",
+  "places": 1
+ },
+ {
+  "id": "818d1a",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "sustained",
+  "places": 1
+ },
+ {
+  "id": "28dff3",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "sustained each",
+  "places": 1
+ },
+ {
+  "id": "490622",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Sustained, each",
+  "places": 1
+ },
+ {
+  "id": "549469",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Burst, each",
+  "places": 1
+ },
+ {
+  "id": "0ce78a",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Per shot",
+  "places": 2
+ },
+ {
+  "id": "e03ff9",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Range",
+  "places": 1
+ },
+ {
+  "id": "660cbe",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Shot speed",
+  "places": 1
+ },
+ {
+  "id": "fcbdec",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Ammunition",
+  "places": 2
+ },
+ {
+  "id": "0bafba",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "damage",
+  "places": 2
+ },
+ {
+  "id": "75413e",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Gun",
+  "places": 1
+ },
+ {
+  "id": "97ecdc",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Sustained",
+  "places": 1
+ },
+ {
+  "id": "1c4560",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Burst",
+  "places": 1
+ },
+ {
+  "id": "c78954",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Range, m",
+  "places": 1
+ },
+ {
+  "id": "9d92a2",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "damage each",
+  "places": 1
+ },
+ {
+  "id": "cdf574",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Damage, each",
+  "places": 1
+ },
+ {
+  "id": "2beab2",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Homes on",
+  "places": 2
+ },
+ {
+  "id": "2e334a",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Lock time",
+  "places": 2
+ },
+ {
+  "id": "e94269",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Lock range",
+  "places": 1
+ },
+ {
+  "id": "57fc50",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Speed",
+  "places": 3
+ },
+ {
+  "id": "5c209f",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Missile",
+  "places": 1
+ },
+ {
+  "id": "d69297",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Damage",
+  "places": 1
+ },
+ {
+  "id": "7b86b2",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Shield",
+  "places": 2
+ },
+ {
+  "id": "b96471",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "shield",
+  "places": 1
+ },
+ {
+  "id": "e8af45",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "each",
+  "places": 3
+ },
+ {
+  "id": "5c7b40",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "shield, regains",
+  "places": 1
+ },
+ {
+  "id": "2a2726",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "a second",
+  "places": 2
+ },
+ {
+  "id": "8615ca",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Shield health",
+  "places": 1
+ },
+ {
+  "id": "7faa15",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Regains",
+  "places": 2
+ },
+ {
+  "id": "8522f5",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Class",
+  "places": 8
+ },
+ {
+  "id": "beb06d",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Grade",
+  "places": 7
+ },
+ {
+  "id": "12d149",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Health",
+  "places": 1
+ },
+ {
+  "id": "4bdead",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "power plants",
+  "places": 1
+ },
+ {
+  "id": "1e79ca",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Power plant",
+  "places": 2
+ },
+ {
+  "id": "8774f2",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "power",
+  "places": 2
+ },
+ {
+  "id": "67cafd",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Power",
+  "places": 2
+ },
+ {
+  "id": "516ab7",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Cooler",
+  "places": 2
+ },
+ {
+  "id": "458b96",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "cooling",
+  "places": 2
+ },
+ {
+  "id": "ac8c42",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Cooling",
+  "places": 2
+ },
+ {
+  "id": "e6f8b2",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "quantum drives",
+  "places": 1
+ },
+ {
+  "id": "ce0257",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Quantum drive",
+  "places": 2
+ },
+ {
+  "id": "24e41e",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Mm/s",
+  "places": 2
+ },
+ {
+  "id": "a096bb",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "10 Gm takes",
+  "places": 1
+ },
+ {
+  "id": "2a35cb",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Spool up",
+  "places": 1
+ },
+ {
+  "id": "59dc5d",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Cooldown",
+  "places": 1
+ },
+ {
+  "id": "78d8c5",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "10 Gm, s",
+  "places": 1
+ },
+ {
+  "id": "4c3a42",
+  "file": "src/app.js",
+  "section": "KIND_SPEC",
+  "text": "Spool, s",
+  "places": 1
+ },
+ {
+  "id": "e46c89",
+  "file": "src/app.js",
+  "section": "MOD_WORDS",
+  "text": "Resistance",
+  "places": 1
+ },
+ {
+  "id": "7dd2a3",
+  "file": "src/app.js",
+  "section": "MOD_WORDS",
+  "text": "Instability",
+  "places": 1
+ },
+ {
+  "id": "5f72a3",
+  "file": "src/app.js",
+  "section": "MOD_WORDS",
+  "text": "Window",
+  "places": 1
+ },
+ {
+  "id": "1a75c5",
+  "file": "src/app.js",
+  "section": "MOD_WORDS",
+  "text": "Charge rate",
+  "places": 1
+ },
+ {
+  "id": "a26b7f",
+  "file": "src/app.js",
+  "section": "MOD_WORDS",
+  "text": "Waste rock",
+  "places": 1
+ },
+ {
+  "id": "e3703c",
+  "file": "src/app.js",
+  "section": "MOD_WORDS",
+  "text": "Shatter damage",
+  "places": 1
+ },
+ {
+  "id": "f5b272",
+  "file": "src/app.js",
+  "section": "MOD_WORDS",
+  "text": "Overcharge",
+  "places": 1
+ },
+ {
+  "id": "dfd3d3",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "mining lasers",
+  "places": 1
+ },
+ {
+  "id": "fcf247",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Mining laser",
+  "places": 1
+ },
+ {
+  "id": "949bd5",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "power",
+  "places": 2
+ },
+ {
+  "id": "8055d0",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "instability",
+  "places": 1
+ },
+ {
+  "id": "54176c",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "resistance",
+  "places": 1
+ },
+ {
+  "id": "3da61c",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "module slot",
+  "places": 1
+ },
+ {
+  "id": "f4077f",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "no module slots",
+  "places": 1
+ },
+ {
+  "id": "9016e7",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Laser power",
+  "places": 1
+ },
+ {
+  "id": "4485d9",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Extraction",
+  "places": 2
+ },
+ {
+  "id": "e4f10e",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Instability",
+  "places": 4
+ },
+ {
+  "id": "68ad35",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Resistance",
+  "places": 4
+ },
+ {
+  "id": "c98d8d",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Optimal window",
+  "places": 2
+ },
+ {
+  "id": "015e56",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Charge rate",
+  "places": 3
+ },
+ {
+  "id": "56cc2b",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Waste rock",
+  "places": 3
+ },
+ {
+  "id": "3250f5",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Module slots",
+  "places": 1
+ },
+ {
+  "id": "195b77",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Best range",
+  "places": 1
+ },
+ {
+  "id": "419970",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Laser",
+  "places": 1
+ },
+ {
+  "id": "008ecf",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Power",
+  "places": 1
+ },
+ {
+  "id": "168c9b",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Window",
+  "places": 2
+ },
+ {
+  "id": "25ba2e",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Slots",
+  "places": 1
+ },
+ {
+  "id": "3ad299",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Module",
+  "places": 3
+ },
+ {
+  "id": "8d0276",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Kind",
+  "places": 3
+ },
+ {
+  "id": "d4f040",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Active, you switch it on",
+  "places": 1
+ },
+ {
+  "id": "3960ab",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Passive, always on",
+  "places": 1
+ },
+ {
+  "id": "b00cca",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Uses",
+  "places": 1
+ },
+ {
+  "id": "8ee91e",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Lasts",
+  "places": 1
+ },
+ {
+  "id": "90479a",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Shatter damage",
+  "places": 1
+ },
+ {
+  "id": "e44c3b",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Overcharge rate",
+  "places": 1
+ },
+ {
+  "id": "84e95e",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Active",
+  "places": 1
+ },
+ {
+  "id": "0863db",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Passive",
+  "places": 1
+ },
+ {
+  "id": "269a34",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "salvage heads",
+  "places": 1
+ },
+ {
+  "id": "929fa6",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Salvage head",
+  "places": 1
+ },
+ {
+  "id": "4ea985",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "m reach",
+  "places": 1
+ },
+ {
+  "id": "888c9a",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Reach",
+  "places": 2
+ },
+ {
+  "id": "b034da",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Head",
+  "places": 1
+ },
+ {
+  "id": "514e8f",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Scraper",
+  "places": 1
+ },
+ {
+  "id": "158ecd",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Tractor beam",
+  "places": 1
+ },
+ {
+  "id": "1019e0",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Beam",
+  "places": 1
+ },
+ {
+  "id": "714560",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "keeps",
+  "places": 1
+ },
+ {
+  "id": "dd73aa",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "a tractor beam in place of a scraper",
+  "places": 1
+ },
+ {
+  "id": "7fe407",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "beam",
+  "places": 1
+ },
+ {
+  "id": "52574b",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Tractor beam, for moving things",
+  "places": 1
+ },
+ {
+  "id": "005431",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Beam width",
+  "places": 2
+ },
+ {
+  "id": "2d6dfc",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Material kept",
+  "places": 2
+ },
+ {
+  "id": "8bfdc8",
+  "file": "src/app.js",
+  "section": "top",
+  "text": "Speed figure",
+  "places": 2
+ },
+ {
+  "id": "d6df27",
+  "file": "src/app.js",
+  "section": "slotShell",
+  "text": "Equipped",
+  "places": 1
+ },
+ {
+  "id": "c77be0",
+  "file": "src/app.js",
+  "section": "slotShell",
+  "text": "Planned",
+  "places": 1
+ },
+ {
+  "id": "e61558",
+  "file": "src/app.js",
+  "section": "slotShell",
+  "text": "Stock",
+  "places": 1
+ },
+ {
+  "id": "fd5f00",
+  "file": "src/app.js",
+  "section": "WHO_WORDS",
+  "text": "Pilot",
+  "places": 1
+ },
+ {
+  "id": "733458",
+  "file": "src/app.js",
+  "section": "WHO_WORDS",
+  "text": "Gunner",
+  "places": 1
+ },
+ {
+  "id": "922114",
+  "file": "src/app.js",
+  "section": "WHO_WORDS",
+  "text": "Crew",
+  "places": 1
+ },
+ {
+  "id": "649eda",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Weapon",
+  "places": 1
+ },
+ {
+  "id": "c162db",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Empty",
+  "places": 2
+ },
+ {
+  "id": "f6ec47",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Gun",
+  "places": 2
+ },
+ {
+  "id": "aa0892",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Nothing fitted",
+  "places": 1
+ },
+ {
+  "id": "e21107",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Mining tool",
+  "places": 1
+ },
+ {
+  "id": "37759d",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Salvage tool",
+  "places": 1
+ },
+ {
+  "id": "550a6e",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Tractor beam",
+  "places": 1
+ },
+ {
+  "id": "7a6379",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Tool",
+  "places": 1
+ },
+ {
+  "id": "26a82b",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Not covered yet",
+  "places": 1
+ },
+ {
+  "id": "acaa12",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "sustained",
+  "places": 1
+ },
+ {
+  "id": "8ba1e8",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "damage",
+  "places": 1
+ },
+ {
+  "id": "8eed52",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Mount",
+  "places": 1
+ },
+ {
+  "id": "583b27",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "per",
+  "places": 1
+ },
+ {
+  "id": "010817",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Missile",
+  "places": 1
+ },
+ {
+  "id": "342617",
+  "file": "src/app.js",
+  "section": "slotLine",
+  "text": "Locked",
+  "places": 1
+ },
+ {
+  "id": "8b483e",
+  "file": "src/app.js",
+  "section": "componentLine",
+  "text": "Locked",
+  "places": 1
+ },
+ {
+  "id": "29639e",
+  "file": "src/app.js",
+  "section": "componentLine",
+  "text": "Nothing fitted",
+  "places": 1
+ },
+ {
+  "id": "eb3e9d",
+  "file": "src/app.js",
+  "section": "salvageLine",
+  "text": "Tractor",
+  "places": 1
+ },
+ {
+  "id": "4e67a1",
+  "file": "src/app.js",
+  "section": "salvageLine",
+  "text": "Scraper",
+  "places": 1
+ },
+ {
+  "id": "40cb41",
+  "file": "src/app.js",
+  "section": "salvageLine",
+  "text": "Module",
+  "places": 1
+ },
+ {
+  "id": "3eb6d5",
+  "file": "src/app.js",
+  "section": "salvageLine",
+  "text": "Sits in the salvage head",
+  "places": 1
+ },
+ {
+  "id": "bc9299",
+  "file": "src/app.js",
+  "section": "salvageLine",
+  "text": "heads, each with the same modules",
+  "places": 1
+ },
+ {
+  "id": "e23965",
+  "file": "src/app.js",
+  "section": "salvageLine",
+  "text": "Salvage head",
+  "places": 1
+ },
+ {
+  "id": "0e4dc0",
+  "file": "src/app.js",
+  "section": "miningLine",
+  "text": "Empty",
+  "places": 1
+ },
+ {
+  "id": "711138",
+  "file": "src/app.js",
+  "section": "miningLine",
+  "text": "Locked",
+  "places": 1
+ },
+ {
+  "id": "f7b07a",
+  "file": "src/app.js",
+  "section": "miningLine",
+  "text": "was",
+  "places": 1
+ },
+ {
+  "id": "79ea5e",
+  "file": "src/app.js",
+  "section": "miningLine",
+  "text": "Mining module",
+  "places": 1
+ },
+ {
+  "id": "fdfa51",
+  "file": "src/app.js",
+  "section": "miningLine",
+  "text": "Nothing fitted",
+  "places": 1
+ },
+ {
+  "id": "de6ba3",
+  "file": "src/app.js",
+  "section": "miningLine",
+  "text": "Mining laser",
+  "places": 1
+ },
+ {
+  "id": "a75141",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Press Refresh to see what else fits.",
+  "places": 2
+ },
+ {
+  "id": "77ca82",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "No other head is sold, so this one stays.",
+  "places": 1
+ },
+ {
+  "id": "f9ef4c",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Nothing fits.",
+  "places": 1
+ },
+ {
+  "id": "92dc99",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Nothing else fits.",
+  "places": 1
+ },
+ {
+  "id": "bfb7ca",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": ". Less tough than stock:",
+  "places": 1
+ },
+ {
+  "id": "473be8",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "health against",
+  "places": 1
+ },
+ {
+  "id": "41d582",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "For",
+  "places": 1
+ },
+ {
+  "id": "49c7a7",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Most power",
+  "places": 1
+ },
+ {
+  "id": "e75261",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Easiest to control",
+  "places": 1
+ },
+ {
+  "id": "16aa3c",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Widest beam",
+  "places": 1
+ },
+ {
+  "id": "90b632",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Wastes least",
+  "places": 1
+ },
+ {
+  "id": "33bd32",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Recommended",
+  "places": 1
+ },
+ {
+  "id": "9d9673",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Best energy gun",
+  "places": 1
+ },
+ {
+  "id": "b91d77",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Best ballistic gun",
+  "places": 1
+ },
+ {
+  "id": "fe549d",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "is planned",
+  "places": 2
+ },
+ {
+  "id": "91ad84",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "is fitted",
+  "places": 2
+ },
+ {
+  "id": "5cf2f0",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Fit",
+  "places": 3
+ },
+ {
+  "id": "151b5c",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": ", from",
+  "places": 1
+ },
+ {
+  "id": "b5127e",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Same, but sturdier",
+  "places": 1
+ },
+ {
+  "id": "79a949",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Same, but harder to detect",
+  "places": 1
+ },
+ {
+  "id": "d47fbe",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Grade",
+  "places": 1
+ },
+ {
+  "id": "8142a9",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "more.",
+  "places": 1
+ },
+ {
+  "id": "d57327",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Leave it empty",
+  "places": 1
+ },
+ {
+  "id": "4df615",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Put the stock",
+  "places": 1
+ },
+ {
+  "id": "b4b322",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "back",
+  "places": 1
+ },
+ {
+  "id": "a49883",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Equipped",
+  "places": 1
+ },
+ {
+  "id": "aad770",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Bought and fitted. Not on the shopping list.",
+  "places": 1
+ },
+ {
+  "id": "42ccea",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Not fitted yet",
+  "places": 1
+ },
+ {
+  "id": "357bac",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "each",
+  "places": 1
+ },
+ {
+  "id": "de3441",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "for",
+  "places": 1
+ },
+ {
+  "id": "9906dd",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Cheapest and closest",
+  "places": 1
+ },
+ {
+  "id": "fa0e24",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Cheapest",
+  "places": 1
+ },
+ {
+  "id": "71c40f",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Closest",
+  "places": 2
+ },
+ {
+  "id": "651041",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Not sold in shops.",
+  "places": 1
+ },
+ {
+  "id": "a8d3d4",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Press Refresh.",
+  "places": 1
+ },
+ {
+  "id": "5d3180",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Sync in Settings first.",
+  "places": 1
+ },
+ {
+  "id": "767607",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Choose where you are.",
+  "places": 1
+ },
+ {
+  "id": "64948a",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "I have fitted it",
+  "places": 1
+ },
+ {
+  "id": "19fbc8",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "All",
+  "places": 1
+ },
+ {
+  "id": "0c681e",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "that fit",
+  "places": 1
+ },
+ {
+  "id": "4a5c49",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "(stock)",
+  "places": 1
+ },
+ {
+  "id": "a04f45",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "Fitted",
+  "places": 1
+ },
+ {
+  "id": "b05216",
+  "file": "src/app.js",
+  "section": "slotDetail",
+  "text": "From",
+  "places": 1
+ },
+ {
+  "id": "22c2d5",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "Press Refresh at the top to find the closest shops. Showing the cheapest.",
+  "places": 1
+ },
+ {
+  "id": "c13419",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "Sync in Settings to get the starmap. Showing the cheapest.",
+  "places": 1
+ },
+ {
+  "id": "607118",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "Choose where you are at the top to find the closest shops. Showing the cheapest.",
+  "places": 1
+ },
+ {
+  "id": "9b0a78",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "more than the cheapest shops.",
+  "places": 1
+ },
+ {
+  "id": "8c593d",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "Cheapest",
+  "places": 1
+ },
+ {
+  "id": "601fa5",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "Closest",
+  "places": 1
+ },
+ {
+  "id": "0dba36",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "To buy",
+  "places": 1
+ },
+ {
+  "id": "96ad90",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "Total",
+  "places": 1
+ },
+ {
+  "id": "fb590b",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "No shop lists these parts.",
+  "places": 1
+ },
+ {
+  "id": "cfc97f",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "No shop price for:",
+  "places": 1
+ },
+ {
+  "id": "a91d74",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "I have fitted all of these",
+  "places": 1
+ },
+ {
+  "id": "9a7584",
+  "file": "src/app.js",
+  "section": "shoppingHTML",
+  "text": "Put everything back to stock",
+  "places": 1
+ },
+ {
+  "id": "407333",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Ship",
+  "places": 1
+ },
+ {
+  "id": "c5354f",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Getting it",
+  "places": 1
+ },
+ {
+  "id": "af2822",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Refresh",
+  "places": 1
+ },
+ {
+  "id": "3056f8",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Get loadout",
+  "places": 1
+ },
+ {
+  "id": "f97685",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Choose a ship",
+  "places": 1
+ },
+ {
+  "id": "5d7cc5",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "See what is in every weapon slot, what else fits and where to buy it.",
+  "places": 1
+ },
+ {
+  "id": "f4573b",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Sync in Settings first to get the list of ships.",
+  "places": 1
+ },
+ {
+  "id": "1b27a4",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Nothing saved for the",
+  "places": 1
+ },
+ {
+  "id": "88d60c",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "yet.",
+  "places": 1
+ },
+ {
+  "id": "70cb8f",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Press Get loadout.",
+  "places": 1
+ },
+ {
+  "id": "70883e",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "No weapon data for this ship.",
+  "places": 1
+ },
+ {
+  "id": "822e64",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Was empty",
+  "places": 1
+ },
+ {
+  "id": "54d9ac",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Regains",
+  "places": 1
+ },
+ {
+  "id": "9919f5",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "than stock",
+  "places": 1
+ },
+ {
+  "id": "678993",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Shields",
+  "places": 1
+ },
+ {
+  "id": "8b8d8a",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Power, per plant",
+  "places": 1
+ },
+ {
+  "id": "4f3e1e",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Cooling",
+  "places": 1
+ },
+ {
+  "id": "84fc58",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Quantum speed",
+  "places": 1
+ },
+ {
+  "id": "d192ef",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Mm/s",
+  "places": 1
+ },
+ {
+  "id": "7cea0d",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Press Refresh to see components.",
+  "places": 1
+ },
+ {
+  "id": "beb71e",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "No component data for this ship.",
+  "places": 1
+ },
+ {
+  "id": "19235c",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Anything",
+  "places": 1
+ },
+ {
+  "id": "447e09",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Mining for",
+  "places": 1
+ },
+ {
+  "id": "4cd4a9",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "unstable rock, so a steady laser helps most.",
+  "places": 1
+ },
+ {
+  "id": "34e953",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "hard rock, so a laser that softens it helps most.",
+  "places": 1
+ },
+ {
+  "id": "5466e3",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "soft, steady rock, so raw power helps most.",
+  "places": 1
+ },
+ {
+  "id": "21fd05",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Found in",
+  "places": 1
+ },
+ {
+  "id": "3620c4",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Press Refresh to see mining parts.",
+  "places": 1
+ },
+ {
+  "id": "97619f",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "mining",
+  "places": 1
+ },
+ {
+  "id": "e52a13",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Press Refresh to see salvage parts.",
+  "places": 1
+ },
+ {
+  "id": "b96e6f",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "salvage",
+  "places": 1
+ },
+ {
+  "id": "322c43",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Guns, sustained per second",
+  "places": 1
+ },
+ {
+  "id": "19e0b2",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Guns, burst per second",
+  "places": 1
+ },
+ {
+  "id": "413048",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Guns, per volley",
+  "places": 1
+ },
+ {
+  "id": "850a30",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Missiles, all fired",
+  "places": 1
+ },
+ {
+  "id": "115109",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "weapons",
+  "places": 1
+ },
+ {
+  "id": "a9fc0a",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Click a line for more.",
+  "places": 1
+ },
+ {
+  "id": "3bacfa",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "No weapons listed.",
+  "places": 1
+ },
+ {
+  "id": "1276ed",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "components",
+  "places": 1
+ },
+ {
+  "id": "a8d085",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Notes and what the words mean",
+  "places": 1
+ },
+ {
+  "id": "1fe521",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Pilot, Gunner, Crew:",
+  "places": 1
+ },
+ {
+  "id": "54ee2d",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "who fires a weapon. A gunner sits in the turret; crew fire it from a station.",
+  "places": 1
+ },
+ {
+  "id": "a605c2",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Stock, Planned and Equipped:",
+  "places": 1
+ },
+ {
+  "id": "19376b",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Stock is the part the ship is sold with. A part you choose is Planned and goes on the shopping list. Press \"I have fitted it\" once it is on the ship and it becomes Equipped, is saved, and leaves the list.",
+  "places": 1
+ },
+ {
+  "id": "f3ecb1",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Not checked:",
+  "places": 1
+ },
+ {
+  "id": "235418",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "whether the ship can power and cool the parts you fit.",
+  "places": 1
+ },
+ {
+  "id": "46f314",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Not covered yet:",
+  "places": 1
+ },
+ {
+  "id": "08522a",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.",
+  "places": 1
+ },
+ {
+  "id": "2342f9",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "What fits:",
+  "places": 1
+ },
+ {
+  "id": "71fb0e",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.",
+  "places": 1
+ },
+ {
+  "id": "225390",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Same, but sturdier or harder to detect:",
+  "places": 1
+ },
+ {
+  "id": "2410e5",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.",
+  "places": 1
+ },
+ {
+  "id": "ed96b2",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Recommended:",
+  "places": 1
+ },
+ {
+  "id": "5692cb",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.",
+  "places": 1
+ },
+ {
+  "id": "c5e25b",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Mining lasers:",
+  "places": 1
+ },
+ {
+  "id": "54c3e5",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki's two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.",
+  "places": 1
+ },
+ {
+  "id": "3f1b85",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Mining modules:",
+  "places": 1
+ },
+ {
+  "id": "f85a55",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.",
+  "places": 1
+ },
+ {
+  "id": "009cf7",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Instability, resistance, window:",
+  "places": 1
+ },
+ {
+  "id": "0df9b3",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.",
+  "places": 1
+ },
+ {
+  "id": "09842f",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Salvage modules:",
+  "places": 1
+ },
+ {
+  "id": "842317",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "each head holds scraper modules, and often a tractor module. Beam width is how much hull one pass covers. Material kept is how much of the scraped hull you keep. Widest beam and Wastes least each go by that one figure. The speed figure is the game's own number and is shown as it is: a narrow beam has a high one and still takes longer to clear a hull, so nothing is ranked by it.",
+  "places": 1
+ },
+ {
+  "id": "33f487",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Salvage figures:",
+  "places": 1
+ },
+ {
+  "id": "f0b944",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "these are the module's own. Each ship scales them, so compare modules on one ship, not across ships.",
+  "places": 1
+ },
+ {
+  "id": "a01e8f",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Salvage heads:",
+  "places": 1
+ },
+ {
+  "id": "218c6a",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "no other head is sold, so the head stays as it is.",
+  "places": 1
+ },
+ {
+  "id": "670c18",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "S4, S5:",
+  "places": 1
+ },
+ {
+  "id": "cc7651",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "the size of a slot. S1-2 is a slot that takes either size.",
+  "places": 1
+ },
+ {
+  "id": "055c50",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Sustained:",
+  "places": 1
+ },
+ {
+  "id": "bb3597",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "damage per second averaged over a minute of firing.",
+  "places": 1
+ },
+ {
+  "id": "5a389a",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Burst:",
+  "places": 1
+ },
+ {
+  "id": "82163c",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "damage per second while firing flat out.",
+  "places": 1
+ },
+ {
+  "id": "cd0f05",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Energy and ballistic:",
+  "places": 1
+ },
+ {
+  "id": "18e0a3",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "energy guns fire from a charge that refills. Ballistic guns carry a set number of rounds.",
+  "places": 1
+ },
+ {
+  "id": "87d661",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Homes on:",
+  "places": 1
+ },
+ {
+  "id": "62a612",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "what a missile tracks to find its target.",
+  "places": 1
+ },
+ {
+  "id": "4637df",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Class and grade:",
+  "places": 1
+ },
+ {
+  "id": "97bc98",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "the game's own labels for a part. Grade A is the highest.",
+  "places": 1
+ },
+ {
+  "id": "694326",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Component figures:",
+  "places": 1
+ },
+ {
+  "id": "7b969e",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "shields and cooling are the fitted parts added up. Power is shown per plant, because a ship's usable power is not the plants added together.",
+  "places": 1
+ },
+ {
+  "id": "9447b2",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "Data:",
+  "places": 1
+ },
+ {
+  "id": "0fb845",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": "figures, prices and shops are from api.star-citizen.wiki",
+  "places": 1
+ },
+ {
+  "id": "959100",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": ", game data",
+  "places": 1
+ },
+ {
+  "id": "35392e",
+  "file": "src/app.js",
+  "section": "viewLoadout",
+  "text": ". Prices are UEX listings copied by the wiki.",
+  "places": 1
+ },
+ {
+  "id": "ff6420",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "The plan and stock parts",
+  "places": 1
+ },
+ {
+  "id": "d867dd",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "Money and cost",
+  "places": 1
+ },
+ {
+  "id": "b404c1",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "Reputation",
+  "places": 1
+ },
+ {
+  "id": "7d5848",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "Travel",
+  "places": 1
+ },
+ {
+  "id": "07a83f",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "The next thing to do",
+  "places": 1
+ },
+ {
+  "id": "7948c4",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "Done and ticks",
+  "places": 1
+ },
+ {
+  "id": "7ef072",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "Your lists and what to buy",
+  "places": 1
+ },
+ {
+  "id": "704737",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "Warning chips",
+  "places": 1
+ },
+ {
+  "id": "3bde26",
+  "file": "src/app.js",
+  "section": "COLOUR_ROLES",
+  "text": "Offer chip",
+  "places": 1
+ },
+ {
+  "id": "14fbd1",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Light",
+  "places": 1
+ },
+ {
+  "id": "bb721e",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Dark",
+  "places": 1
+ },
+ {
+  "id": "5de1ee",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Reset",
+  "places": 1
+ },
+ {
+  "id": "4ece9b",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Game data",
+  "places": 1
+ },
+ {
+  "id": "418339",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Ships",
+  "places": 1
+ },
+ {
+  "id": "8c7842",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Locations",
+  "places": 1
+ },
+ {
+  "id": "902021",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Hauling missions",
+  "places": 1
+ },
+ {
+  "id": "b13295",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Game version in the data",
+  "places": 1
+ },
+ {
+  "id": "aaf132",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Last synced",
+  "places": 1
+ },
+ {
+  "id": "511ad1",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Syncing",
+  "places": 1
+ },
+ {
+  "id": "928524",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Sync now",
+  "places": 1
+ },
+ {
+  "id": "02e140",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "The only thing that needs internet.",
+  "places": 1
+ },
+ {
+  "id": "dc36cd",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Backup",
+  "places": 1
+ },
+ {
+  "id": "863537",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Save your jobs, stations and ship ticks to a file, or load one.",
+  "places": 1
+ },
+ {
+  "id": "4000a6",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Export",
+  "places": 1
+ },
+ {
+  "id": "6a8d61",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Import",
+  "places": 1
+ },
+ {
+  "id": "6fdf87",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Start over",
+  "places": 1
+ },
+ {
+  "id": "b490ea",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Clearing keeps your synced ships and ticks.",
+  "places": 1
+ },
+ {
+  "id": "ede818",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Clear jobs",
+  "places": 1
+ },
+ {
+  "id": "03467b",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Clear jobs and stations",
+  "places": 1
+ },
+ {
+  "id": "327fd5",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Appearance",
+  "places": 1
+ },
+ {
+  "id": "fcfd63",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Ground",
+  "places": 1
+ },
+ {
+  "id": "7841c6",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Colours",
+  "places": 1
+ },
+ {
+  "id": "a687e8",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Reset all colours",
+  "places": 1
+ },
+ {
+  "id": "3aa105",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Demo job",
+  "places": 1
+ },
+ {
+  "id": "b70237",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Adds one made-up accepted job that uses every part of the hold picture: seven cargo types, each box size from 1 to 32 SCU, one load with no box size, two pick ups and two drop offs. It uses real stations from your synced list so it can be planned.",
+  "places": 1
+ },
+ {
+  "id": "981d7d",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Add the demo job",
+  "places": 1
+ },
+ {
+  "id": "f8128d",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Remove it",
+  "places": 1
+ },
+ {
+  "id": "5b5b43",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Debug report",
+  "places": 1
+ },
+ {
+  "id": "1c9765",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Saves your jobs, the plan as worked out, your settings and pictures of the Jobs and Plan tabs into the checks/reports folder in the project. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.",
+  "places": 1
+ },
+ {
+  "id": "33998b",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Saving",
+  "places": 1
+ },
+ {
+  "id": "e94972",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Save debug report",
+  "places": 1
+ },
+ {
+  "id": "6847c9",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Fleet",
+  "places": 1
+ },
+ {
+  "id": "80697b",
+  "file": "src/app.js",
+  "section": "viewSettings",
+  "text": "Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.",
+  "places": 1
+ },
+ {
+  "id": "e342db",
+  "file": "src/app.js",
+  "section": "render",
+  "text": "Deliveries",
+  "places": 1
+ },
+ {
+  "id": "79c860",
+  "file": "src/app.js",
+  "section": "render",
+  "text": "Loadout",
+  "places": 1
+ },
+ {
+  "id": "0bb626",
+  "file": "src/app.js",
+  "section": "render",
+  "text": "Settings",
+  "places": 1
+ },
+ {
+  "id": "6313f0",
+  "file": "src/app.js",
+  "section": "DRAFT_FIELDS",
+  "text": "Title",
+  "places": 1
+ },
+ {
+  "id": "5d742e",
+  "file": "src/app.js",
+  "section": "DRAFT_FIELDS",
+  "text": "Contracted by",
+  "places": 1
+ },
+ {
+  "id": "7dd58e",
+  "file": "src/app.js",
+  "section": "DRAFT_FIELDS",
+  "text": "Reward (aUEC)",
+  "places": 1
+ },
+ {
+  "id": "f05fe5",
+  "file": "src/app.js",
+  "section": "DRAFT_FIELDS",
+  "text": "Rep",
+  "places": 1
+ },
+ {
+  "id": "25d652",
+  "file": "src/app.js",
+  "section": "DRAFT_FIELDS",
+  "text": "Largest box (SCU)",
+  "places": 1
+ },
+ {
+  "id": "ab622c",
+  "file": "src/app.js",
+  "section": "resolveLocation",
+  "text": "(this name is in more than one system)",
+  "places": 1
+ },
+ {
+  "id": "86698e",
+  "file": "src/app.js",
+  "section": "rowNote",
+  "text": "Known location",
+  "places": 1
+ },
+ {
+  "id": "fb75c6",
+  "file": "src/app.js",
+  "section": "rowNote",
+  "text": "Matched from \"",
+  "places": 1
+ },
+ {
+  "id": "6a44fb",
+  "file": "src/app.js",
+  "section": "rowNote",
+  "text": "\". Check it.",
+  "places": 1
+ },
+ {
+  "id": "4c33d2",
+  "file": "src/app.js",
+  "section": "rowNote",
+  "text": "Read as \"",
+  "places": 1
+ },
+ {
+  "id": "233c44",
+  "file": "src/app.js",
+  "section": "rowNote",
+  "text": "\", which is not a known location.",
+  "places": 1
+ },
+ {
+  "id": "3504ca",
+  "file": "src/app.js",
+  "section": "rowNote",
+  "text": "Choose the right one.",
+  "places": 1
+ },
+ {
+  "id": "6b3bd1",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Pick up",
+  "places": 2
+ },
+ {
+  "id": "736bd4",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Drop off",
+  "places": 2
+ },
+ {
+  "id": "4595db",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Choose a location",
+  "places": 1
+ },
+ {
+  "id": "1b7985",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Cargo, row",
+  "places": 2
+ },
+ {
+  "id": "ca6cd1",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Choose cargo",
+  "places": 1
+ },
+ {
+  "id": "399e15",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "SCU, row",
+  "places": 1
+ },
+ {
+  "id": "90ea96",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Remove row",
+  "places": 1
+ },
+ {
+  "id": "4d4e5d",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Cargo",
+  "places": 1
+ },
+ {
+  "id": "753c00",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "SCU",
+  "places": 1
+ },
+ {
+  "id": "c25f58",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Add a row",
+  "places": 1
+ },
+ {
+  "id": "a2ef8d",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "Copy the last row",
+  "places": 1
+ },
+ {
+  "id": "d32f4f",
+  "file": "src/app.js",
+  "section": "rowsHTML",
+  "text": "SCU in total",
+  "places": 1
+ },
+ {
+  "id": "cc6dab",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Edit job",
+  "places": 1
+ },
+ {
+  "id": "af56d0",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Job from screenshot",
+  "places": 1
+ },
+ {
+  "id": "001abd",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "New job",
+  "places": 1
+ },
+ {
+  "id": "6c091e",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Read on this computer with",
+  "places": 1
+ },
+ {
+  "id": "9f5639",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "in",
+  "places": 1
+ },
+ {
+  "id": "26ac48",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "s",
+  "places": 1
+ },
+ {
+  "id": "538faa",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": ". Check it before adding.",
+  "places": 1
+ },
+ {
+  "id": "1fbacb",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Status",
+  "places": 1
+ },
+ {
+  "id": "5762f3",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Rep left blank will use",
+  "places": 1
+ },
+ {
+  "id": "5e6fd3",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Cargo, one row per load",
+  "places": 1
+ },
+ {
+  "id": "5190b4",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "No location list yet, so places are typed for now. Sync in Settings to choose from known locations.",
+  "places": 1
+ },
+ {
+  "id": "1f60f7",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "More",
+  "places": 1
+ },
+ {
+  "id": "e1f868",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Risk, 0 to 5",
+  "places": 1
+ },
+ {
+  "id": "0605fc",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Cargo must ride outside the ship",
+  "places": 1
+ },
+ {
+  "id": "c871a1",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Screenshot",
+  "places": 1
+ },
+ {
+  "id": "8ebea0",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "The screenshot that was read",
+  "places": 1
+ },
+ {
+  "id": "eb14d2",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Raw text read from the image",
+  "places": 1
+ },
+ {
+  "id": "e7a4f8",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Copy raw text",
+  "places": 1
+ },
+ {
+  "id": "cee7fa",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Cancel",
+  "places": 1
+ },
+ {
+  "id": "b0fe8b",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Save job",
+  "places": 1
+ },
+ {
+  "id": "a133bb",
+  "file": "src/app.js",
+  "section": "openDraft",
+  "text": "Add job",
+  "places": 1
+ },
+ {
+  "id": "fc1ae9",
+  "file": "src/app.js",
+  "section": "draftRowEdited",
+  "text": "SCU in total",
+  "places": 1
+ },
+ {
+  "id": "77b40f",
+  "file": "src/app.js",
+  "section": "saveDraft",
+  "text": "Job saved",
+  "places": 1
+ },
+ {
+  "id": "ee205b",
+  "file": "src/app.js",
+  "section": "saveDraft",
+  "text": "From screenshot",
+  "places": 1
+ },
+ {
+  "id": "c8a318",
+  "file": "src/app.js",
+  "section": "saveDraft",
+  "text": "Added manually",
+  "places": 1
+ },
+ {
+  "id": "fe841e",
+  "file": "src/app.js",
+  "section": "saveDraft",
+  "text": "Job added",
+  "places": 1
+ },
+ {
+  "id": "1546bf",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "Reading screenshot",
+  "places": 1
+ },
+ {
+  "id": "f5dfb3",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "Ready",
+  "places": 1
+ },
+ {
+  "id": "af5e0b",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "From screenshot",
+  "places": 1
+ },
+ {
+  "id": "10abd8",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "Added",
+  "places": 1
+ },
+ {
+  "id": "d3bd69",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "of",
+  "places": 1
+ },
+ {
+  "id": "f39866",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "screenshots as offers",
+  "places": 1
+ },
+ {
+  "id": "79cc2c",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": ", read with",
+  "places": 1
+ },
+ {
+  "id": "37851f",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "more were not read: 20 at a time is the limit.",
+  "places": 1
+ },
+ {
+  "id": "559719",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "already delivered, not added.",
+  "places": 1
+ },
+ {
+  "id": "780c60",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "not a contract, not added.",
+  "places": 1
+ },
+ {
+  "id": "aa529e",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "Check the fields on each card.",
+  "places": 1
+ },
+ {
+  "id": "1f5c32",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "No text found in the image",
+  "places": 1
+ },
+ {
+  "id": "fb62ae",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "Read",
+  "places": 1
+ },
+ {
+  "id": "52f9f2",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "lines with",
+  "places": 2
+ },
+ {
+  "id": "0f8107",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "in",
+  "places": 1
+ },
+ {
+  "id": "41488a",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "s",
+  "places": 1
+ },
+ {
+  "id": "8b7ef3",
+  "file": "src/app.js",
+  "section": "readContract",
+  "text": "No contract found in that picture (read",
+  "places": 1
+ },
+ {
+  "id": "da6fbf",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "Syncing ships and locations from the wiki API",
+  "places": 1
+ },
+ {
+  "id": "3fc4f0",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "ships",
+  "places": 1
+ },
+ {
+  "id": "127aee",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "new)",
+  "places": 1
+ },
+ {
+  "id": "c93181",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "locations",
+  "places": 1
+ },
+ {
+  "id": "0ec711",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "with loading docks)",
+  "places": 1
+ },
+ {
+  "id": "4d526f",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "(facilities failed:",
+  "places": 1
+ },
+ {
+  "id": "74a044",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "hauling missions",
+  "places": 1
+ },
+ {
+  "id": "430290",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "Synced",
+  "places": 2
+ },
+ {
+  "id": "0d4d1a",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "ships:",
+  "places": 1
+ },
+ {
+  "id": "57f92e",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "none returned",
+  "places": 3
+ },
+ {
+  "id": "09cbbc",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "locations:",
+  "places": 1
+ },
+ {
+  "id": "47dd0e",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "missions:",
+  "places": 1
+ },
+ {
+  "id": "d94d00",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "Using saved data where available.",
+  "places": 1
+ },
+ {
+  "id": "7dbb83",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "No connection and no saved data yet. Sync once while online.",
+  "places": 1
+ },
+ {
+  "id": "200b96",
+  "file": "src/app.js",
+  "section": "syncData",
+  "text": "Not synced,",
+  "places": 1
+ },
+ {
+  "id": "e524cb",
+  "file": "src/app.js",
+  "section": "fetchWeapons",
+  "text": "mining parts",
+  "places": 1
+ },
+ {
+  "id": "790abb",
+  "file": "src/app.js",
+  "section": "fetchWeapons",
+  "text": "salvage parts",
+  "places": 1
+ },
+ {
+  "id": "90f195",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Job removed",
+  "places": 1
+ },
+ {
+  "id": "6117b4",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "End the run before merging jobs",
+  "places": 1
+ },
+ {
+  "id": "8be41c",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Merged two copies of one contract",
+  "places": 1
+ },
+ {
+  "id": "eaf569",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Choose where you are now",
+  "places": 1
+ },
+ {
+  "id": "6c525a",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Jobs cleared",
+  "places": 1
+ },
+ {
+  "id": "6e1c3e",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Jobs and stations cleared",
+  "places": 1
+ },
+ {
+  "id": "8f2e89",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Run started in the",
+  "places": 1
+ },
+ {
+  "id": "cfd565",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Run finished",
+  "places": 1
+ },
+ {
+  "id": "05e57c",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Run ended with",
+  "places": 1
+ },
+ {
+  "id": "f59c72",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "actions not ticked",
+  "places": 1
+ },
+ {
+  "id": "b3cf04",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Marked",
+  "places": 1
+ },
+ {
+  "id": "7aac2c",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "contracts as accepted",
+  "places": 1
+ },
+ {
+  "id": "ea7143",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "The demo job needs synced locations. Choose Sync now first.",
+  "places": 1
+ },
+ {
+  "id": "222a7e",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Demo job added. Remove it in Settings.",
+  "places": 1
+ },
+ {
+  "id": "caa3df",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Demo job removed",
+  "places": 1
+ },
+ {
+  "id": "2636ca",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Saved as equipped",
+  "places": 2
+ },
+ {
+  "id": "23c136",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Getting guns and missiles from the wiki",
+  "places": 1
+ },
+ {
+  "id": "1c626e",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Couldn't reach the wiki. Check your connection.",
+  "places": 2
+ },
+ {
+  "id": "f7b91c",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Parts saved, but not",
+  "places": 1
+ },
+ {
+  "id": "1e5f0e",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": ". Try Refresh again.",
+  "places": 2
+ },
+ {
+  "id": "ed4e26",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Parts saved for offline use",
+  "places": 1
+ },
+ {
+  "id": "0b7c77",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Getting the loadout from the wiki",
+  "places": 1
+ },
+ {
+  "id": "34eabc",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "No weapon data for this ship",
+  "places": 1
+ },
+ {
+  "id": "043747",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Loadout saved, but not",
+  "places": 1
+ },
+ {
+  "id": "41eae9",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Loadout saved for offline use",
+  "places": 1
+ },
+ {
+  "id": "b42006",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Raw text copied",
+  "places": 1
+ },
+ {
+  "id": "bb9481",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Exported",
+  "places": 1
+ },
+ {
+  "id": "e3775e",
+  "file": "src/app.js",
+  "section": "actions",
+  "text": "Imported",
+  "places": 1
+ },
+ {
+  "id": "6617b1",
+  "file": "src/app.js",
+  "section": "debugReport",
+  "text": "Citizen Ship debug report. Holds your real jobs. Stays in this folder.",
+  "places": 1
+ },
+ {
+  "id": "2a0158",
+  "file": "src/app.js",
+  "section": "debugReport",
+  "text": "could not save",
+  "places": 1
+ },
+ {
+  "id": "e0ff22",
+  "file": "src/app.js",
+  "section": "debugReport",
+  "text": "picture",
+  "places": 1
+ },
+ {
+  "id": "c20d51",
+  "file": "src/app.js",
+  "section": "debugReport",
+  "text": "Debug report saved in",
+  "places": 1
+ },
+ {
+  "id": "fcba28",
+  "file": "src/app.js",
+  "section": "debugReport",
+  "text": "Debug report failed:",
+  "places": 1
+ },
+ {
+  "id": "58a613",
+  "file": "src/app.js",
+  "section": "start",
+  "text": "Syncing ships:",
+  "places": 1
+ },
+ {
+  "id": "e567f4",
+  "file": "src/app.js",
+  "section": "start",
+  "text": "so far",
+  "places": 1
+ },
+ {
+  "id": "3da4c4",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Stock",
+  "places": 1
+ },
+ {
+  "id": "a7d6d2",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Everything as the ship is sold.",
+  "places": 1
+ },
+ {
+  "id": "952f59",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Most damage",
+  "places": 1
+ },
+ {
+  "id": "d22a6f",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Guns with the highest sustained damage that fit. Missiles with the highest damage.",
+  "places": 1
+ },
+ {
+  "id": "582143",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Energy",
+  "places": 1
+ },
+ {
+  "id": "02cb80",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Energy guns with the highest sustained damage; they never need ammunition. Missiles with the highest damage.",
+  "places": 1
+ },
+ {
+  "id": "e28c4f",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Ballistic",
+  "places": 1
+ },
+ {
+  "id": "fe69ba",
+  "file": "src/core/loadout.js",
+  "section": "GOALS",
+  "text": "Ballistic guns with the highest sustained damage; they carry ammunition. Missiles with the highest damage.",
+  "places": 1
+ },
+ {
+  "id": "e1f454",
+  "file": "src/core/loadout.js",
+  "section": "slotsOf",
+  "text": "Empty",
+  "places": 3
+ },
+ {
+  "id": "4944f8",
+  "file": "src/core/loadout.js",
+  "section": "slotsOf",
+  "text": "Press Refresh.",
+  "places": 5
+ },
+ {
+  "id": "acffa7",
+  "file": "src/core/loadout.js",
+  "section": "slotsOf",
+  "text": "Locked.",
+  "places": 4
+ },
+ {
+  "id": "7b50a8",
+  "file": "src/core/loadout.js",
+  "section": "slotsOf",
+  "text": "Nothing else fits.",
+  "places": 5
+ },
+ {
+  "id": "0752fa",
+  "file": "src/core/loadout.js",
+  "section": "alternativeFor",
+  "text": "Tougher:",
+  "places": 1
+ },
+ {
+  "id": "70a729",
+  "file": "src/core/loadout.js",
+  "section": "alternativeFor",
+  "text": "health against",
+  "places": 1
+ },
+ {
+  "id": "219bbd",
+  "file": "src/core/loadout.js",
+  "section": "alternativeFor",
+  "text": "Takes more distortion before shutting down:",
+  "places": 1
+ },
+ {
+  "id": "4115ba",
+  "file": "src/core/loadout.js",
+  "section": "alternativeFor",
+  "text": "against",
+  "places": 1
+ },
+ {
+  "id": "fbdcbc",
+  "file": "src/core/loadout.js",
+  "section": "alternativeFor",
+  "text": "Harder to detect:",
+  "places": 1
+ },
+ {
+  "id": "518806",
+  "file": "src/core/loadout.js",
+  "section": "alternativeFor",
+  "text": "EM against",
+  "places": 1
+ },
+ {
+  "id": "3f8790",
+  "file": "src/core/loadout.js",
+  "section": "shop",
+  "text": "Unknown place",
+  "places": 2
+ },
+ {
+  "id": "134e81",
+  "file": "src/core/loadout.js",
+  "section": "evaluate",
+  "text": "Empty",
+  "places": 1
+ },
+ {
+  "id": "66c36a",
+  "file": "src/core/loadout.js",
+  "section": "evaluate",
+  "text": "Press Refresh.",
+  "places": 1
+ },
+ {
+  "id": "0b07d4",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Not a spaceship",
+  "places": 1
+ },
+ {
+  "id": "b39959",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Not flight ready (",
+  "places": 1
+ },
+ {
+  "id": "1a4648",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "No cargo hold",
+  "places": 1
+ },
+ {
+  "id": "622d92",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Cargo too small:",
+  "places": 1
+ },
+ {
+  "id": "76595d",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "one load is",
+  "places": 1
+ },
+ {
+  "id": "8a5973",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "needs",
+  "places": 1
+ },
+ {
+  "id": "78386e",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "SCU, holds",
+  "places": 1
+ },
+ {
+  "id": "818102",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Cargo grid takes containers up to",
+  "places": 1
+ },
+ {
+  "id": "20666f",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "SCU, contract uses",
+  "places": 1
+ },
+ {
+  "id": "0b5bc6",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Ship cannot use external cargo",
+  "places": 1
+ },
+ {
+  "id": "17a180",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Origin station lacks external cargo",
+  "places": 1
+ },
+ {
+  "id": "315df7",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Can only load at external freight elevators. None at:",
+  "places": 1
+ },
+ {
+  "id": "0e88e7",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Too small for one trip:",
+  "places": 1
+ },
+ {
+  "id": "65d331",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "SCU in a",
+  "places": 1
+ },
+ {
+  "id": "4de327",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "SCU hold, so it goes back for the rest",
+  "places": 1
+ },
+ {
+  "id": "441bc4",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "No rep entered on any contract, so value uses credits",
+  "places": 1
+ },
+ {
+  "id": "c3c561",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Uses",
+  "places": 1
+ },
+ {
+  "id": "f45aca",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "% of its",
+  "places": 1
+ },
+ {
+  "id": "80c3d1",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "SCU hold",
+  "places": 1
+ },
+ {
+  "id": "8aa653",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Far larger than this job needs",
+  "places": 1
+ },
+ {
+  "id": "df03ec",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Cargo quantity unknown, so size is not judged",
+  "places": 1
+ },
+ {
+  "id": "8a0f84",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "No cargo grid data, so container size is not checked",
+  "places": 1
+ },
+ {
+  "id": "b7b3f4",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Quantum travel for this route:",
+  "places": 1
+ },
+ {
+  "id": "68eb49",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Quantum speed rating",
+  "places": 1
+ },
+ {
+  "id": "b363ff",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "/100. Route distance unknown, so no travel time",
+  "places": 1
+ },
+ {
+  "id": "73cc1a",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "No quantum speed data for this ship, so speed is treated as average",
+  "places": 1
+ },
+ {
+  "id": "eda482",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Quantum fuel for this route: about",
+  "places": 1
+ },
+ {
+  "id": "a9d778",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Fuel economy rated on the benchmark trip",
+  "places": 1
+ },
+ {
+  "id": "438bf3",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "No fuel data for this ship, so cost is treated as average",
+  "places": 1
+ },
+ {
+  "id": "7771f5",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Tough hull for a risky contract",
+  "places": 1
+ },
+ {
+  "id": "3a93f8",
+  "file": "src/core/scoring.js",
+  "section": "scoreShip",
+  "text": "Fragile for a risky contract",
+  "places": 1
+ },
+ {
+  "id": "68f0a1",
+  "file": "src/core/scoring.js",
+  "section": "formatMinutes",
+  "text": "sec",
+  "places": 1
+ },
+ {
+  "id": "dc2531",
+  "file": "src/core/scoring.js",
+  "section": "formatMinutes",
+  "text": "min",
+  "places": 2
+ },
+ {
+  "id": "db5aee",
+  "file": "src/core/scoring.js",
+  "section": "formatMinutes",
+  "text": "h",
+  "places": 1
+ },
+ {
+  "id": "5d1c5c",
+  "file": "src/core/scoring.js",
+  "section": "formatDistance",
+  "text": "Gm",
+  "places": 1
+ },
+ {
+  "id": "1cc0e9",
+  "file": "src/core/scoring.js",
+  "section": "scoreContract",
+  "text": "No ships",
+  "places": 1
+ },
+ {
+  "id": "5d9380",
+  "file": "src/core/scoring.js",
+  "section": "scoreContract",
+  "text": "No ships to choose from",
+  "places": 1
+ },
+ {
+  "id": "2bab97",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Cargo amounts or stops are unclear. Edit the contract to complete them.",
+  "places": 1
+ },
+ {
+  "id": "f874cc",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "A location is not matched, so its distance is unknown.",
+  "places": 1
+ },
+ {
+  "id": "1f9a39",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "has no cargo hold.",
+  "places": 1
+ },
+ {
+  "id": "c7370f",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Too big for",
+  "places": 1
+ },
+ {
+  "id": "31b2eb",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": ": one load is",
+  "places": 1
+ },
+ {
+  "id": "94625b",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "SCU, the hold is",
+  "places": 1
+ },
+ {
+  "id": "ae4630",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Uses",
+  "places": 1
+ },
+ {
+  "id": "b94c98",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "SCU containers.",
+  "places": 1
+ },
+ {
+  "id": "982783",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "takes up to",
+  "places": 1
+ },
+ {
+  "id": "71bf72",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "cannot carry external cargo.",
+  "places": 1
+ },
+ {
+  "id": "04deae",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "can only load at external freight elevators. None at:",
+  "places": 1
+ },
+ {
+  "id": "21dcfe",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Cannot carry a contract you already accepted.",
+  "places": 1
+ },
+ {
+  "id": "288e98",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "No contract can be planned with",
+  "places": 1
+ },
+ {
+  "id": "786ad6",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Your accepted contracts have",
+  "places": 1
+ },
+ {
+  "id": "76aa8b",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "loads between them. The planner routes up to",
+  "places": 1
+ },
+ {
+  "id": "e881f6",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "at once, so finish or remove some first.",
+  "places": 1
+ },
+ {
+  "id": "c23bde",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Your accepted contracts do not all fit in",
+  "places": 1
+ },
+ {
+  "id": "51f763",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "on one route.",
+  "places": 1
+ },
+ {
+  "id": "dd122a",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Contract limit reached.",
+  "places": 1
+ },
+ {
+  "id": "edb4b6",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Too many loads to route together: the planner handles up to",
+  "places": 1
+ },
+ {
+  "id": "ad45b8",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "at once.",
+  "places": 1
+ },
+ {
+  "id": "d416b4",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "No room in the hold alongside the others on any route.",
+  "places": 1
+ },
+ {
+  "id": "67d8cd",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "Not worth the detour: adds about",
+  "places": 1
+ },
+ {
+  "id": "cf96ad",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "under a minute",
+  "places": 1
+ },
+ {
+  "id": "5f9581",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "min",
+  "places": 1
+ },
+ {
+  "id": "e8d7bd",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "for",
+  "places": 1
+ },
+ {
+  "id": "62ec4f",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "a reward that was not read.",
+  "places": 1
+ },
+ {
+  "id": "d34fd5",
+  "file": "src/core/planner.js",
+  "section": "planForShip",
+  "text": "aUEC.",
+  "places": 1
+ },
+ {
+  "id": "61aa31",
+  "file": "src/core/missions.js",
+  "section": "repFor",
+  "text": "entered by you",
+  "places": 1
+ },
+ {
+  "id": "ed845e",
+  "file": "src/core/missions.js",
+  "section": "repFor",
+  "text": "from the wiki API",
+  "places": 1
+ },
+ {
+  "id": "d2e395",
+  "file": "src/core/missions.js",
+  "section": "repFor",
+  "text": "rank, from a player guide",
+  "places": 1
+ },
+ {
+  "id": "345826",
+  "file": "main.js",
+  "section": "readContractImage",
+  "text": "No image found. Copy a screenshot first.",
+  "places": 1
+ },
+ {
+  "id": "e180a3",
+  "file": "main.js",
+  "section": "readContractImage",
+  "text": "Text recognition failed:",
+  "places": 1
+ },
+ {
+  "id": "0d7a9f",
+  "file": "main.js",
+  "section": "picked",
+  "text": "Choose a contract screenshot",
+  "places": 1
+ },
+ {
+  "id": "7ce4bc",
+  "file": "main.js",
+  "section": "picked",
+  "text": "Images",
+  "places": 1
+ },
+ {
+  "id": "efcc9a",
+  "file": "main.js",
+  "section": "picked",
+  "text": "Export data",
+  "places": 1
+ },
+ {
+  "id": "825120",
+  "file": "main.js",
+  "section": "picked",
+  "text": "Import data",
+  "places": 1
+ },
+ {
+  "id": "2838a6",
+  "file": "main.js",
+  "section": "top",
+  "text": "That file is not valid JSON.",
+  "places": 1
+ },
+ {
+  "id": "a928b4",
+  "file": "main.js",
+  "section": "top",
+  "text": "The checks folder is missing.",
+  "places": 1
+ },
+ {
+  "id": "503470",
+  "file": "src/index.html",
+  "section": "page",
+  "text": "Citizen-Ship",
+  "places": 1
+ }
+]

@@ -41,7 +41,8 @@
   function cargoRows(contract) {
     if (Array.isArray(contract.lines) && contract.lines.length) {
       // box is the box size of this one load, when it differs from the contract's (optional).
-      return contract.lines.map((l) => ({ cargo: l.cargo || contract.cargoName || 'cargo', qty: typeof l.qty === 'number' ? l.qty : null, fromStationID: l.fromStationID, toStationID: l.toStationID, box: l.box || null }));
+      // A package (a box or item with no SCU amount) takes no hold space: qty 0, package true.
+      return contract.lines.map((l) => Object.assign({ cargo: l.cargo || contract.cargoName || 'cargo', qty: l.package ? 0 : typeof l.qty === 'number' ? l.qty : null, fromStationID: l.fromStationID, toStationID: l.toStationID, box: l.box || null }, l.package ? { package: true } : {}));
     }
     const drops = contract.dropoffStops || [];
     const picks = contract.pickupStops || [];
@@ -61,7 +62,7 @@
 
   // The same rows in the planner's own shape, or null when one cannot be planned.
   function cargoLinesFor(contract) {
-    const lines = cargoRows(contract).map((r) => Object.assign({ contractID: contract.id, cargo: r.cargo, qty: r.qty, from: r.fromStationID, to: r.toStationID }, r.box ? { box: r.box } : {}));
+    const lines = cargoRows(contract).map((r) => Object.assign({ contractID: contract.id, cargo: r.cargo, qty: r.qty, from: r.fromStationID, to: r.toStationID }, r.box ? { box: r.box } : {}, r.package ? { package: true } : {}));
     if (!lines.length || lines.some((l) => l.qty == null || !l.from || !l.to)) return null;
     return lines;
   }
@@ -178,9 +179,9 @@
       let shipLimit = true; // false when the problem is the contract's data, not this ship
       if (!lines) reason = 'Cargo amounts or stops are unclear. Edit the contract to complete them.';
       else if (lines.some((l) => !input.hasPosition(l.from) || !input.hasPosition(l.to))) reason = 'A location is not matched, so its distance is unknown.';
-      else if (!(capacity > 0)) reason = ship.name + ' has no cargo hold.';
+      else if (!(capacity > 0) && !lines.every((l) => l.package)) reason = ship.name + ' has no cargo hold.';
       else if (lines.some((l) => l.qty > capacity)) reason = 'Too big for ' + ship.name + ': one load is ' + Math.max(...lines.map((l) => l.qty)) + ' SCU, the hold is ' + capacity + ' SCU.';
-      else if (contract.containerSize && ship.maxContainerSCU != null && contract.containerSize > ship.maxContainerSCU) {
+      else if (!lines.every((l) => l.package) && contract.containerSize && ship.maxContainerSCU != null && contract.containerSize > ship.maxContainerSCU) {
         reason = 'Uses ' + contract.containerSize + ' SCU containers. ' + ship.name + ' takes up to ' + ship.maxContainerSCU + ' SCU.';
       } else if (contract.requiresExternalCargo && !ship.externalCargo) reason = ship.name + ' cannot carry external cargo.';
       else if (ship.externalOnly && input.hasExternalFreight) {
@@ -228,6 +229,19 @@
       return { set, lines, route, quantumMinutes: quantum, stopMinutes: stopTime, minutes, value, rate: value / Math.max(1, minutes) };
     }
 
+    // Whether a plan's cargo can be laid out so nothing is ever in the way of
+    // loading or unloading (input.loadCheck, from the hold layout). Checked only
+    // for plans about to be chosen, and remembered, because a layout takes a moment.
+    const loadChecked = new Map();
+    function loadOk(plan) {
+      if (!plan || typeof input.loadCheck !== 'function') return true;
+      if (plan.lines.every((l) => l.package)) return true;
+      const key = plan.set.map((u) => u.contract.id).sort().join('|');
+      if (!loadChecked.has(key)) loadChecked.set(key, !!input.loadCheck(ship, { lines: plan.lines, steps: plan.route.steps }));
+      return loadChecked.get(key);
+    }
+    const NO_CLEAN_LOAD = 'Does not fit with the others without moving cargo mid-route.';
+
     const mandatory = usable.filter((u) => mandatoryIDs.has(u.contract.id));
     const offers = usable.filter((u) => !mandatoryIDs.has(u.contract.id));
     const room = Math.max(0, (input.maxContracts || 10) - mandatory.length);
@@ -243,7 +257,7 @@
           const picked = offers.filter((_, i) => mask & (1 << i));
           if (picked.length > room) continue;
           const candidate = evaluate(mandatory.concat(picked));
-          if (candidate && better(candidate, top)) top = candidate;
+          if (candidate && better(candidate, top) && loadOk(candidate)) top = candidate;
         }
         return top;
       }
@@ -254,13 +268,27 @@
         for (const offer of offers) {
           if (chosen.includes(offer) || chosen.length >= room) continue;
           const candidate = evaluate(mandatory.concat(chosen, [offer]));
-          if (candidate && (!step || better(candidate, step.plan))) step = { plan: candidate, offer };
+          if (candidate && (!step || better(candidate, step.plan)) && loadOk(candidate)) step = { plan: candidate, offer };
         }
         if (!step || (top && !better(step.plan, top))) break;
         top = step.plan;
         chosen = chosen.concat([step.offer]);
       }
       return top;
+    }
+
+    // Accepted jobs that cannot be loaded cleanly together: this ship is not an
+    // option, and the job to abandon is named when dropping one would fix it.
+    if (mandatoryPlan && !loadOk(mandatoryPlan)) {
+      const byValue = mandatory.slice().sort((a, b) => (a.contract.credits || 0) - (b.contract.credits || 0));
+      const fix = byValue.find((u) => {
+        const rest = mandatory.filter((m) => m !== u);
+        return !rest.length || loadOk(evaluate(rest));
+      });
+      const name = (c) => c.title || c.cargoName || 'a job';
+      const reason = 'Your accepted jobs cannot all be loaded in the ' + ship.name + ' without moving cargo mid-route. ' +
+        (fix ? 'Abandon ' + name(fix.contract) + ' and the rest fit.' : 'Abandon one or more of them.');
+      return { ship, ok: false, reason, abandonID: fix ? fix.contract.id : null, skipped };
     }
 
     // Pass 1: the best rate available. Pass 2: the set worth taking at this pickiness.
@@ -284,7 +312,8 @@
       if (inPlan.has(offer.contract.id)) continue;
       const withIt = best.set.length - mandatory.length >= room ? null : evaluate(best.set.concat([offer]));
       let reason;
-      if (!withIt) {
+      if (withIt && !loadOk(withIt)) reason = NO_CLEAN_LOAD;
+      else if (!withIt) {
         reason = best.set.length - mandatory.length >= room ? 'Contract limit reached.'
           : best.lines.length + offer.lines.length > MAX_LOADS ? 'Too many loads to route together: the planner handles up to ' + MAX_LOADS + ' at once.'
           : 'No room in the hold alongside the others on any route.';

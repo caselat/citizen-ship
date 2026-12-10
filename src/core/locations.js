@@ -26,7 +26,9 @@
       .trim()
       .split(' ')
       .filter(Boolean)
-      .map((word) => word.replace(/5/g, 's').replace(/0/g, 'o').replace(/1/g, 'l'));
+      // Digits and the letters readers confuse them with count as the same, on both sides of a
+      // comparison: 5/s, 0/o, 1/l, and 8/b ("ArealB" for "Area18", a real read on 29 Nov 2026).
+      .map((word) => word.replace(/5/g, 's').replace(/0/g, 'o').replace(/1/g, 'l').replace(/8/g, 'b'));
   }
 
   // Tidy-up used when no location list is available: trims punctuation.
@@ -35,6 +37,19 @@
   }
 
   // Edit distance, capped: returns true when a and b differ by at most one edit.
+  // Short words get no free misread letter ("hdms" would take "hums"), only a letter the reader is
+  // known to mistake for another: "HOMS-Thedus" for HDMS-Thedus (6 Dec 2026).
+  const LOOK_ALIKE = new Set(['do', 'od', 'o0', '0o', 'd0', '0d', 'il', 'li', 'i1', '1i', 'l1', '1l', 's5', '5s', 'b8', '8b', 'g6', '6g', 'z2', '2z', 'uv', 'vu', 'mn', 'nm']);
+  function oneLookAlike(a, b) {
+    if (a.length !== b.length || a.length < 3) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue;
+      if (++diff > 1 || !LOOK_ALIKE.has(a[i] + b[i])) return false;
+    }
+    return diff === 1;
+  }
+
   function withinOneEdit(a, b) {
     if (a === b) return true;
     if (Math.abs(a.length - b.length) > 1) return false;
@@ -113,6 +128,22 @@
       return { location: contained[0].p.location, how: 'exact' };
     }
 
+    // 1a. A region, not a place: contracts send you to "a wreck site in the Keeger Belt" or "a location in
+    //    the Glaciem Ring". The spot is random, so a known place inside the region stands in for it.
+    const region = regionStandIn(words, prepared);
+    if (region) return region;
+
+    // 1b. A city spaceport. Contracts name it ("NB Int. Spaceport on microTech"), but the location list has
+    //     only the city ("New Babbage"). Read as: the one landing zone on the planet or moon the text names.
+    const port = words.indexOf('spaceport');
+    if (port >= 0) {
+      const named = prepared.filter((p) => ['planet', 'moon'].includes(String(p.location.type || '').toLowerCase()) && indexOfRun(words, p.words) > port);
+      if (named.length === 1) {
+        const zones = prepared.filter((p) => p.location.parentID === named[0].location.id && String(p.location.type || '').toLowerCase().replace(/[^a-z]/g, '') === 'landingzone');
+        if (zones.length === 1) return { location: zones[0].location, how: 'spaceport' };
+      }
+    }
+
     // 2. Most of the real name's words appear, allowing one misread letter
     //    per word ("Ounlow" for "Dunlow") and any word order.
     let best = [];
@@ -121,7 +152,7 @@
       if (p.words.length < 2) continue;
       let shared = 0;
       for (const w of p.words) {
-        if (words.some((t) => t === w || (w.length >= 5 && withinOneEdit(t, w)))) shared++;
+        if (words.some((t) => t === w || (w.length >= 5 && withinOneEdit(t, w)) || oneLookAlike(t, w))) shared++;
       }
       const score = shared / p.words.length;
       if (shared < 2 || score < 0.75) continue;
@@ -164,6 +195,22 @@
         if (ranked.length && ranked[0].shared > 0 && (ranked.length === 1 || ranked[0].shared > ranked[1].shared)) return { location: ranked[0].p.location, how: 'cut-off' };
       }
       return matchLocation(hint, locations);
+    }
+    return null;
+  }
+
+  // Region -> the place that stands in for it, first one found in the location list.
+  const REGIONS = [
+    { name: 'Keeger Belt', words: ['keeger', 'belt'], standIns: ["People's Service Station Alpha", "People's Service Station Lambda"] },
+    { name: 'Glaciem Ring', words: ['glaciem', 'ring'], standIns: ['levski', 'delamar'] },
+  ];
+  function regionStandIn(words, prepared) {
+    for (const r of REGIONS) {
+      if (indexOfRun(words, r.words) < 0) continue;
+      for (const want of r.standIns) {
+        const p = prepared.find((x) => x.words.join(' ') === tokens(want).join(' '));
+        if (p) return { location: p.location, how: 'region', region: r.name };
+      }
     }
     return null;
   }
@@ -315,7 +362,27 @@
     return tidy(top.length ? top : (locations || []).filter((l) => !isCelestial(l))).map((l) => l.name);
   }
 
-  const api = { tokens, cleanName, matchLocation, sameNameChoice, distanceBetween, systemsOf, placesIn, outpostsOf, pickerPath, stopNames };
+  // Jump connections the game has but the downloaded list may lack. Nyx and
+  // Stanton are joined directly (a placeholder since 4.4.0): on the Nyx side the
+  // gate is still named for Castra, and on the Stanton side it reuses the Magnus
+  // gate (starcitizen.tools, Stanton - Nyx jump point). Added only when both ends
+  // are in the location list and the two systems are not already joined.
+  const KNOWN_JUMPS = [{ from: ['nyx', 'Nyx - Castra Jump Point'], to: ['stanton', 'Stanton - Magnus Jump Point'] }];
+  function withKnownJumps(jumps, locations) {
+    const list = (jumps || []).slice();
+    const sysOf = (s) => String(s || '').toLowerCase();
+    const joined = (a, b) => list.some((j) => (sysOf(j.entrySystem) === a && sysOf(j.exitSystem) === b) || (sysOf(j.entrySystem) === b && sysOf(j.exitSystem) === a));
+    for (const k of KNOWN_JUMPS) {
+      if (joined(k.from[0], k.to[0])) continue;
+      const find = ([system, name]) => (locations || []).find((l) => sysOf(l.system) === system && l.name === name && typeof l.x === 'number');
+      const a = find(k.from);
+      const b = find(k.to);
+      if (a && b) list.push({ entryID: a.id, exitID: b.id, entrySystem: k.from[0], exitSystem: k.to[0], sizeClass: 'L', added: true });
+    }
+    return list;
+  }
+
+  const api = { tokens, cleanName, matchLocation, sameNameChoice, distanceBetween, systemsOf, placesIn, outpostsOf, pickerPath, stopNames, withKnownJumps };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.locations = api;

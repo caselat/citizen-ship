@@ -1,0 +1,55 @@
+{
+  "manufacturer": "Crusader",
+  "name": "Mercury Star Runner",
+  "searchAliases": [
+    "MSR"
+  ],
+  "official": {
+    "capacity": 114,
+    "groups": [
+      {
+        "x": 0,
+        "z": 0,
+        "grids": [
+          {
+            "x": 2,
+            "y": 0,
+            "z": 0,
+            "width": 6,
+            "height": 3,
+            "length": 6
+          },
+          {
+            "x": 0,
+            "y": 0,
+            "z": 0,
+            "width": 1,
+            "height": 2,
+            "length": 3
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "value": "Mercury Star Runner",
+        "x": 50,
+        "z": -20,
+        "fontSize": 5
+      },
+      {
+        "value": "${scu}",
+        "x": 50,
+        "z": -27,
+        "fontSize": 5
+      },
+      {
+        "value": "Shielded",
+        "x": -5,
+        "z": 15,
+        "rotation": 270,
+        "fontSize": 3
+      }
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "manufacturer": "Drake",
+  "name": "Cutlass Black",
+  "searchAliases": [
+    "Cutty"
+  ],
+  "official": {
+    "capacity": 46,
+    "groups": [
+      {
+        "x": 0,
+        "z": 0,
+        "grids": [
+          {
+            "x": 1.5,
+            "y": 0,
+            "z": 0,
+            "width": 1,
+            "height": 2,
+            "length": 3
+          },
+          {
+            "x": 0,
+            "y": 0,
+            "z": 4,
+            "width": 4,
+            "height": 2,
+            "length": 5
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "value": "Cutlass Black",
+        "x": 20,
+        "z": -20,
+        "fontSize": 5
+      },
+      {
+        "value": "${scu}",
+        "x": 20,
+        "z": -27,
+        "fontSize": 5
+      }
+    ]
+  }
+}
