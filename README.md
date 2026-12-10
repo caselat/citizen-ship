@@ -1,6 +1,6 @@
 # Citizen Ship
 
-Formerly "Hauler Copilot". Hauling is the first role. Mining, salvage and combat are planned as further roles.
+Hauling is the first role. Mining, salvage and combat are planned as further roles.
 
 An unofficial fan project. Not affiliated with Cloud Imperium Games.
 
