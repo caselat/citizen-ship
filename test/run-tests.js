@@ -2094,4 +2094,21 @@ test('A short code misread by one look-alike letter still finds the place: HOMS-
   assert.strictEqual(name('HUMS-Thedus on Hurston') === 'HDMS-Edmond', false);
 });
 
+test('A spaceport named alone is its city: Teasa Spaceport is Lorville', () => {
+  const L = require('../src/core/locations.js');
+  const places = [
+    { id: 'hu', name: 'Hurston', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'lv', name: 'Lorville', type: 'LandingZone', system: 'Stanton', parentID: 'hu' },
+    { id: 'cr', name: 'Crusader', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'or', name: 'Orison', type: 'LandingZone', system: 'Stanton', parentID: 'cr' },
+    { id: 'ar', name: 'ArcCorp', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'a18', name: 'Area18', type: 'LandingZone', system: 'Stanton', parentID: 'ar' },
+  ];
+  const name = (t) => { const m = L.matchLocation(t, places); return m ? m.location.name : null; };
+  assert.strictEqual(name('Teasa Spaceport'), 'Lorville');
+  assert.strictEqual(name('Collect from Teasa Spaceport'), 'Lorville');
+  assert.strictEqual(name('August Dunlow Spaceport'), 'Orison');
+  assert.strictEqual(name('Riker Memorial Spaceport'), 'Area18');
+});
+
 console.log('\n' + passed + ' passed');

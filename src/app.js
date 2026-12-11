@@ -2155,8 +2155,14 @@
   // moon. Built once per form and shared by every location list in it.
   function placeOptions() {
     const ids = new Set();
+    const byLabel = new Map(), labelOf = new Map(); // the typeable list: "Lorville, Hurston, Stanton" to its id
     const group = (label, list) => {
-      list.forEach((l) => ids.add(l.id));
+      list.forEach((l) => {
+        ids.add(l.id);
+        let text = l.name + ', ' + label.replace(/, stations$/, '');
+        if (byLabel.has(text)) text += ' (' + l.id.slice(0, 4) + ')';
+        byLabel.set(text, l.id); labelOf.set(l.id, text);
+      });
       return list.length ? '<optgroup label="' + esc(label) + '">' + list.map((l) => '<option value="' + esc(l.id) + '">' + esc(l.name) + '</option>').join('') + '</optgroup>' : '';
     };
     const html = locations.systemsOf(state.locations).map((system) => {
@@ -2165,7 +2171,8 @@
       return group(name + ', stations', places.stations) +
         places.bodies.map((body) => group(name + ', ' + body.name, locations.outpostsOf(body.id, state.locations))).join('') + group(name, places.flat);
     }).join('');
-    return { html, ids };
+    const datalist = '<datalist id="draft-places">' + [...byLabel.keys()].map((t) => '<option value="' + esc(t) + '"></option>').join('') + '</datalist>';
+    return { html, ids, byLabel, labelOf, datalist };
   }
 
   // The status of one location cell: known, a guess to check, or still to choose.
@@ -2184,15 +2191,18 @@
     if (strict && !ui.draft.places) ui.draft.places = placeOptions();
     const cargoList = ui.draft.cargoNames || [];
     return (
+      (strict ? ui.draft.places.datalist : '') +
       '<table class="sheet"><thead><tr><th style="width:21%">Cargo</th><th style="width:9%">SCU</th><th>Pick up</th><th>Drop off</th><th style="width:34px"></th></tr></thead><tbody>' +
       rows.map((r, i) => {
         const cell = (field) => {
           const label = (field === 'from' ? 'Pick up' : 'Drop off') + ', row ' + (i + 1);
           const id = r[field + 'ID'] || '';
           // Known locations only. Free text is offered only before the first sync, when there is no list to choose from.
+          // Type to search: the list narrows as you type. Leaving the box picks the place.
+          const shown = id ? (ui.draft.places.labelOf.get(id) || r[field]) : '';
           const control = strict
-            ? '<select data-row="' + i + '" data-field="' + field + 'ID" data-value="' + esc(id) + '" aria-label="' + label + '"><option value="">' + (!id && cellStatus(r, field) === 'region' ? esc(r[field]) + ' (an area)' : 'Choose a location') + '</option>' +
-              (id && !ui.draft.places.ids.has(id) ? '<option value="' + esc(id) + '">' + esc(r[field]) + '</option>' : '') + ui.draft.places.html + '</select>'
+            ? '<input type="text" list="draft-places" autocomplete="off" data-row="' + i + '" data-field="' + field + 'ID" value="' + esc(shown) + '" placeholder="' +
+              esc(!id && cellStatus(r, field) === 'region' ? r[field] + ' (an area)' : 'Type a location') + '" aria-label="' + label + '">'
             : '<input type="text" data-row="' + i + '" data-field="' + field + '" value="' + esc(r[field]) + '" aria-label="' + label + '">';
           return '<td>' + control + '<div class="note" id="note-' + field + '-' + i + '">' + (strict ? rowNote(cellStatus(r, field), r[field + 'Was'] || (id ? '' : r[field])) : '') + '</div></td>';
         };
@@ -2215,6 +2225,11 @@
   function showRows() {
     $('#draft-rows').innerHTML = rowsHTML();
     document.querySelectorAll('#draft-rows select[data-value]').forEach((el) => { el.value = el.dataset.value; });
+    // Clicking a place box clears it so the whole list shows; leaving it empty puts the old place back.
+    document.querySelectorAll('#draft-rows input[list="draft-places"]').forEach((el) => {
+      el.addEventListener('focus', () => { el.dataset.was = el.value; el.value = ''; });
+      el.addEventListener('blur', () => { if (!el.value.trim() && el.dataset.was) el.value = el.dataset.was; });
+    });
   }
 
   // Warnings the rows already answer are not repeated above them.
@@ -2260,15 +2275,23 @@
     const row = ui.draft.rows[Number(el.dataset.row)];
     const field = el.dataset.field;
     if (!row) return;
-    row[field] = el.value;
+    if (field !== 'fromID' && field !== 'toID') row[field] = el.value;
     if (field === 'qty') {
       const total = ui.draft.rows.reduce((sum, r) => sum + (parseInt(digits(r.qty), 10) || 0), 0);
       $('#draft-total').textContent = fmt(total) + ' SCU in total';
     }
     if (field === 'fromID' || field === 'toID') {
-      // A location was chosen from the list: it is known, whatever was read before.
+      // A location typed or picked from the list: it is known, whatever was read before.
       const name = field.slice(0, -2);
-      const loc = state.locations.find((l) => l.id === el.value);
+      const text = el.value.trim();
+      if (!finished) return; // still typing: the place is settled on leaving the box
+      if (!text && el.dataset.was) { el.value = el.dataset.was; return; } // left empty: keep the place it had
+      let id = ui.draft.places && ui.draft.places.byLabel.get(text);
+      if (!id && text) { const m = locations.matchLocation(text, state.locations); if (m && m.location && m.how !== 'region') id = m.location.id; }
+      row[field] = id || '';
+      if (id && ui.draft.places) el.value = ui.draft.places.labelOf.get(id) || el.value;
+      if (!id && text) { row[name] = text; $('#note-' + name + '-' + el.dataset.row).innerHTML = rowNote(cellStatus(row, name), text); return; }
+      const loc = state.locations.find((l) => l.id === row[field]);
       row[name] = loc ? loc.name : '';
       row[name + 'Was'] = '';
       $('#note-' + name + '-' + el.dataset.row).innerHTML = rowNote(cellStatus(row, name), '');

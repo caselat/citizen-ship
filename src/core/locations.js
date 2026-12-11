@@ -37,6 +37,17 @@
   }
 
   // Edit distance, capped: returns true when a and b differ by at most one edit.
+  // City spaceports by the names contracts use, and the city each belongs to.
+  const SPACEPORTS = [
+    [['teasa'], 'lorville'],
+    [['riker', 'memorial'], 'area18'],
+    [['riker'], 'area18'],
+    [['august', 'dunlow'], 'orison'],
+    [['dunlow'], 'orison'],
+    [['new', 'babbage', 'interstellar'], 'new babbage'],
+    [['nb', 'int'], 'new babbage'],
+  ];
+
   // Short words get no free misread letter ("hdms" would take "hums"), only a letter the reader is
   // known to mistake for another: "HOMS-Thedus" for HDMS-Thedus (6 Dec 2026).
   const LOOK_ALIKE = new Set(['do', 'od', 'o0', '0o', 'd0', '0d', 'il', 'li', 'i1', '1i', 'l1', '1l', 's5', '5s', 'b8', '8b', 'g6', '6g', 'z2', '2z', 'uv', 'vu', 'mn', 'nm']);
@@ -132,6 +143,14 @@
     //    the Glaciem Ring". The spot is random, so a known place inside the region stands in for it.
     const region = regionStandIn(words, prepared);
     if (region) return region;
+
+    // 1a2. A city spaceport by its own name, with no planet after it ("Collect from Teasa Spaceport",
+    //     11 Dec 2026). The location list has only the cities.
+    for (const [port, city] of words.includes('spaceport') ? SPACEPORTS : []) {
+      if (indexOfRun(words, port) < 0) continue;
+      const found = prepared.find((p) => p.words.join('') === tokens(city).join('') && String(p.location.type || '').toLowerCase().replace(/[^a-z]/g, '') === 'landingzone');
+      if (found) return { location: found.location, how: 'spaceport' };
+    }
 
     // 1b. A city spaceport. Contracts name it ("NB Int. Spaceport on microTech"), but the location list has
     //     only the city ("New Babbage"). Read as: the one landing zone on the planet or moon the text names.
