@@ -2453,9 +2453,22 @@
 
   // ---- Ship sync ------------------------------------------------------------------
 
+  // The wiki's largest box can be too small: it gives the Gatac Railen 16 SCU, yet a 24 SCU box
+  // goes on (10 Dec 2026), and the cargo grid sources give it 32. Where the grid sources know a
+  // larger box than the wiki, the larger one is used.
+  function widenBoxSizes(ships) {
+    for (const ship of ships || []) {
+      const record = cargoGrids.findGrid(ship.name, null, ship.cargoCapacity);
+      const sizes = record && Array.isArray(record.sizes) ? record.sizes : [];
+      const most = sizes.length ? Math.max(...sizes) : null;
+      if (most && (ship.maxContainerSCU == null || most > ship.maxContainerSCU)) ship.maxContainerSCU = most;
+    }
+  }
+
   function applyVehicles(vehicles) {
     const merged = catalogue.mergeCatalogue(state.ships, vehicles, state.ownedShipIDs, {});
     state.ships = merged.ships;
+    widenBoxSizes(state.ships);
     state.newShipIDs = merged.newIDs;
     state.catalogueVersion = merged.version;
     state.lastSync = new Date().toISOString();
@@ -3040,6 +3053,7 @@
       state.minutesHangarStop = saved.minutesPerStop;
     }
     if (api.platform) document.documentElement.dataset.platform = api.platform;
+    widenBoxSizes(state.ships);
     if (state.locations.length) rematchStations();
     pruneStations();
     render();
