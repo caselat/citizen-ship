@@ -750,3 +750,11 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .box-secs { margin-right: 14px; white-space: nowrap; }
 .box-secs input { width: 4em; padding: 1px 4px; margin-left: 4px; }
 .trade-runs col.c-n { width: 7.5%; }
+
+/* What you really got, and what could fill the room a short buy left */
+.got { margin: 2px 0 4px 26px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.got input { width: 6em; height: 28px; box-sizing: border-box; padding: 0 6px; font-size: 13px; }
+.got input.wide { width: 8em; }
+.fill { margin: 4px 0 6px 26px; padding: 8px 10px; border: 1px dashed rgba(127,127,127,.5); display: grid; gap: 6px; }
+.fill-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.fill-row > span { min-width: 0; }
