@@ -1640,7 +1640,7 @@ test('Game.log: location codes become names the location list can match', () => 
     Stanton1a_HurdynMining_HDMSLathan: { text: 'HDMS Lathan', system: 'Stanton' },
     Nyx_TSG_QVExtractionStation_013: { text: 'QV Extraction Station', system: 'Nyx' },
   };
-  for (const [code, want] of Object.entries(cases)) assert.deepStrictEqual(gamelog.placeFromCode(code), want, code);
+  for (const [code, want] of Object.entries(cases)) { const got = gamelog.placeFromCode(code); if (got) delete got.hint; assert.deepStrictEqual(got, want, code); }
 });
 
 test('Game.log: a place is matched only when it is certain, in its own system first', () => {
@@ -2190,6 +2190,17 @@ test('Trade boxes: biggest size the ship takes, and loading time counts', () => 
   assert.strictEqual(T.bestRuns(base)[0].commodity, 'Tiny');
   assert.strictEqual(T.bestRuns(Object.assign({}, base, { boxSeconds: 12 }))[0].commodity, 'Big');
   assert.strictEqual(T.bestRuns(Object.assign({}, base, { sortBy: 'boxes' }))[0].commodity, 'Big');
+});
+
+test('Game.log: an outpost code finds its full name (Cantwell, Kaltag)', () => {
+  const gl = require('../src/core/gamelog.js'); const lc = require('../src/core/locations.js');
+  const list = [
+    { id: 'a', name: 'Rayari Cantwell Research Outpost', type: 'Outpost', system: 'stanton' },
+    { id: 'b', name: 'Rayari Kaltag Research Outpost', type: 'Outpost', system: 'stanton' },
+    { id: 'c', name: 'Port Tressler', type: 'Manmade', system: 'stanton' },
+  ];
+  assert.strictEqual(gl.matchPlace(gl.placeFromCode('Stanton4b_RayariHydro_Cantwell'), list, lc).id, 'a');
+  assert.strictEqual(gl.matchPlace(gl.placeFromCode('Stanton4a_RayariHydro_Kaltag'), list, lc).id, 'b');
 });
 
 console.log('\n' + passed + ' passed');

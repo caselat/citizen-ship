@@ -122,7 +122,9 @@
       .replace(/(\D)(\d{2,})$/, '$1 $2')
       .trim();
     if (!words || SYSTEM_WORD.test(words) && parts.length === 1) return null;
-    return { text: words, system };
+    // The parts between the system and the place ("RayariHydro") often hold the rest of its name.
+    const hint = parts.slice(0, -1).filter((part) => !SYSTEM_WORD.test(part)).join(' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+    return hint ? { text: words, system, hint } : { text: words, system };
   }
 
   // Hauling, courier and delivery work, from the game's own names for a contract. Seen in real logs:
@@ -255,7 +257,16 @@
     if (starts.length === 1) return starts[0];
     if (starts.length > 1) return null;
     const match = locationsApi.matchLocation(place.text, pool);
-    return match && match.how === 'exact' ? match.location : null;
+    if (match && match.how === 'exact') return match.location;
+    // 4. the only name holding the words whole ("Cantwell" -> "Rayari Cantwell Research Outpost"),
+    //    with the code's other parts ("Rayari Hydro") used to choose between several.
+    const has = (l, w) => (' ' + locationsApi.tokens(l.name).join(' ') + ' ').includes(' ' + w + ' ');
+    let holds = words.length >= 4 ? named.filter((l) => has(l, words)) : [];
+    if (holds.length > 1) {
+      const hints = locationsApi.tokens(place.hint || '').filter((w) => w.length >= 3);
+      holds = holds.filter((l) => hints.some((w) => has(l, w)));
+    }
+    return holds.length === 1 ? holds[0] : null;
   }
 
   // Courier and package jobs: a box or item, not SCU cargo.

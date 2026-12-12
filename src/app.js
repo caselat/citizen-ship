@@ -730,6 +730,8 @@
     const changed = state.currentLocationID !== id || state.hereFrom !== 'log';
     state.currentLocationID = id;
     state.hereFrom = 'log';
+    // The game has seen you somewhere new, so the Trade tab follows the game again.
+    if (changed) state.tradeUseHere = true;
     confirmHere();
     return changed;
   }
@@ -2370,7 +2372,7 @@
       '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
       // Where you start: where the game says you are, or a place you type.
       '<div class="field"><span class="muted small">I am at</span><div class="row tight">' +
-        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '"' + (useHere ? ' disabled title="From the game. Turn off Game to type a place."' : '') + '>' + fromList +
+        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList +
         '<button class="btn small-btn toggle' + (useHere ? ' on' : '') + '" data-action="trade-use-here"' + (hereID ? ' title="Use where the game says you are"' : ' disabled title="Where you are is not known yet"') + '>Game</button></div></div>' +
       '<div class="field"><span class="muted small">Runs starting</span><div class="seg">' +
         [['here', 'Here'], ['near', 'Near me'], ['anywhere', 'Anywhere']].map(([id, label]) => '<button class="btn small-btn toggle' + ((state.tradeScope || 'near') === id ? ' on' : '') + '" data-action="trade-scope" data-id="' + id + '">' + label + '</button>').join('') + '</div></div>' +
@@ -3235,6 +3237,9 @@
       const text = el.value.trim();
       const loc = state.locations.find((l) => tradePlaceLabel(l) === text) || (text ? (locations.matchLocation(text, state.locations) || {}).location : null);
       state.tradeFromID = loc ? loc.id : '';
+      // A place you type wins over the game until the game sees you somewhere new.
+      if (loc) state.tradeUseHere = false;
+      ui.tradeCache = null;
       save(); render();
       return;
     }
