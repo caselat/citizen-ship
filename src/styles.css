@@ -734,3 +734,8 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .resell > .row.tight { align-items: flex-start; }
 .resell-item.on, .resell-item.on:hover { background: var(--text); color: var(--ground); opacity: 1; }
 .resell-item.on .muted { color: inherit; }
+
+.trade-runs td.many { color: var(--sys-risky); font-weight: 600; }
+.box-secs { margin-right: 14px; white-space: nowrap; }
+.box-secs input { width: 4em; padding: 1px 4px; margin-left: 4px; }
+.trade-runs col.c-n { width: 7.5%; }

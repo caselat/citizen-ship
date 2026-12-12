@@ -2175,4 +2175,21 @@ test('Trade "Here": only runs and chains that buy where you are', () => {
   assert.deepStrictEqual(here.map((r) => r.buy.loc.id), ['S3']);
 });
 
+test('Trade boxes: biggest size the ship takes, and loading time counts', () => {
+  const T = require('../src/core/trade.js');
+  assert.deepStrictEqual(T.boxesFor(100, [1, 2, 4, 8, 16, 32], 16), { size: 16, count: 7 });
+  assert.deepStrictEqual(T.boxesFor(100, [1, 2], 32), { size: 2, count: 50 });
+  assert.deepStrictEqual(T.boxesFor(64, [], 32), { size: 32, count: 2 });
+  const now = 1800000000;
+  const row = (c, t, buy, sell, sizes) => ({ id_commodity: c.length, id_terminal: t, commodity_name: c, price_buy: buy || 0, price_sell: sell || 0, scu_buy: 1000, scu_sell: 1000, container_sizes: sizes || '', date_modified: now });
+  const prices = T.trimPrices([row('Tiny', 1, 10, 0, '1'), row('Tiny', 2, 0, 21), row('Big', 1, 10, 0, '32'), row('Big', 2, 0, 20)]);
+  const terminals = T.trimTerminals([1, 2].map((id) => ({ id, name: 'T' + id, type: 'commodity', star_system_name: 'Stanton', space_station_name: 'S' + id, is_available: 1, is_available_live: 1 })));
+  const places = T.placeTerminals(terminals, (text) => ({ id: text.slice(0, 2), system: 'stanton' }));
+  const base = { offers: T.offers(prices, terminals, places, { now }), budget: 1e6, cargo: 320, maxBox: 32, fromID: 'S1', minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 5, sortBy: 'rate' };
+  // Without handling time Tiny pays a little more; 320 one-SCU boxes at 12 s each sinks it.
+  assert.strictEqual(T.bestRuns(base)[0].commodity, 'Tiny');
+  assert.strictEqual(T.bestRuns(Object.assign({}, base, { boxSeconds: 12 }))[0].commodity, 'Big');
+  assert.strictEqual(T.bestRuns(Object.assign({}, base, { sortBy: 'boxes' }))[0].commodity, 'Big');
+});
+
 console.log('\n' + passed + ' passed');

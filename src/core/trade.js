@@ -79,6 +79,15 @@
     return byCommodity;
   }
 
+  // The boxes a load comes in: the biggest size the terminal sells that the ship takes
+  // (or the ship's largest, when the terminal does not say). { size, count }
+  function boxesFor(units, sizes, shipMax) {
+    const max = shipMax > 0 ? shipMax : 32;
+    const fits = (sizes || []).filter((n) => n <= max);
+    const size = fits.length ? Math.max(...fits) : sizes && sizes.length ? Math.min(...sizes) : max;
+    return { size, count: Math.ceil(Math.max(0, units) / size) };
+  }
+
   // The best buy-here-sell-there runs.
   // input: { offers (from offers()), budget, cargo (SCU), maxBox (ship's largest box, or null),
   //          fromID (start location id, or null), minutes(fromLocID, toLocID) -> minutes or null,
@@ -106,13 +115,15 @@
           if (units <= 0) continue;
           const leg = input.minutes(buy.loc.id, sell.loc.id);
           if (leg == null) continue;
-          const minutes = toBuy + leg + stop * 2;
+          const boxes = boxesFor(units, buy.sizes, input.maxBox);
+          const handling = boxes.count * (input.boxSeconds || 0) / 60; // loading each box by hand
+          const minutes = toBuy + leg + stop * 2 + handling;
           const profit = units * (sell.price - buy.price);
-          runs.push({ commodity: c.name, buy, sell, units, cost: units * buy.price, profit, margin: sell.price - buy.price, minutes, rate: profit / Math.max(1, minutes) });
+          runs.push({ commodity: c.name, buy, sell, units, cost: units * buy.price, profit, margin: sell.price - buy.price, minutes, rate: profit / Math.max(1, minutes), boxes });
         }
       }
     }
-    const key = input.sortBy === 'profit' ? (r) => r.profit : (r) => r.rate;
+    const key = input.sortBy === 'profit' ? (r) => r.profit : input.sortBy === 'boxes' ? (r) => -r.boxes.count + r.rate / 1e9 : (r) => r.rate;
     runs.sort((a, b) => key(b) - key(a));
     // One run per commodity, so the list is not ten versions of the same trade.
     const seen = new Set();
@@ -151,7 +162,9 @@
           const leg = input.minutes(buy.loc.id, sell.loc.id);
           if (leg == null) continue;
           const profit = units * (sell.price - buy.price);
-          out.push({ commodity: c.name, buy, sell, units, cost: units * buy.price, profit, leg, score: profit / Math.max(1, leg + stop) });
+          const boxes = boxesFor(units, buy.sizes, input.maxBox);
+          const handling = boxes.count * (input.boxSeconds || 0) / 60;
+          out.push({ commodity: c.name, buy, sell, units, cost: units * buy.price, profit, leg: leg + handling, boxes, score: profit / Math.max(1, leg + handling + stop) });
         }
       }
       out.sort((a, b) => b.score - a.score);
@@ -178,8 +191,8 @@
       next.sort((a, b) => b.profit / b.minutes - a.profit / a.minutes);
       beam = next.slice(0, 80);
     }
-    done.forEach((c) => { c.rate = c.profit / Math.max(1, c.minutes); });
-    const key = input.sortBy === 'profit' ? (c) => c.profit : (c) => c.rate;
+    done.forEach((c) => { c.rate = c.profit / Math.max(1, c.minutes); c.boxes = c.hops.reduce((n, h) => n + h.boxes.count, 0); });
+    const key = input.sortBy === 'profit' ? (c) => c.profit : input.sortBy === 'boxes' ? (c) => -c.boxes + c.rate / 1e9 : (c) => c.rate;
     done.sort((a, b) => key(b) - key(a));
     // Different first stops, so the list is not one chain with small changes.
     const seen = new Set();
@@ -209,7 +222,7 @@
     return d + (d === 1 ? ' day ago' : ' days ago');
   }
 
-  const api = { LAWLESS, trimPrices, trimTerminals, placeTerminals, offers, bestRuns, bestChains, overview, ageText };
+  const api = { LAWLESS, trimPrices, trimTerminals, placeTerminals, offers, boxesFor, bestRuns, bestChains, overview, ageText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.trade = api;
