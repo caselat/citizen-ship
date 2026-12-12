@@ -2231,6 +2231,45 @@
     state.tradeRun = null;
   }
 
+  // Every place buying a commodity, best price per place, from the latest prices (all systems).
+  function sellPlacesFor(commodity) {
+    if (!state.trade || !ui.tradePlaces) return [];
+    const tByID = new Map(state.trade.terminals.map((t) => [t.id, t]));
+    const best = new Map();
+    for (const p of state.trade.prices) {
+      if (p.name !== commodity || !(p.sell > 0)) continue;
+      const loc = ui.tradePlaces.places.get(p.t);
+      if (!loc) continue;
+      const was = best.get(loc.id);
+      if (!was || p.sell > was.price) best.set(loc.id, { loc, price: p.sell, scu: p.demand, at: p.at, terminal: tByID.get(p.t), system: String(loc.system || '').toLowerCase() });
+    }
+    return [...best.values()];
+  }
+
+  // The other places a hop's cargo could be sold, with what each would make and how far it is.
+  function resellList(run, i) {
+    const h = run.hops[i];
+    const here = hereLocationID();
+    const ship = tradeShip();
+    const speed = ship && ship.quantumSpeed > 0 ? ship.quantumSpeed : 2e8;
+    const minsTo = (id) => { if (!here) return null; if (here === id) return 0; const d = locations.distanceBetween(here, id, state.locations, allJumps()); return d && d.distance >= 0 ? d.distance / speed / 60 + FLIGHT_MINUTES + (d.jumps || 0) * JUMP_MINUTES : null; };
+    const now = Math.floor(Date.now() / 1000);
+    const rows = sellPlacesFor(h.commodity).map((o) => {
+      const units = o.scu > 0 ? Math.min(h.units, Math.floor(o.scu)) : h.units;
+      return Object.assign(o, { units, profit: units * (o.price - h.buy.price), minutes: minsTo(o.loc.id), here: o.loc.id === here, planned: o.loc.id === h.sell.locID });
+    }).sort((a, b) => (b.here - a.here) || (b.profit - a.profit)).slice(0, 12);
+    if (!rows.length) return '<div class="muted small">No other place buying ' + esc(h.commodity) + ' in the latest prices.</div>';
+    const later = run.hops.length - 1 - i;
+    return '<div class="resell">' + (later > 0 ? '<div class="warn">Selling somewhere else ends the chain here: the ' + plural(later, 'later hop') + ' started from ' + esc(h.sell.name) + ' and would be dropped.</div>' : '') +
+      '<table class="sheet trade-runs"><colgroup><col style="width:36%"><col style="width:10%"><col style="width:17%"><col style="width:11%"><col style="width:26%"></colgroup><thead><tr><th>Place</th><th class="num">Price</th><th class="num">Profit</th><th class="num">From you</th><th></th></tr></thead><tbody>' +
+      rows.map((o) => '<tr' + (o.planned ? ' class="on"' : '') + '><td>' + tradePlace(o.loc) + (o.here ? ' <span class="here">You are here</span>' : '') + (o.planned ? ' <span class="muted small">planned</span>' : '') +
+        (o.at && now - o.at > 86400 ? ' <span class="old" title="Reported ' + trade.ageText(o.at, now) + '">old</span>' : '') + '</td>' +
+        '<td class="num">' + fmt(o.price) + '</td><td class="num"><strong>' + (o.profit >= 0 ? '+' : '') + fmt(o.profit) + '</strong>' + (o.units < h.units ? '<div class="muted small">only ' + fmt(o.units) + ' SCU wanted</div>' : '') + '</td>' +
+        '<td class="num">' + (o.minutes == null ? '' : o.here ? 'here' : scoring.formatMinutes(o.minutes)) + '</td>' +
+        '<td>' + (o.planned ? '' : '<button class="btn small-btn" data-action="trade-resell" data-id="' + i + '|' + esc(o.loc.id) + '">Sell here instead</button>') + '</td></tr>').join('') +
+      '</tbody></table></div>';
+  }
+
   function tradeRunTile() {
     const run = state.tradeRun;
     if (!run) return '';
@@ -2242,7 +2281,9 @@
     const item = { hops: liveHops(run) };
     const rows = stops.map((st, i) => '<li class="' + (i === nextStop ? 'next' : '') + '"><span class="n ' + (i === 0 ? 'pick' : i === stops.length - 1 ? 'drop' : 'both') + '">' + (i + 1) + '</span><span>' +
       tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') + guideLine(runLoc(st.loc)) +
-      st.jobs.map((j) => '<label class="trade-job' + (run.done.includes(j.key) ? ' is-done' : '') + '"><input type="checkbox" data-trade-tick="' + j.key + '"' + (run.done.includes(j.key) ? ' checked' : '') + '>' + esc(j.text) + ' <span class="muted small">' + esc(j.note) + '</span></label>').join('') + '</span></li>').join('');
+      st.jobs.map((j) => '<label class="trade-job' + (run.done.includes(j.key) ? ' is-done' : '') + '"><input type="checkbox" data-trade-tick="' + j.key + '"' + (run.done.includes(j.key) ? ' checked' : '') + '>' + esc(j.text) + ' <span class="muted small">' + esc(j.note) + '</span></label>' +
+        (j.key[0] === 's' && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Other places to sell</button>' +
+          (ui.tradeAlt === j.key ? resellList(run, Number(j.key.slice(1))) : '') : '')).join('') + '</span></li>').join('');
     return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(run.profit) + ' aUEC</h2>' +
       '<span class="muted small push">' + run.done.length + ' of ' + all.length + ' done, started ' + (mins < 1 ? 'just now' : mins + ' min ago') + ', ' + esc(run.shipName || '') + '</span>' +
       '<button class="btn small-btn" data-action="trade-end">End run</button></div>' +
@@ -2893,6 +2934,19 @@
         hops: pick.hops.map((h) => ({ commodity: h.commodity, units: h.units, cost: h.cost, profit: h.profit, buy: snapPlace(h.buy), sell: snapPlace(h.sell) })) };
       save(); window.scrollTo(0, 0); render();
     },
+    'trade-alt': (key) => { ui.tradeAlt = ui.tradeAlt === key ? '' : key; render(); },
+    'trade-resell': (id) => {
+      const run = state.tradeRun; if (!run) return;
+      const [iText, locID] = String(id).split('|'); const i = Number(iText); const h = run.hops[i];
+      const o = h && sellPlacesFor(h.commodity).find((x) => x.loc.id === locID); if (!o) return;
+      const units = o.scu > 0 ? Math.min(h.units, Math.floor(o.scu)) : h.units;
+      run.hops = run.hops.slice(0, i + 1);
+      run.hops[i] = Object.assign({}, h, { units, profit: units * (o.price - h.buy.price), sell: snapPlace(o) });
+      run.profit = run.hops.reduce((sum, x) => sum + x.profit, 0);
+      const keys = new Set(['b0'].concat(...run.hops.map((x, k) => ['s' + k, k ? 'b' + k : 'b0'])));
+      run.done = run.done.filter((k) => keys.has(k));
+      ui.tradeAlt = ''; save(); render();
+    },
     'trade-end': () => { finishTradeRun(true); save(); render(); },
     'trade-scope': (id) => { state.tradeScope = ['here', 'anywhere'].includes(id) ? id : 'near'; save(); render(); },
     'trade-all': () => { ui.tradeAll = true; render(); },
@@ -3314,6 +3368,9 @@
       state.tradeRun.done = ['b0']; render(); window.scrollTo(0, 0); await shot('X-H-run-0');
       { const k = state.locations.find((l) => l.name === 'Rayari Kaltag Research Outpost'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-kaltag'); } }
       { const k = state.locations.find((l) => l.name === 'Port Tressler'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-tressler'); } }
+      { const was = JSON.stringify(state.tradeRun); ui.tradeAlt = 's0'; render(); await shot('X-H-run-alt');
+        const btn = document.querySelector('[data-action="trade-resell"]'); if (btn) { btn.click(); await shot('X-H-run-resold'); }
+        state.tradeRun = JSON.parse(was); ui.tradeAlt = ''; render(); }
       { const k = state.locations.find((l) => l.name === 'HDMS-Thedus'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-thedus'); } }
       actions['trade-end'](); window.scrollTo(0, 0); const log = document.querySelector('.trade-runs-tile'); if (log) window.scrollTo(0, document.body.scrollHeight); await shot('X-H-run-log');
       await api.selfTestDone();
