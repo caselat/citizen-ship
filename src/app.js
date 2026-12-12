@@ -2145,12 +2145,64 @@
       (h.buy.sizes && h.buy.sizes.length ? ', boxes of ' + esc(h.buy.sizes.join(', ')) + ' SCU' : '') + (h.buy.scu > 0 ? ', ' + fmt(h.buy.scu) + ' in stock' : '') + ', reported ' + trade.ageText(h.buy.at, now) + '</span>';
     const sellText = (h) => 'Sell ' + esc(h.commodity) + ' <span class="muted small">' + fmt(h.sell.price) + ' each, ' + fmt(h.units * h.sell.price) + ' back, minus ' + fmt(h.cost) + ' cost = +' + fmt(h.profit) +
       (h.sell.scu > 0 ? ', wants up to ' + fmt(h.sell.scu) : '') + ', reported ' + trade.ageText(h.sell.at, now) + '</span>';
-    lines.push('<li><span class="n pick">1</span><span>' + tradePlace(first.loc) + '<div>' + buyText(item.hops[0]) + '</div></span></li>');
+    lines.push('<li><span class="n pick">1</span><span>' + tradePlace(first.loc) + guideLine(first.loc) + '<div>' + buyText(item.hops[0]) + '</div></span></li>');
     item.hops.forEach((h, i) => {
       const next = item.hops[i + 1];
-      lines.push('<li><span class="n ' + (next ? 'both' : 'drop') + '">' + (i + 2) + '</span><span>' + tradePlace(h.sell.loc) + '<div>' + sellText(h) + '</div>' + (next ? '<div>' + buyText(next) + '</div>' : '') + '</span></li>');
+      lines.push('<li><span class="n ' + (next ? 'both' : 'drop') + '">' + (i + 2) + '</span><span>' + tradePlace(h.sell.loc) + guideLine(h.sell.loc) + '<div>' + sellText(h) + '</div>' + (next ? '<div>' + buyText(next) + '</div>' : '') + '</span></li>');
     });
     return '<ol class="map-key trade-key">' + lines.join('') + '</ol>';
+  }
+
+  // Where a place is, in words: "Outpost on Calliope, a moon of microTech".
+  function guideOf(loc) {
+    const real = loc && state.locations.find((l) => l.id === loc.id);
+    const g = real ? locations.placeGuide(real, state.locations) : null;
+    if (g && /^Station in open space/.test(g.what)) { const near = routeMap.areaOf(real, state.locations, allJumps()); if (near) g.what = 'Station in open space, near ' + near; }
+    return g;
+  }
+  const guideLine = (loc) => { const g = guideOf(loc); return g ? '<div class="guide">' + esc(g.what) + '. ' + esc(g.course) + '.</div>' : ''; };
+
+  // The planet a stop belongs to, seen from above, with its moons and stations: the stop, or the
+  // moon it is on, is ringed. Distances are squeezed so near stations and far moons both fit.
+  function localMapSVG(loc) {
+    const real = loc && state.locations.find((l) => l.id === loc.id);
+    const g = real ? locations.placeGuide(real, state.locations) : null;
+    const planet = g && (g.planet || (g.body && /^planet$/i.test(g.body.type) ? g.body : null));
+    if (!planet) return '';
+    const W = 300, H = 230, cx = W / 2, cy = H / 2 + 6, pr = 16;
+    const kids = state.locations.filter((l) => l.parentID === planet.id && /^(moon|manmade|landingzone)/i.test(String(l.type || '')));
+    const dist = (l) => Math.hypot(l.x - planet.x, l.y - planet.y, (l.z || 0) - (planet.z || 0));
+    const surfaceD = Math.max(1, ...state.locations.filter((l) => l.parentID === planet.id && /^outpost/i.test(l.type || '')).map(dist).slice(0, 5));
+    const far = Math.max(surfaceD * 2, ...kids.map(dist));
+    const radius = (d) => (d < surfaceD * 1.6 ? pr + 16 : pr + 34 + (Math.log(d / surfaceD) / Math.log(far / surfaceD)) * (Math.min(W, H) / 2 - pr - 50));
+    const at = (l, r) => { const a = Math.atan2(l.y - planet.y, l.x - planet.x); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
+    const target = g.body && g.body.id !== planet.id ? g.body : real; // a moon outpost rings its moon
+    const marks = [];
+    const taken = [];
+    for (const k of kids.slice().sort((p, q) => (/^moon$/i.test(q.type) ? 1 : 0) - (/^moon$/i.test(p.type) ? 1 : 0) || (p.id === target.id ? -1 : 0))) {
+      const [x, y] = at(k, radius(dist(k)));
+      const on = k.id === target.id;
+      const moon = /^moon$/i.test(k.type);
+      marks.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (moon ? 6 : 3) + '" class="' + (moon ? 'lm-moon' : 'lm-st') + (on ? ' lm-on' : '') + '"/>');
+      if (moon || on) {
+        // Labels that would sit on another are moved down a line.
+        let ly = y + 4;
+        const clash = () => taken.some((t) => Math.abs(t.y - ly) < 11 && Math.abs(t.x - (x + 9)) < 70);
+        while (clash()) ly += 12;
+        if (ly > H - 4) { ly = y - 8; while (clash()) ly -= 12; } // off the bottom: stack upwards
+        taken.push({ x: x + 9, y: ly });
+        marks.push('<text x="' + (x + 9).toFixed(1) + '" y="' + ly.toFixed(1) + '" class="lm-t' + (on ? ' lm-on-t' : '') + '">' + esc(k.name) + '</text>');
+      }
+      if (on) marks.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="' + (moon ? 11 : 8) + '" class="lm-ring"/>');
+    }
+    if (target.id === real.id && real.parentID === planet.id && !kids.some((k) => k.id === real.id)) {
+      // An outpost or city on the planet itself: on its rim, on the side it sits.
+      const [x, y] = at(real, pr);
+      marks.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="7" class="lm-ring"/><text x="' + (x + 10).toFixed(1) + '" y="' + (y + 4).toFixed(1) + '" class="lm-t lm-on-t">' + esc(real.name) + '</text>');
+    }
+    return '<svg class="localmap" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(planet.name) + ' and what is around it">' +
+      '<text x="8" y="14" class="lm-h">' + esc(planet.name) + ', seen from above</text>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="' + pr + '" class="lm-planet"/>' + marks.join('') + '</svg>';
   }
 
   // A started run keeps its own copy of the hops: places by id, prices as they were.
@@ -2189,13 +2241,14 @@
     const mins = Math.round((Date.now() - run.startedAt) / 60000);
     const item = { hops: liveHops(run) };
     const rows = stops.map((st, i) => '<li class="' + (i === nextStop ? 'next' : '') + '"><span class="n ' + (i === 0 ? 'pick' : i === stops.length - 1 ? 'drop' : 'both') + '">' + (i + 1) + '</span><span>' +
-      tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') +
+      tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') + guideLine(runLoc(st.loc)) +
       st.jobs.map((j) => '<label class="trade-job' + (run.done.includes(j.key) ? ' is-done' : '') + '"><input type="checkbox" data-trade-tick="' + j.key + '"' + (run.done.includes(j.key) ? ' checked' : '') + '>' + esc(j.text) + ' <span class="muted small">' + esc(j.note) + '</span></label>').join('') + '</span></li>').join('');
     return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(run.profit) + ' aUEC</h2>' +
       '<span class="muted small push">' + run.done.length + ' of ' + all.length + ' done, started ' + (mins < 1 ? 'just now' : mins + ' min ago') + ', ' + esc(run.shipName || '') + '</span>' +
       '<button class="btn small-btn" data-action="trade-end">End run</button></div>' +
       '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' +
       '<p class="muted small">Prices as they were when you started. Tick each buy and sale as you make it.</p></div>' +
+      (nextStop >= 0 ? '<div class="trade-local">' + localMapSVG(runLoc(stops[nextStop].loc)) + '</div>' : '') +
       '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
   }
 
@@ -3259,6 +3312,9 @@
       state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; state.tradeScope = 'near'; state.tradeSystems = { stanton: true, nyx: true, pyro: true };
       ui.tradeCache = null; render(); ui.tradePick = 'c0'; render(); actions['trade-start']();
       state.tradeRun.done = ['b0']; render(); window.scrollTo(0, 0); await shot('X-H-run-0');
+      { const k = state.locations.find((l) => l.name === 'Rayari Kaltag Research Outpost'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-kaltag'); } }
+      { const k = state.locations.find((l) => l.name === 'Port Tressler'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-tressler'); } }
+      { const k = state.locations.find((l) => l.name === 'HDMS-Thedus'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-thedus'); } }
       actions['trade-end'](); window.scrollTo(0, 0); const log = document.querySelector('.trade-runs-tile'); if (log) window.scrollTo(0, document.body.scrollHeight); await shot('X-H-run-log');
       await api.selfTestDone();
       return;

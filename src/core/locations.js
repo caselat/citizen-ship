@@ -366,6 +366,38 @@
 
   // Where a location sits in the picker: { system, bodyID }. bodyID is set
   // when the place is listed under a planet or moon.
+  // How to get to a place, in words: what it is, what it is on or near, and what to set course to.
+  // { what: 'Outpost on Calliope, a moon of microTech', course: 'Set course to Calliope, then to the outpost', body (the planet or moon), planet }
+  const LAGRANGE = { HUR: 'Hurston', CRU: 'Crusader', ARC: 'ArcCorp', MIC: 'microTech' };
+  function placeGuide(loc, locations) {
+    if (!loc) return null;
+    const byID = new Map((locations || []).map((l) => [l.id, l]));
+    const type = String(loc.type || '').toLowerCase().replace(/[^a-z]/g, '');
+    const parent = byID.get(loc.parentID) || null;
+    const ptype = parent ? String(parent.type || '').toLowerCase() : '';
+    const planetOf = (body) => { let b = body; while (b && !/^planet$/i.test(b.type || '')) b = byID.get(b.parentID); return b || null; };
+    if (type === 'planet' || type === 'moon') {
+      return { what: 'Somewhere on ' + loc.name + ': the exact place is not known', course: 'Set course to ' + loc.name + ' and check the terminal name', body: loc, planet: planetOf(loc) };
+    }
+    const surface = /^outpost|^landingzone|^pointofinterest/.test(type);
+    if (surface && parent && (ptype === 'moon' || ptype === 'planet')) {
+      const planet = planetOf(parent);
+      const on = ptype === 'moon' ? parent.name + ', a moon of ' + (planet ? planet.name : '?') : parent.name;
+      const kind = type === 'landingzone' ? 'City' : 'Outpost';
+      return { what: kind + ' on ' + on, course: type === 'landingzone' ? 'Set course to ' + loc.name + ' on ' + parent.name : 'Set course to ' + parent.name + ', then to ' + loc.name + ' on its surface', body: parent, planet };
+    }
+    if (parent && (ptype === 'moon' || ptype === 'planet')) {
+      return { what: 'Station orbiting ' + parent.name, course: 'Set course to ' + loc.name + ' directly', body: parent, planet: planetOf(parent) };
+    }
+    const l = /^([A-Z]{3})-L(\d)\b/.exec(loc.name || '');
+    if (l && LAGRANGE[l[1]]) {
+      const planet = (locations || []).find((x) => x.name === LAGRANGE[l[1]]) || null;
+      return { what: 'Station at ' + LAGRANGE[l[1]] + "'s L" + l[2] + ' point, in open space', course: 'Set course to ' + loc.name + ' directly', body: null, planet };
+    }
+    if (/gateway|jump ?point/i.test(loc.name || '')) return { what: 'Station at the jump point', course: 'Set course to ' + loc.name + ' directly', body: null, planet: null };
+    return { what: 'Station in open space', course: 'Set course to ' + loc.name + ' directly', body: null, planet: null };
+  }
+
   function pickerPath(locationID, locations) {
     const location = (locations || []).find((l) => l.id === locationID);
     if (!location) return null;
@@ -401,7 +433,7 @@
     return list;
   }
 
-  const api = { tokens, cleanName, matchLocation, sameNameChoice, distanceBetween, systemsOf, placesIn, outpostsOf, pickerPath, stopNames, withKnownJumps };
+  const api = { tokens, cleanName, matchLocation, sameNameChoice, distanceBetween, systemsOf, placesIn, outpostsOf, pickerPath, placeGuide, stopNames, withKnownJumps };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.locations = api;
