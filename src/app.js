@@ -1133,7 +1133,6 @@
     }
     const tracked = state.contracts.filter((c) => c.missionId && !FINISHED.has(c.status)).length;
     return '<div class="tile span-4"><h2>Game log</h2>' +
-      '<p class="muted small" style="max-width:70ch">While Citizen Ship is open it reads Star Citizen\'s Game.log, to know where you are and which jobs you accept, finish or drop. It only reads the file. The log has no reputation, rewards or wallet figures.</p>' +
       '<ul class="list"><li><span>Status</span><span class="amount">' + esc(lines[log.status] || lines.looking) + '</span></li>' + place +
       (log.status === 'reading' ? '<li><span>Open jobs matched to the game</span><span class="amount">' + tracked + '</span></li>' : '') + '</ul>' +
       '<div class="row" style="margin-top:14px">' +
@@ -1141,11 +1140,11 @@
       (state.gameLogOn && state.gameLogPath ? '<button class="btn" data-action="gamelog-default">Use the usual place</button>' : '') +
       '<button class="btn" data-action="gamelog-toggle">' + (state.gameLogOn ? 'Turn off' : 'Turn on') + '</button></div>' +
       (state.gameLogOn ? '<label class="inline small" style="margin-top:14px"><input type="checkbox" data-action="autocapture-toggle"' + (state.autoCapture ? ' checked' : '') + '> ' +
-        'Add hauling, courier and delivery contracts as you accept them, read off the screen. Windowed or borderless.</label>' : '') +
+        'Add contracts as you accept them</label>' : '') +
       (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="liveview-toggle"' + (state.liveView ? ' checked' : '') + '> ' +
-        'Live view of the game. On: capturing starts the moment you accept. Uses roughly 1 to 3% of the processor while the game runs. Off: nothing runs between accepts, but capturing can start a few seconds late. Either way, stay on the contract until the countdown ends with the rising chirp.</label>' : '') +
+        'Live view (faster capture, 1 to 3% CPU)</label>' : '') +
       (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="capturesound-toggle"' + (state.captureSound ? ' checked' : '') + '> ' +
-        'Sounds while a contract is captured: two blips when it is seen, a tick each second as a countdown, a rising chirp when you can move on, and a low buzz if it could not be added. <button class="btn quiet small" data-action="capturesound-test">Play</button></label>' : '') + '</div>';
+        'Capture sounds <button class="btn quiet small" data-action="capturesound-test">Play</button></label>' : '') + '</div>';
   }
 
   // ---- Plan: what to take, in which ship, in what order --------------------------------
@@ -1185,7 +1184,7 @@
     const keyMark = (cls, text) => '<span class="n' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</span>';
     // The first row shown for where you are (the Start row is hidden when the first stop is the start).
     const youRow = hereID ? mapStops.findIndex((t, i) => t.key === hereID && !(i === 0 && startHere)) : -1;
-    return '<div class="tile ink span-4 map-tile"><div class="row"><h2>Map</h2>' + tabs + '<span class="muted small push">Seen from above, to scale. Stops at one planet are spread around it so each can be read.</span></div>' +
+    return '<div class="tile ink span-4 map-tile"><div class="row"><h2>Map</h2>' + tabs + '</div>' +
       '<div class="map-row"><div class="maps one">' + maps.svg[shown] + '</div><div>' +
       '<div class="map-roles">' + keyMark('pick', '') + 'Pick up' + keyMark('drop', '') + 'Drop off' + keyMark('both', '') + 'Both</div><ol class="map-key">' +
       (hereID && !mapStops.some((s) => s.key === hereID) ? '<li>' + keyMark('you', 'You') + '<span>' + esc(stationName(hereID)) + '<span class="you">You are here</span></span><span></span></li>' : '') +
@@ -1310,8 +1309,7 @@
       options([['best', 'Only the best rate'], ['balanced', 'Balanced'], ['everything', 'Everything that fits']], state.planStyle) + '</select></label>' +
       '<label>My minutes at an external elevator<input type="number" min="0" max="120" data-bind="minutesExternalStop" value="' + esc(state.minutesExternalStop) + '"></label>' +
       '<label>My minutes at a hangar stop<input type="number" min="0" max="120" data-bind="minutesHangarStop" value="' + esc(state.minutesHangarStop) + '"></label>' +
-      '</div><p class="muted small" style="max-width:70ch">Offers are jobs marked "available". Anything else counts as already accepted and is always included. ' +
-      'Time is quantum travel plus your own stop times. Leave both at 0 to count travel only.</p></details>' + unmatchedNote();
+      '</div></details>' + unmatchedNote();
 
     // No plan without knowing where you are: the route starts there.
     const liveJobs = state.contracts.some((c) => !FINISHED.has(c.status));
@@ -1536,7 +1534,7 @@
       ? mine.map((s) =>
           stat('fog', esc(s.name), fmt(s.cargoCapacity) + '<small>SCU</small>',
             (s.maxContainerSCU == null ? 'Box size unknown' : 'Boxes up to ' + esc(s.maxContainerSCU) + ' SCU') +
-            (s.benchmarkSeconds ? ', ' + fmt(s.benchmarkSeconds) + ' s benchmark jump' : ''))
+            '')
         ).join('')
       : '<div class="tile outline span-4"><div class="empty"><strong>Tick the ships you own</strong>Plans and recommendations then come from your own fleet instead of every ship in the game.</div></div>';
     return (
@@ -2146,11 +2144,9 @@
   function tradeSteps(item, fromID, now) {
     const lines = [];
     const first = item.hops[0].buy;
-    if (fromID && fromID !== first.loc.id) lines.push('<li><span class="n start">Start</span><span>' + tradePlace(state.locations.find((l) => l.id === fromID)) + (item.toStart != null ? '<div class="muted small">' + scoring.formatMinutes(item.toStart) + ' to the first stop</div>' : '') + '</span></li>');
-    const buyText = (h) => 'Buy ' + fmt(h.units) + ' SCU ' + esc(h.commodity) + (h.boxes ? ' (' + fmt(h.boxes.count) + ' × ' + h.boxes.size + ' SCU boxes)' : '') + ' <span class="muted small">' + fmt(h.buy.price) + ' each, ' + fmt(h.cost) + ' total' +
-      (h.buy.sizes && h.buy.sizes.length ? ', boxes of ' + esc(h.buy.sizes.join(', ')) + ' SCU' : '') + (h.buy.scu > 0 ? ', ' + fmt(h.buy.scu) + ' in stock' : '') + ', reported ' + trade.ageText(h.buy.at, now) + '</span>';
-    const sellText = (h) => 'Sell ' + esc(h.commodity) + ' <span class="muted small">' + fmt(h.sell.price) + ' each, ' + fmt(h.units * h.sell.price) + ' back, minus ' + fmt(h.cost) + ' cost = +' + fmt(h.profit) +
-      (h.sell.scu > 0 ? ', wants up to ' + fmt(h.sell.scu) : '') + ', reported ' + trade.ageText(h.sell.at, now) + '</span>';
+    if (fromID && fromID !== first.loc.id) lines.push('<li><span class="n start">Start</span><span>' + tradePlace(state.locations.find((l) => l.id === fromID)) + (item.toStart != null ? '<div class="muted small">' + scoring.formatMinutes(item.toStart) + ' away</div>' : '') + '</span></li>');
+    const buyText = (h) => 'Buy ' + fmt(h.units) + ' SCU ' + esc(h.commodity) + (h.boxes ? ' (' + fmt(h.boxes.count) + ' × ' + h.boxes.size + ' SCU boxes)' : '') + ' <span class="muted small" title="Reported ' + esc(trade.ageText(h.buy.at, now)) + '">' + fmt(h.buy.price) + ' each, ' + fmt(h.cost) + ' total' + (h.buy.scu > 0 ? ', ' + fmt(h.buy.scu) + ' in stock' : '') + '</span>';
+    const sellText = (h) => 'Sell ' + esc(h.commodity) + ' <span class="muted small" title="Reported ' + esc(trade.ageText(h.sell.at, now)) + '">' + fmt(h.sell.price) + ' each, +' + fmt(h.profit) + '</span>';
     lines.push('<li><span class="n pick">1</span><span>' + tradePlace(first.loc) + guideLine(first.loc) + '<div>' + buyText(item.hops[0]) + '</div></span></li>');
     item.hops.forEach((h, i) => {
       const next = item.hops[i + 1];
@@ -2163,10 +2159,10 @@
   function guideOf(loc) {
     const real = loc && state.locations.find((l) => l.id === loc.id);
     const g = real ? locations.placeGuide(real, state.locations) : null;
-    if (g && /^Station in open space/.test(g.what)) { const near = routeMap.areaOf(real, state.locations, allJumps()); if (near) g.what = 'Station in open space, near ' + near; }
+    if (g && /^Open space/.test(g.what)) { const near = routeMap.areaOf(real, state.locations, allJumps()); if (near) g.what = 'Open space, near ' + near; }
     return g;
   }
-  const guideLine = (loc) => { const g = guideOf(loc); return g ? '<div class="guide">' + esc(g.what) + '. ' + esc(g.course) + '.</div>' : ''; };
+  const guideLine = (loc) => { const g = guideOf(loc); return g ? '<div class="guide">' + esc(g.what) + (g.course ? '. ' + esc(g.course) : '') + '</div>' : ''; };
 
   // The planet a stop belongs to, seen from above, with its moons and stations: the stop, or the
   // moon it is on, is ringed. Distances are squeezed so near stations and far moons both fit.
@@ -2207,7 +2203,7 @@
       marks.push('<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="7" class="lm-ring"/><text x="' + (x + 10).toFixed(1) + '" y="' + (y + 4).toFixed(1) + '" class="lm-t lm-on-t">' + esc(real.name) + '</text>');
     }
     return '<svg class="localmap" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(planet.name) + ' and what is around it">' +
-      '<text x="8" y="14" class="lm-h">' + esc(planet.name) + ', seen from above</text>' +
+      '<text x="8" y="14" class="lm-h">' + esc(planet.name) + '</text>' +
       '<circle cx="' + cx + '" cy="' + cy + '" r="' + pr + '" class="lm-planet"/>' + marks.join('') + '</svg>';
   }
 
@@ -2333,7 +2329,7 @@
     const mins = loc ? resellMinutes(loc.id) : null;
     const later = run.hops.length - 1 - i;
     return '<div class="resell">' +
-      (later > 0 ? '<div class="warn">Selling somewhere else ends the chain here: the ' + plural(later, 'later hop') + ' started from ' + esc(h.sell.name) + ' and would be dropped.</div>' : '') +
+      (later > 0 ? '<div class="warn">Ends the chain here: drops ' + plural(later, 'later hop') + '.</div>' : '') +
       '<div class="row tight"><div class="resell-box"><input type="text" class="resell-place" data-resell-hop="' + i + '" autocomplete="off" placeholder="Type a place, or pick from the list" value="' + esc(loc ? loc.name : '') + '">' +
       '<div class="resell-menu" id="resell-menu-' + i + '">' + resellMenu(run, i, '') + '</div></div>' +
       (loc ? '<label class="muted small">Price each <input type="number" min="0" class="resell-price" data-resell-price="' + i + '" value="' + esc(price != null ? price : '') + '" placeholder="?"></label>' : '') + '</div>' +
@@ -2405,7 +2401,7 @@
     if (!f || f.room < 1 || f.money < 1 || (!f.list.length && f.money < 1000)) return '';
     ui.fill = ui.fill || {}; ui.fill[i] = f.list;
     return '<div class="fill"><div class="row tight muted small"><span>Room for ' + fmt(f.room) + ' SCU, ' + fmt(f.money) + ' aUEC spare</span>' +
-      '<label class="push">Extra stop if it adds <input type="number" min="0" max="100" class="pct" data-bind="tradeExtraPct" value="' + esc(state.tradeExtraPct == null ? 10 : state.tradeExtraPct) + '">% of the run</label></div>' +
+      '<label class="push">Extra stop if over <input type="number" min="0" max="100" class="pct" data-bind="tradeExtraPct" value="' + esc(state.tradeExtraPct == null ? 10 : state.tradeExtraPct) + '">% of run</label></div>' +
       (f.list.length ? f.list.map((o, k) => '<div class="fill-row"><span><strong>' + esc(o.commodity) + '</strong> ' + fmt(o.units) + ' SCU <span class="muted small">' + fmt(o.buy.price) + ' → ' + fmt(o.sell.price) + '</span> ' + tradePlace(o.sell.loc) +
         ' <span class="muted small">' + (o.onRoute ? 'on your route' : o.extra != null ? '+' + scoring.formatMinutes(o.extra) : '') + '</span> <strong>+' + fmt(o.profit) + '</strong></span>' +
         '<button class="btn small-btn" data-action="trade-fill" data-id="' + i + '|' + k + '">Add</button></div>').join('')
@@ -2448,15 +2444,15 @@
       tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') + guideLine(runLoc(st.loc)) +
       st.jobs.map((j) => '<label class="trade-job' + (run.done.includes(j.key) ? ' is-done' : '') + '"><input type="checkbox" data-trade-tick="' + j.key + '"' + (run.done.includes(j.key) ? ' checked' : '') + '>' + esc(j.text) + ' <span class="muted small">' + esc(j.note) + '</span></label>' + gotInputs(run, j) +
         (/^b\d+$/.test(j.key) && run.done.includes(j.key) && !run.done.includes('s' + j.key.slice(1)) ? fillTile(run, Number(j.key.slice(1))) : '') +
-        (/^xs\d+$/.test(j.key) && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Sell at another stop</button>' +
+        (/^xs\d+$/.test(j.key) && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Sell elsewhere</button>' +
           (ui.tradeAlt === j.key ? moveExtraTile(run, (run.extras || []).find((x) => 'xs' + x.id === j.key)) : '') : '') +
-        (/^s\d+$/.test(j.key) && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Other places to sell</button>' +
+        (/^s\d+$/.test(j.key) && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Sell elsewhere</button>' +
           (ui.tradeAlt === j.key ? resellList(run, Number(j.key.slice(1))) : '') : '')).join('') + '</span></li>').join('');
     return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(run.profit) + ' aUEC</h2>' +
-      '<span class="muted small push">' + run.done.length + ' of ' + all.length + ' done, started ' + (mins < 1 ? 'just now' : mins + ' min ago') + ', ' + esc(run.shipName || '') + '</span>' +
+      '<span class="muted small push">' + run.done.length + ' of ' + all.length + '</span>' +
       (finished ? '<button class="btn small-btn toggle on" data-action="trade-finish">Finish run</button>' : '<button class="btn small-btn" data-action="trade-end">End run</button>') + '</div>' +
       '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' +
-      '<p class="muted small">Prices as they were when you started. Tick each buy and sale as you make it.</p></div>' +
+      '</div>' +
       (nextStop >= 0 ? '<div class="trade-local">' + localMapSVG(runLoc(stops[nextStop].loc)) + '</div>' : '') +
       '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
   }
@@ -2534,7 +2530,7 @@
     const atRisk = pick ? Math.max(...pick.hops.map((h) => h.cost)) : 0;
     const detail = pick
       ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + (pick.kind === 'chain' ? plural(pick.hops.length, 'hop') + ': ' : esc(pick.hops[0].commodity) + ': ') + '+' + fmt(pick.profit) + ' aUEC</h2>' +
-        '<span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + (anywhere ? ' from the first stop' : '') + ', counting flying, jumps and stops</span>' +
+        '<span class="muted small push">' + scoring.formatMinutes(pick.minutes) + '</span>' +
         (state.tradeRun ? '' : '<button class="btn small-btn toggle on" data-action="trade-start">Start this run</button>') + '</div>' +
         '<div class="trade-detail"><div class="trade-steps">' + tradeSteps(pick, res.fromID, now) +
         (anyLawless ? '<div class="warn">Goes through lawless space with up to ' + fmt(atRisk) + ' aUEC of your own cargo on board.</div>' : '') +
@@ -2550,8 +2546,8 @@
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
     const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
     return '<div class="bento">' + tradeRunTile() + controls + shipNote +
-      '<div class="tile full trade-runs-tile">' + head('Best runs', '<label class="box-secs">Seconds to load a box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label> ' + shipText + (res.hereOnly ? '. Buying at ' + esc((fromLoc || {}).name || '') : anywhere ? '. Time counts from the first stop' : res.fromID ? '' : '. Pick where you are to count the trip to the first stop')) + runsHTML +
-      head('Chains', 'Each stop sells and buys again, so the money grows') + chainsHTML + '</div>' +
+      '<div class="tile full trade-runs-tile">' + head('Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + runsHTML +
+      head('Chains', '') + chainsHTML + '</div>' +
       detail + tradeLogTile() + overviewHTML + '</div>';
   }
 
@@ -2566,18 +2562,18 @@
       '<li><span>Game version in the data</span><span class="amount">' + esc(state.catalogueVersion || 'unknown') + '</span></li>' +
       '<li><span>Last synced</span><span class="amount">' + esc(when) + '</span></li></ul>' +
       '<div class="row" style="margin-top:14px"><button class="btn light" data-action="sync"' + (ui.syncing ? ' disabled' : '') + '>' + (ui.syncing ? 'Syncing' : 'Sync now') + '</button>' +
-      '<span class="muted small">The only thing that needs internet.</span></div></div>' +
-      '<div class="tile"><h2>Backup</h2><p class="muted small">Save your jobs, stations and ship ticks to a file, or load one.</p>' +
+      '</div></div>' +
+      '<div class="tile"><h2>Backup</h2>' +
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
-      '<div class="tile"><h2>Start over</h2><p class="muted small">Clearing keeps your synced ships and ticks.</p>' +
+      '<div class="tile"><h2>Start over</h2>' +
       '<div class="row"><button class="btn" data-action="clear-contracts">Clear jobs</button><button class="btn" data-action="clear-all">Clear jobs and stations</button></div></div>' +
       viewGameLog() +
       '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label>' +
         '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big, for a touch screen']], state.size) + '</select></label></div>' +
-      '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.keepGameFocus ? ' solid' : '') + '" data-action="toggle-game-focus">' + (state.keepGameFocus ? 'Keeping the game focused: on' : 'Keep the game focused: off') + '</button>' +
-      '<span class="muted small" style="max-width:70ch">When on, clicking or touching the app leaves Star Citizen focused, so its sound keeps playing and your controls keep going to the game. Pressing in a text box hands the keyboard to the app while you type; click back into the game afterwards.</span></div>' +
+      '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.keepGameFocus ? ' solid' : '') + '" data-action="toggle-game-focus">' + (state.keepGameFocus ? 'Keep game focused: on' : 'Keep game focused: off') + '</button>' +
+      '</div>' +
       '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.debug ? ' solid' : '') + '" data-action="toggle-debug">' + (state.debug ? 'Debug mode: on' : 'Debug mode: off') + '</button>' +
-      '<span class="muted small" style="max-width:70ch">For testing. Keeps what was read from each contract, with the screenshot (the latest 30), and shows the Debug report button. When off, screenshots are deleted once read.</span></div>' +
+      '</div>' +
       '<h3 class="group on-plain">Colours</h3><div class="colours">' + COLOUR_ROLES.map((role) => {
         const mine = isHex(state.colours[role.id]);
         // The Reset button sits outside the label: inside it, a click would also reopen the picker and save the old colour back.
@@ -2585,13 +2581,13 @@
           (mine ? '<button class="btn quiet" data-action="colour-reset" data-id="' + role.id + '">Reset</button>' : '') + '</div>';
       }).join('') + '</div>' +
       (Object.keys(state.colours).length ? '<div class="row" style="margin-top:12px"><button class="btn small-btn" data-action="colour-reset">Reset all colours</button></div>' : '') + '</div>' +
-      '<div class="tile span-4"><h2>Demo job</h2><p class="muted small" style="max-width:70ch">Adds one made-up accepted job that uses every part of the hold picture: seven cargo types, each box size from 1 to 32 SCU, one load with no box size, two pick ups and two drop offs. It uses real stations from your synced list so it can be planned.</p>' +
+      '<div class="tile span-4"><h2>Demo job</h2>' +
       '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
-      (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2><p class="muted small" style="max-width:70ch">Saves your jobs, the plan as worked out, your settings and pictures of the Deliveries, Loadout and Settings tabs into a checks/reports folder. Nothing is sent anywhere. The window flicks through the tabs for a few seconds while it works.</p>' +
+      (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2>' +
         '<div class="row"><button class="btn" data-action="debug-report"' + (ui.debugBusy ? ' disabled' : '') + '>' + (ui.debugBusy ? 'Saving' : 'Save debug report') + '</button></div></div>' : '') +
       '</div>' +
       '<h2 class="part-title">Fleet</h2>' + viewFleet() +
-      '<div class="tile outline" style="margin-top:3px"><p class="muted small" style="margin:0">Ship, location and mission data from api.star-citizen.wiki. Unofficial fan project, not affiliated with Cloud Imperium Games.</p></div>'
+      '<div class="tile outline" style="margin-top:3px"><p class="muted small" style="margin:0">Data from api.star-citizen.wiki and UEX. Fan project, not affiliated with Cloud Imperium Games.</p></div>'
     );
   }
 
@@ -3053,8 +3049,8 @@
       if (!shipResult.ok || !shipResult.vehicles.length) failed.push('ships: ' + (shipResult.offline ? 'offline' : shipResult.error || 'none returned'));
       if (!locationResult.ok || !locationResult.locations.length) failed.push('locations: ' + (locationResult.offline ? 'offline' : locationResult.error || 'none returned'));
       if (!missionResult.ok || !missionResult.missions.length) failed.push('missions: ' + (missionResult.offline ? 'offline' : missionResult.error || 'none returned'));
-      const kept = state.ships.length ? ' Using saved data where available.' : '';
-      setStatus((messages.length ? 'Synced ' + messages.join(', ') + '. ' : '') + (quiet && !messages.length && !state.ships.length ? 'No connection and no saved data yet. Sync once while online.' : 'Not synced, ' + failed.join('; ') + '.' + kept));
+      const kept = '';
+      setStatus((messages.length ? 'Synced ' + messages.join(', ') + '. ' : '') + (quiet && !messages.length && !state.ships.length ? 'No connection and no saved data yet. Sync once while online.' : 'Could not sync ' + failed.map((f) => f.split(':')[0]).join(', ') + kept));
     }
     render();
   }

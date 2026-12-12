@@ -147,7 +147,7 @@
       for (const m of inSystem.filter((l) => /^moon$/i.test(l.type))) { const [x, y] = P(m); parts.push('<circle class="rm-moon" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="1.6"><title>' + esc(m.name) + '</title></circle>'); }
     }
     parts.push('<text class="rm-system" x="12" y="20">' + esc(title(run.system)) + '</text>');
-    parts.push('<text class="rm-note" x="' + (W - 12) + '" y="20" text-anchor="end">' + (run.transit ? 'Passing through' : 'Seen from above') + '</text>');
+    if (run.transit) parts.push('<text class="rm-note" x="' + (W - 12) + '" y="20" text-anchor="end">Passing through</text>');
     // Orbits and planets.
     for (const p of planets) {
       const rr = Math.hypot(p.x - star.x, p.y - star.y) * k;
