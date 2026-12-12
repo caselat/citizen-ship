@@ -317,6 +317,22 @@ ipcMain.handle('commodities:sync', async () => {
   }
 });
 
+// Commodity prices and terminals from UEX (see src/core/trade.js for the fields).
+// Neither needs a key. Trimmed here, so only what the Trade tab uses is sent and saved.
+const UEX = 'https://api.uexcorp.uk/2.0/';
+const trade = require('./src/core/trade.js');
+ipcMain.handle('trade:sync', async () => {
+  try {
+    const [prices, terminals] = await Promise.all([getJSON(UEX + 'commodities_prices_all'), getJSON(UEX + 'terminals')]);
+    for (const [label, body] of [['prices', prices], ['terminals', terminals]]) {
+      if (!body || body.status !== 'ok' || !Array.isArray(body.data)) throw new Error('UEX ' + label + ': ' + ((body && (body.message || body.status)) || 'no data'));
+    }
+    return { ok: true, prices: trade.trimPrices(prices.data), terminals: trade.trimTerminals(terminals.data), fetchedAt: Date.now(), raw: { prices: prices.data.length, terminals: terminals.data.length } };
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) };
+  }
+});
+
 // One ship's loadout: its weapon positions and what is fitted, then each
 // distinct weapon and missile in detail. Both routes are in the API
 // specification (GET /api/vehicles/{uuid}, GET /api/items/{uuid}) and the
@@ -747,7 +763,10 @@ ipcMain.handle('selftest:info', () => {
   // A file named plan-only in the folder: pictures of the plan and nothing else.
   const planOnly = fs.existsSync(path.join(SELFTEST_DIR, 'plan-only'));
   const loadoutOnly = fs.existsSync(path.join(SELFTEST_DIR, 'loadout-only'));
-  return { image: fs.existsSync(imagePath), vehicles, locations, loadouts, weapons, planOnly, loadoutOnly };
+  const tradePath = path.join(SELFTEST_DIR, 'trade.json'); // { prices, terminals } as UEX sends them: pictures of the Trade tab only
+  const tradeData = fs.existsSync(tradePath) ? JSON.parse(fs.readFileSync(tradePath, 'utf8')) : null;
+  const tradeOnly = tradeData ? { prices: trade.trimPrices(tradeData.prices), terminals: trade.trimTerminals(tradeData.terminals), fetchedAt: Date.now() - 20 * 60 * 1000, ships: tradeData.ships || null, owned: tradeData.owned || null } : null;
+  return { image: fs.existsSync(imagePath), vehicles, locations, loadouts, weapons, planOnly, loadoutOnly, tradeOnly };
 });
 ipcMain.handle('selftest:ocr', () => readContractImage(nativeImage.createFromPath(path.join(SELFTEST_DIR, 'input.png'))));
 ipcMain.handle('selftest:shot', async (_event, name) => {

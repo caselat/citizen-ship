@@ -2111,4 +2111,38 @@ test('A spaceport named alone is its city: Teasa Spaceport is Lorville', () => {
   assert.strictEqual(name('Riker Memorial Spaceport'), 'Area18');
 });
 
+test('Trade: the best run fits the budget, the hold and the stock, one per commodity', () => {
+  const T = require('../src/core/trade.js');
+  const now = 1800000000;
+  const prices = T.trimPrices([
+    { id_commodity: 1, id_terminal: 10, commodity_name: 'Agricium', price_buy: 2500, scu_buy: 40, container_sizes: '1,2,4', date_modified: now - 600 },
+    { id_commodity: 1, id_terminal: 20, commodity_name: 'Agricium', price_sell: 2800, scu_sell: 500, date_modified: now - 600 },
+    { id_commodity: 1, id_terminal: 30, commodity_name: 'Agricium', price_sell: 2900, scu_sell: 500, date_modified: now - 600 },
+    { id_commodity: 2, id_terminal: 10, commodity_name: 'Waste', price_buy: 10, scu_buy: 1000, container_sizes: '32', date_modified: now - 600 },
+    { id_commodity: 2, id_terminal: 20, commodity_name: 'Waste', price_sell: 15, scu_sell: 1000, date_modified: now - 600 },
+  ]);
+  const terminals = T.trimTerminals([
+    { id: 10, name: 'TDD A', type: 'commodity', star_system_name: 'Stanton', space_station_name: 'Station A', is_available: 1, is_available_live: 1 },
+    { id: 20, name: 'TDD B', type: 'commodity', star_system_name: 'Stanton', space_station_name: 'Station B', is_available: 1, is_available_live: 1 },
+    { id: 30, name: 'TDD C', type: 'commodity', star_system_name: 'Pyro', space_station_name: 'Station C', is_available: 1, is_available_live: 1 },
+  ]);
+  const locs = { 'Station A': { id: 'A', system: 'stanton' }, 'Station B': { id: 'B', system: 'stanton' }, 'Station C': { id: 'C', system: 'pyro' } };
+  const places = T.placeTerminals(terminals, (text) => locs[Object.keys(locs).find((k) => text.startsWith(k))] || null);
+  assert.strictEqual(places.size, 3);
+  const minutes = (a, b) => (a === b ? 0 : 10);
+  const run = (opts, extra) => T.bestRuns(Object.assign({ offers: T.offers(prices, terminals, places, Object.assign({ now }, opts)), budget: 50000, cargo: 32, fromID: 'A', minutes, stopMinutes: 5, sortBy: 'profit' }, extra));
+  // Budget 50,000 buys 20 SCU of Agricium; Pyro pays 100 more a unit.
+  let best = run({})[0];
+  assert.deepStrictEqual([best.commodity, best.units, best.sell.loc.id, best.profit], ['Agricium', 20, 'C', 8000]);
+  // Avoiding lawless systems, the sale goes to Station B.
+  best = run({ avoidLawless: true })[0];
+  assert.deepStrictEqual([best.sell.loc.id, best.profit], ['B', 6000]);
+  // A ship whose largest box is 4 SCU cannot take Waste sold only in 32 SCU boxes.
+  assert.ok(!run({}, { maxBox: 4 }).some((r) => r.commodity === 'Waste'));
+  assert.ok(run({}, { maxBox: 32 }).some((r) => r.commodity === 'Waste'));
+  // Stock limits it: only 40 SCU of Agricium for sale.
+  assert.strictEqual(run({}, { budget: 1e9, cargo: 100 })[0].units, 40);
+  assert.strictEqual(T.ageText(now - 7200, now), '2 h ago');
+});
+
 console.log('\n' + passed + ' passed');

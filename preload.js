@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('hc', {
   // Developer aid, only offered while the checks folder exists (see main.js).
   debugAvailable: () => ipcRenderer.invoke('debug:available'),
   setDebug: (on) => ipcRenderer.invoke('debug:set', !!on),
+  syncTrade: () => ipcRenderer.invoke('trade:sync'),
   debugSave: (stamp, report) => ipcRenderer.invoke('debug:save', stamp, report),
   debugShot: (stamp, name) => ipcRenderer.invoke('debug:shot', stamp, name),
   selfTest: () => ipcRenderer.invoke('selftest:info'),

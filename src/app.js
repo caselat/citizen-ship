@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const { scoring, catalogue, parser, locations, planner, missions, glyphs, loadout, gamelog, cargoGrids, holdView, routeMap } = window.HC;
+  const { scoring, catalogue, parser, locations, planner, missions, glyphs, loadout, gamelog, cargoGrids, holdView, routeMap, trade } = window.HC;
   const api = window.hc;
 
   const STATUSES = ['available', 'accepted', 'traveling', 'docked', 'loading', 'inTransit', 'unloading', 'completed', 'abandoned'];
@@ -12,6 +12,9 @@
 
   // Everything in `state` is saved to disk. `ui` is not.
   const state = {
+    // Trade tab
+    tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystem: 'all', tradeAvoidLawless: false, tradeSort: 'rate',
+    trade: null, // { prices, terminals, fetchedAt } from UEX
     priority: 'AUEC Rep',
     currentLocationID: 'auto',
     hereConfirmedAt: null, // when you last chose or confirmed where you are
@@ -2045,6 +2048,134 @@
     applyColours(state.colours);
   }
 
+  // ---- Trade ----------------------------------------------------------------------
+  // Buy here, sell there, from UEX's player-reported prices. See src/core/trade.js.
+  const JUMP_MINUTES = 12; // a guess: a trip through a jump point, gateway to gateway
+  const FLIGHT_MINUTES = 4; // a guess: undock or take off, spool, and land, on top of quantum time
+  const tradeStale = () => !state.trade || Date.now() - (state.trade.fetchedAt || 0) > 60 * 60 * 1000;
+
+  function tradeShip() {
+    const mine = activeShips();
+    return mine.find((s) => s.id === state.tradeShipID) || mine.slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0))[0] || null;
+  }
+
+  // Where a run starts: where you are, else the place picked in the From box.
+  function tradeFromID() {
+    if (state.tradeFromID && state.locations.some((l) => l.id === state.tradeFromID)) return state.tradeFromID;
+    return hereLocationID();
+  }
+
+  const tradePlaceLabel = (loc) => (loc ? loc.name + ', ' + String(loc.system || '').replace(/^./, (c) => c.toUpperCase()) : '');
+
+  // Worked out once per change of inputs: matching UEX terminals to places and timing every leg is slow.
+  function tradeResults() {
+    if (!state.trade || !state.locations.length) return null;
+    const ship = tradeShip();
+    const fromID = tradeFromID();
+    const key = [state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, state.tradeSystem, state.tradeAvoidLawless, state.tradeSort, state.locations.length].join('|');
+    if (ui.tradeCache && ui.tradeCache.key === key) return ui.tradeCache;
+    if (!ui.tradePlaces || ui.tradePlaces.key !== state.trade.fetchedAt + '|' + state.locations.length) {
+      const bySystem = new Map();
+      const match = (text, system) => {
+        if (!text) return null;
+        if (!bySystem.has(system)) bySystem.set(system, state.locations.filter((l) => !system || String(l.system || '').toLowerCase() === system));
+        const m = locations.matchLocation(text, bySystem.get(system));
+        return m && m.how !== 'region' ? m.location : null;
+      };
+      ui.tradePlaces = { key: state.trade.fetchedAt + '|' + state.locations.length, places: trade.placeTerminals(state.trade.terminals, match) };
+    }
+    const places = ui.tradePlaces.places;
+    const systems = state.tradeSystem === 'all' ? null : new Set([state.tradeSystem]);
+    const offers = trade.offers(state.trade.prices, state.trade.terminals, places, { systems, avoidLawless: state.tradeAvoidLawless, maxAgeDays: 7 });
+    const speed = (ship && ship.quantumSpeed > 0) ? ship.quantumSpeed : 2e8;
+    const legs = new Map();
+    const minutes = (a, b) => {
+      if (a === b) return 0;
+      const k = a < b ? a + '>' + b : b + '>' + a;
+      // Quantum time is seconds for short hops, so each leg also gets FLIGHT_MINUTES for leaving, spooling and arriving.
+      if (!legs.has(k)) { const d = locations.distanceBetween(a, b, state.locations, allJumps()); legs.set(k, d && d.distance >= 0 ? d.distance / speed / 60 + FLIGHT_MINUTES + (d.jumps || 0) * JUMP_MINUTES : null); }
+      return legs.get(k);
+    };
+    const runs = ship ? trade.bestRuns({ offers, budget: Number(state.tradeBudget) || 0, cargo: ship.cargoCapacity || 0, maxBox: ship.maxContainerSCU || null,
+      fromID, minutes, stopMinutes: Number(state.minutesHangarStop) || 8, sortBy: state.tradeSort, limit: 12 }) : [];
+    runs.forEach((r, i) => { r.id = 'r' + i + '-' + r.commodity; });
+    ui.tradeCache = { key, ship, fromID, runs, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
+    return ui.tradeCache;
+  }
+
+  function tradeMapTile(run, fromID) {
+    const locOf = (id) => state.locations.find((l) => l.id === id) || null;
+    const stops = [];
+    if (fromID && fromID !== run.buy.loc.id) stops.push({ label: 'Start', name: tradePlaceLabel(locOf(fromID)), loc: locOf(fromID), key: fromID });
+    stops.push({ label: '1', name: run.buy.loc.name, loc: run.buy.loc, key: run.buy.loc.id, pick: true });
+    stops.push({ label: '2', name: run.sell.loc.name, loc: run.sell.loc, key: run.sell.loc.id, drop: true });
+    const maps = routeMap.routeMaps(stops, state.locations, allJumps(), { width: 640, height: 460, numbersOnly: true, scenery: true });
+    if (!maps.svg.length) return '<div class="warn">These places have no map position.</div>';
+    const routeKey = 'trade>' + stops.map((x) => x.key).join('>');
+    if (!ui.mapPick || ui.mapPick.key !== routeKey) ui.mapPick = { key: routeKey, focus: null, index: 0 };
+    const shown = Math.min(ui.mapPick.index, maps.svg.length - 1);
+    const tabs = maps.svg.length > 1 ? '<div class="seg map-tabs">' + maps.systems.map((sys, i) => '<button class="btn small-btn' + (i === shown ? ' solid' : '') + '" data-action="map-panel" data-id="' + i + '">' + esc(sys.charAt(0).toUpperCase() + sys.slice(1)) + '</button>').join('') + '</div>' : '';
+    return tabs + '<div class="maps one">' + maps.svg[shown] + '</div>';
+  }
+
+  function viewTrade() {
+    const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
+    const res = tradeResults();
+    const ship = res ? res.ship : tradeShip();
+    const now = Math.floor(Date.now() / 1000);
+    const cap = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
+    const age = state.trade ? 'Prices from UEX, fetched ' + trade.ageText(Math.floor(state.trade.fetchedAt / 1000), now) : 'No prices yet';
+    const fromID = tradeFromID();
+    const hereID = hereLocationID();
+    const fromList = '<datalist id="trade-places">' + state.locations.filter((l) => /station|outpost|landingzone|city|settlement|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, ''))).map((l) => '<option value="' + esc(tradePlaceLabel(l)) + '"></option>').join('') + '</datalist>';
+    const fromLoc = fromID ? state.locations.find((l) => l.id === fromID) : null;
+    const controls =
+      '<div class="tile full"><div class="row" style="gap:14px;flex-wrap:wrap;align-items:end">' +
+      '<label class="field"><span class="muted small">I can spend (aUEC)</span><input type="number" min="0" step="1000" data-bind="tradeBudget" value="' + esc(state.tradeBudget) + '"></label>' +
+      '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
+      '<label class="field"><span class="muted small">Starting from' + (!state.tradeFromID && hereID ? ' (where you are)' : '') + '</span><input type="text" id="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '">' + fromList + '</label>' +
+      (state.tradeFromID && hereID ? '<button class="btn small-btn" data-action="trade-here">Use where I am</button>' : '') +
+      '<label class="field"><span class="muted small">Systems</span><select data-bind="tradeSystem">' + [['all', 'All'], ['stanton', 'Stanton'], ['pyro', 'Pyro'], ['nyx', 'Nyx']].map(([v, t]) => '<option value="' + v + '"' + (state.tradeSystem === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+      '<label class="check"><input type="checkbox" data-bind="tradeAvoidLawless"' + (state.tradeAvoidLawless ? ' checked' : '') + '> Avoid Pyro and Nyx</label>' +
+      '<label class="field"><span class="muted small">Best by</span><select data-bind="tradeSort"><option value="rate"' + (state.tradeSort === 'rate' ? ' selected' : '') + '>Profit per minute</option><option value="profit"' + (state.tradeSort === 'profit' ? ' selected' : '') + '>Total profit</option></select></label>' +
+      '<span class="push muted small">' + esc(age) + '</span><button class="btn small-btn" data-action="trade-sync"' + (ui.tradeBusy ? ' disabled' : '') + '>' + (ui.tradeBusy ? 'Fetching' : 'Refresh prices') + '</button>' +
+      '</div>' + (ui.tradeError ? '<div class="warn">' + esc(ui.tradeError) + '</div>' : '') +
+      '<p class="muted small" style="margin:8px 0 0">Prices are reported by players, so they can be out of date or from another server. Trading uses your own money: if you lose the ship, you lose the cargo.</p></div>';
+    if (!state.trade) return '<div class="bento">' + controls + '<div class="tile outline full"><div class="empty"><strong>' + (ui.tradeBusy ? 'Getting prices from UEX' : 'No prices yet.') + '</strong>' + (ui.tradeBusy ? '' : 'Press Refresh prices.') + '</div></div></div>';
+    if (!res) return '<div class="bento">' + controls + '<div class="tile outline full"><div class="empty"><strong>Places not loaded.</strong>Sync data in Settings first.</div></div></div>';
+    if (!ui.tradePick || !res.runs.some((r) => r.id === ui.tradePick)) ui.tradePick = res.runs.length ? res.runs[0].id : '';
+    const pick = res.runs.find((r) => r.id === ui.tradePick);
+    const stale = (at) => at && now - at > 86400;
+    const where = (o) => esc(o.loc.name) + ' <span class="muted small">' + esc(cap(o.system)) + (trade.LAWLESS.has(o.system) ? ', lawless' : '') + '</span>';
+    const runsHTML = res.runs.length
+      ? '<table class="sheet trade-runs"><thead><tr><th>Commodity</th><th>Buy at</th><th>Sell at</th><th class="num">SCU</th><th class="num">Cost</th><th class="num">Profit</th><th class="num">Time</th><th class="num">Per min</th></tr></thead><tbody>' +
+        res.runs.map((r) => '<tr class="' + (r.id === ui.tradePick ? 'on' : '') + '" data-action="trade-pick" data-id="' + esc(r.id) + '" style="cursor:pointer"><td><strong>' + esc(r.commodity) + '</strong></td>' +
+          '<td>' + where(r.buy) + '<div class="muted small">' + fmt(r.buy.price) + ' each' + (stale(r.buy.at) ? ', ' + trade.ageText(r.buy.at, now) : '') + '</div></td>' +
+          '<td>' + where(r.sell) + '<div class="muted small">' + fmt(r.sell.price) + ' each' + (stale(r.sell.at) ? ', ' + trade.ageText(r.sell.at, now) : '') + '</div></td>' +
+          '<td class="num">' + fmt(r.units) + '</td><td class="num">' + fmt(r.cost) + '</td><td class="num"><strong>' + fmt(r.profit) + '</strong></td><td class="num">' + scoring.formatMinutes(r.minutes) + '</td><td class="num">' + fmt(r.rate) + '</td></tr>').join('') +
+        '</tbody></table>'
+      : '<div class="empty"><strong>No profitable run found.</strong>Try a bigger budget, another ship, or more systems.</div>';
+    const detail = pick
+      ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + esc(pick.commodity) + ': ' + fmt(pick.profit) + ' aUEC profit</h2><span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + ', counting flying, jumps and two stops</span></div>' +
+        '<div class="map-row">' + '<div>' + tradeMapTile(pick, res.fromID) + '</div><div><ol class="map-key">' +
+        (res.fromID && res.fromID !== pick.buy.loc.id ? '<li><span class="n start">Start</span><span>' + esc(tradePlaceLabel(state.locations.find((l) => l.id === res.fromID))) + '</span><span></span></li>' : '') +
+        '<li><span class="n pick">1</span><span>Buy ' + fmt(pick.units) + ' SCU at ' + esc(pick.buy.loc.name) + '<div class="muted small">' + esc(pick.buy.terminal.name) + ', ' + fmt(pick.buy.price) + ' each, ' + fmt(pick.cost) + ' total' +
+          (pick.buy.sizes && pick.buy.sizes.length ? ', boxes of ' + esc(pick.buy.sizes.join(', ')) + ' SCU' : '') + (pick.buy.scu > 0 ? ', ' + fmt(pick.buy.scu) + ' SCU in stock' : '') + ', reported ' + trade.ageText(pick.buy.at, now) + '</div></span><span></span></li>' +
+        '<li><span class="n drop">2</span><span>Sell at ' + esc(pick.sell.loc.name) + '<div class="muted small">' + esc(pick.sell.terminal.name) + ', ' + fmt(pick.sell.price) + ' each, ' + fmt(pick.units * pick.sell.price) + ' back' +
+          (pick.sell.scu > 0 ? ', wants up to ' + fmt(pick.sell.scu) + ' SCU' : '') + ', reported ' + trade.ageText(pick.sell.at, now) + '</div></span><span></span></li></ol>' +
+        (trade.LAWLESS.has(pick.buy.system) || trade.LAWLESS.has(pick.sell.system) ? '<div class="warn">This run goes through lawless space with ' + fmt(pick.cost) + ' aUEC of your own cargo on board.</div>' : '') +
+        '</div></div></div>'
+      : '';
+    const list = res.overview.filter((o) => o.buy || o.sell).slice(0, ui.tradeAll ? 400 : 25);
+    const overviewHTML = '<div class="tile full"><div class="row"><h2>Commodities</h2><span class="muted small push">Cheapest buy and best sell in the systems picked, biggest gap first</span></div>' +
+      '<table class="sheet"><thead><tr><th>Commodity</th><th>Cheapest to buy</th><th>Best place to sell</th><th class="num">Gap per SCU</th></tr></thead><tbody>' +
+      list.map((o) => '<tr><td>' + esc(o.commodity) + '</td><td>' + (o.buy ? fmt(o.buy.price) + ' at ' + where(o.buy) : '<span class="muted">not sold</span>') + '</td><td>' + (o.sell ? fmt(o.sell.price) + ' at ' + where(o.sell) : '<span class="muted">not bought</span>') + '</td><td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>').join('') +
+      '</tbody></table>' + (res.overview.length > 25 && !ui.tradeAll ? '<button class="btn small-btn" data-action="trade-all">Show all ' + res.overview.length + '</button>' : '') +
+      '<p class="muted small">' + fmt(res.placed) + ' of ' + fmt(res.terminals) + ' UEX terminals matched to places on the map. Prices older than a week are left out.</p></div>';
+    const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
+    return '<div class="bento">' + controls + shipNote + '<div class="tile full trade-runs-tile"><div class="row"><h2>Best runs</h2><span class="muted small push">' + (ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '') + (res.fromID ? '' : '. Pick a start to count the trip to the first stop') + '</span></div>' + runsHTML + '</div>' + detail + overviewHTML + '</div>';
+  }
+
   function viewSettings() {
     const when = state.lastSync ? new Date(state.lastSync).toLocaleString() : 'never';
     return (
@@ -2089,10 +2220,10 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', 'Deliveries'], ['loadout', 'Loadout'], ['settings', 'Settings']];
+    const tabs = [['plan', 'Deliveries'], ['trade', 'Trade'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewDeliveries, loadout: viewLoadout, settings: viewSettings };
+    const views = { plan: viewDeliveries, trade: viewTrade, loadout: viewLoadout, settings: viewSettings };
     // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
     // What changed is found by comparing the watched pieces (data-m) before and after the redraw.
     const view = $('#view');
@@ -2571,7 +2702,19 @@
   }
 
   const actions = {
-    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); },
+    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if (id === 'trade' && tradeStale()) actions['trade-sync'](); },
+    'trade-sync': async () => {
+      if (ui.tradeBusy || !api.syncTrade) return;
+      ui.tradeBusy = true; ui.tradeError = ''; render();
+      const result = await api.syncTrade();
+      ui.tradeBusy = false;
+      if (result && result.ok) { state.trade = { prices: result.prices, terminals: result.terminals, fetchedAt: result.fetchedAt }; ui.tradeCache = null; save(); }
+      else ui.tradeError = (result && result.error) || 'Could not reach UEX.';
+      render();
+    },
+    'trade-here': () => { state.tradeFromID = ''; save(); render(); },
+    'trade-all': () => { ui.tradeAll = true; render(); },
+    'trade-pick': (id) => { ui.tradePick = ui.tradePick === id ? '' : id; ui.motion = ''; render(); },
     paste: () => readContract('clipboard'),
     'open-image': () => readContract('file'),
     'capture-screen': () => readContract('capture'),
@@ -2770,6 +2913,14 @@
       save(); render();
       return;
     }
+    if (el.id === 'trade-from') {
+      // A place typed or picked in the Trade tab's From box.
+      const text = el.value.trim();
+      const loc = state.locations.find((l) => tradePlaceLabel(l) === text) || (text ? (locations.matchLocation(text, state.locations) || {}).location : null);
+      state.tradeFromID = loc ? loc.id : '';
+      save(); render();
+      return;
+    }
     if (el.dataset.bind) {
       state[el.dataset.bind] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value;
       save(); render();
@@ -2951,6 +3102,21 @@
       }
       ui.tab = 'settings'; render();
       for (let i = 0, y = 0; i < 8 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('T-' + i); }
+      await api.selfTestDone();
+      return;
+    }
+    if (info.tradeOnly) {
+      if (info.locations) { state.locations = info.locations.locations; state.jumps = info.locations.jumps; }
+      if (info.vehicles) applyVehicles(info.vehicles);
+      if (info.tradeOnly.ships) { state.ships = info.tradeOnly.ships; state.ownedShipIDs = info.tradeOnly.owned || []; }
+      state.trade = info.tradeOnly; ui.tab = 'trade';
+      for (const [name, set] of [['A-default', {}], ['B-from-ruin', { from: 'Ruin Station' }], ['C-avoid-lawless', { from: 'Ruin Station', avoid: true }], ['D-small-budget', { budget: 8000 }]]) {
+        state.tradeAvoidLawless = !!set.avoid; state.tradeBudget = set.budget || 250000;
+        const from = set.from ? state.locations.find((l) => l.name === set.from) : state.locations.find((l) => l.name === 'Port Tressler');
+        state.tradeFromID = from ? from.id : ''; ui.tradeCache = null; ui.tradePick = ''; render();
+        for (let i = 0, y = 0; i < 4 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('X-' + name + '-' + i); }
+        window.scrollTo(0, 0);
+      }
       await api.selfTestDone();
       return;
     }

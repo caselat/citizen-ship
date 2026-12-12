@@ -629,3 +629,17 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .routemap .rm-you-label { fill: var(--orange); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
 .map-key .you { margin-left: 8px; font-size: 11px; font-weight: 700; color: #0a0a0a; background: var(--orange); padding: 1px 5px; }
 .map-key .n.you { background: var(--orange); color: #0a0a0a; }
+
+/* Trade tab: every tile full width; on a wide screen the runs and the picked run sit side by side. */
+.bento > .full { grid-column: 1 / -1; }
+.trade-runs tr.on td { background: var(--tile-ink, rgba(0,0,0,.06)); }
+.trade-runs td { vertical-align: top; }
+.field { display: grid; gap: 4px; }
+@media (min-width: 1800px) {
+  .bento > .trade-runs-tile { grid-column: 1 / span 5; }
+  .bento > .trade-pick { grid-column: 6 / -1; }
+}
+.trade-pick .map-row { grid-template-columns: minmax(300px, 600px) minmax(0, 1fr); }
+.trade-pick .maps.one { grid-template-columns: minmax(0, 1fr); }
+.trade-pick .maps svg { width: 100%; height: auto; }
+@media (max-width: 900px) { .trade-pick .map-row { grid-template-columns: 1fr; } }
