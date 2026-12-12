@@ -2064,8 +2064,10 @@
 
   // Where you start: the place picked in the From box, else where you are.
   function tradeFromID() {
+    const here = hereLocationID();
+    if (state.tradeUseHere !== false && here) return here;
     if (state.tradeFromID && state.locations.some((l) => l.id === state.tradeFromID)) return state.tradeFromID;
-    return hereLocationID();
+    return here;
   }
 
   const tradePlaceLabel = (loc) => (loc ? loc.name + ', ' + String(loc.system || '').replace(/^./, (c) => c.toUpperCase()) : '');
@@ -2161,16 +2163,20 @@
     const fromList = '<datalist id="trade-places">' + state.locations.filter((l) => /station|outpost|landingzone|city|settlement|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, ''))).map((l) => '<option value="' + esc(tradePlaceLabel(l)) + '"></option>').join('') + '</datalist>';
     const fromLoc = fromID ? state.locations.find((l) => l.id === fromID) : null;
     const anywhere = state.tradeScope === 'anywhere';
+    const useHere = state.tradeUseHere !== false && !!hereID;
     const controls =
       '<div class="tile full trade-controls"><div class="row">' +
       '<label class="field"><span class="muted small">I can spend (aUEC)</span><input type="number" min="0" step="1000" data-bind="tradeBudget" value="' + esc(state.tradeBudget) + '"></label>' +
       '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
-      '<label class="field"><span class="muted small">I am at' + (!state.tradeFromID && hereID ? ' (from the game)' : '') + '</span><input type="text" id="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '">' + fromList + '</label>' +
-      (state.tradeFromID && hereID ? '<button class="btn small-btn" data-action="trade-here">Use where I am</button>' : '') +
-      '<div class="field"><span class="muted small">Runs starting</span><div class="seg"><button class="btn small-btn' + (!anywhere ? ' solid' : '') + '" data-action="trade-scope" data-id="near">Near me</button><button class="btn small-btn' + (anywhere ? ' solid' : '') + '" data-action="trade-scope" data-id="anywhere">Anywhere</button></div></div>' +
-      '<div class="field"><span class="muted small">Systems</span><div class="trade-systems">' +
-        TRADE_SYSTEMS.map(([id, label, cls]) => '<label class="trade-check sys-' + cls + '"><input type="checkbox" data-trade-system="' + id + '"' + (on.has(id) ? ' checked' : '') + '><i class="sysdot ' + cls + '"></i>' + label + '</label>').join('') +
-        '<label class="trade-check"><input type="checkbox" data-trade-lawless' + (lawlessOff ? ' checked' : '') + '> Avoid lawless</label></div></div>' +
+      // Where you start: where the game says you are, or a place you type.
+      '<div class="field"><span class="muted small">Start</span><div class="row tight">' +
+        '<button class="btn small-btn toggle' + (useHere ? ' on' : '') + '" data-action="trade-use-here"' + (hereID ? '' : ' disabled title="Where you are is not known yet"') + '>Where I am</button>' +
+        (useHere ? '<span class="trade-here">' + (fromLoc ? tradePlace(fromLoc) : '') + '</span>'
+          : '<input type="text" id="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '">' + fromList) + '</div></div>' +
+      '<div class="field"><span class="muted small">Runs starting</span><div class="seg"><button class="btn small-btn toggle' + (!anywhere ? ' on' : '') + '" data-action="trade-scope" data-id="near">Near me</button><button class="btn small-btn toggle' + (anywhere ? ' on' : '') + '" data-action="trade-scope" data-id="anywhere">Anywhere</button></div></div>' +
+      '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
+        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') +
+        '<button class="btn small-btn toggle' + (lawlessOff ? ' on' : '') + '" data-action="trade-lawless">Avoid lawless</button></div></div>' +
       '<label class="field"><span class="muted small">Best by</span><select data-bind="tradeSort"><option value="rate"' + (state.tradeSort === 'rate' ? ' selected' : '') + '>Profit per minute</option><option value="profit"' + (state.tradeSort === 'profit' ? ' selected' : '') + '>Total profit</option></select></label>' +
       '<span class="push muted small">' + esc(age) + '</span><button class="btn small-btn" data-action="trade-sync"' + (ui.tradeBusy ? ' disabled' : '') + '>' + (ui.tradeBusy ? 'Fetching' : 'Refresh prices') + '</button>' +
       '</div>' + (ui.tradeError ? '<div class="warn">' + esc(ui.tradeError) + '</div>' : '') +
@@ -2761,6 +2767,10 @@
       render();
     },
     'trade-here': () => { state.tradeFromID = ''; save(); render(); },
+    'trade-use-here': () => { const here = hereLocationID(); if (!here) return; if (state.tradeUseHere !== false) { state.tradeUseHere = false; state.tradeFromID = state.tradeFromID || here; } else state.tradeUseHere = true; save(); render(); },
+    // System buttons; "Avoid lawless" turns Pyro and Nyx off, or back on.
+    'trade-system': (id) => { const sys = Object.assign({ stanton: true, nyx: true, pyro: true }, state.tradeSystems || {}); sys[id] = sys[id] === false; state.tradeSystems = sys; save(); render(); },
+    'trade-lawless': () => { const sys = Object.assign({ stanton: true, nyx: true, pyro: true }, state.tradeSystems || {}); const off = sys.pyro === false && sys.nyx === false; sys.pyro = off; sys.nyx = off; state.tradeSystems = sys; save(); render(); },
     'trade-scope': (id) => { state.tradeScope = id === 'anywhere' ? 'anywhere' : 'near'; save(); render(); },
     'trade-all': () => { ui.tradeAll = true; render(); },
     'trade-pick': (id) => { ui.tradePick = ui.tradePick === id ? '' : id; ui.motion = ''; render(); },
@@ -2962,14 +2972,6 @@
       save(); render();
       return;
     }
-    if (el.dataset.tradeSystem !== undefined || el.dataset.tradeLawless !== undefined) {
-      // System boxes; "Avoid lawless" ticks Pyro and Nyx off (or back on).
-      const sys = Object.assign({ stanton: true, nyx: true, pyro: true }, state.tradeSystems || {});
-      if (el.dataset.tradeLawless !== undefined) { sys.pyro = !el.checked; sys.nyx = !el.checked; }
-      else sys[el.dataset.tradeSystem] = el.checked;
-      state.tradeSystems = sys; save(); render();
-      return;
-    }
     if (el.id === 'trade-from') {
       // A place typed or picked in the Trade tab's From box.
       const text = el.value.trim();
@@ -3167,8 +3169,8 @@
       if (info.vehicles) applyVehicles(info.vehicles);
       if (info.tradeOnly.ships) { state.ships = info.tradeOnly.ships; state.ownedShipIDs = info.tradeOnly.owned || []; }
       state.trade = info.tradeOnly; ui.tab = 'trade';
-      for (const [name, set] of [['A-default', {}], ['B-from-ruin', { from: 'Ruin Station' }], ['C-avoid-lawless', { from: 'Ruin Station', avoid: true }], ['D-small-budget', { budget: 8000 }], ['E-anywhere', { anywhere: true }]]) {
-        state.tradeSystems = { stanton: true, nyx: !set.avoid, pyro: !set.avoid }; state.tradeScope = set.anywhere ? 'anywhere' : 'near'; state.tradeBudget = set.budget || 250000;
+      for (const [name, set] of [['A-default', {}], ['B-from-ruin', { from: 'Ruin Station' }], ['C-avoid-lawless', { from: 'Ruin Station', avoid: true }], ['D-small-budget', { budget: 8000 }], ['E-anywhere', { anywhere: true }], ['F-dark', { dark: true }]]) {
+        state.tradeSystems = { stanton: true, nyx: !set.avoid, pyro: !set.avoid }; state.ground = set.dark ? 'dark' : 'light'; document.documentElement.dataset.ground = state.ground; state.tradeScope = set.anywhere ? 'anywhere' : 'near'; state.tradeBudget = set.budget || 250000;
         const from = set.from ? state.locations.find((l) => l.name === set.from) : state.locations.find((l) => l.name === 'Port Tressler');
         state.tradeFromID = from ? from.id : ''; ui.tradeCache = null; ui.tradePick = ''; render();
         for (let i = 0, y = 0; i < 4 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('X-' + name + '-' + i); }

@@ -675,3 +675,11 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .trade-key li > span:nth-child(2) > div { margin-top: 2px; }
 .map-key.trade-key { grid-template-columns: max-content minmax(0, 1fr); align-items: start; min-width: 0; }
 .map-key.trade-key .n { margin-top: 2px; }
+
+/* Toggle buttons: selected looks like the selected main tab (white on a dark screen). */
+.btn.toggle.on, .btn.toggle.on:hover { background: var(--text); color: var(--ground); border-color: var(--text); font-weight: 600; }
+.btn.toggle:not(.on) { opacity: .6; }
+.btn.toggle:not(.on):hover { opacity: 1; }
+.btn.toggle .sysdot { margin-right: .45em; }
+.row.tight { gap: 6px; flex-wrap: nowrap; align-items: center; }
+.trade-here { white-space: nowrap; padding: 0 4px; }

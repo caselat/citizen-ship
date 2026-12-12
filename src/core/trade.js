@@ -168,7 +168,7 @@
       for (const chain of beam) {
         const last = chain.hops[chain.hops.length - 1];
         for (const hop of hopsFrom(last.sell.loc.id, chain.money, 8)) {
-          if (chain.hops.some((h) => h.sell.loc.id === hop.sell.loc.id)) continue; // no going round in circles
+          if (hop.sell.loc.id === chain.hops[0].buy.loc.id || chain.hops.some((h) => h.sell.loc.id === hop.sell.loc.id)) continue; // no going round in circles
           const grown = { hops: chain.hops.concat(hop), money: chain.money + hop.profit, profit: chain.profit + hop.profit, minutes: chain.minutes + hop.leg + stop };
           next.push(grown);
           done.push(grown);
