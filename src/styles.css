@@ -643,8 +643,6 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .trade-runs tbody tr { cursor: pointer; }
 .trade-runs tr.on td { background: rgba(127, 127, 127, .16); }
 .trade-runs .old { font-size: .8em; border: 1px solid currentColor; padding: 0 3px; border-radius: 3px; }
-.sys { font-size: .78em; opacity: .7; }
-.sys.lawless { color: #d33; opacity: 1; }
 .trade-detail { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
 .trade-detail .map-key { margin: 0; }
 .trade-map .maps.one { grid-template-columns: minmax(0, 1fr); }
@@ -660,3 +658,20 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
   .trade-map svg { max-height: calc(100vh - 190px); width: 100%; }
   .trade-note { display: none; }
 }
+
+/* System safety colours: Stanton green, Nyx orange, Pyro red. */
+:root { --sys-safe: #1f9d55; --sys-risky: #e8890c; --sys-danger: #d63031; }
+.sysdot { display: inline-block; width: .62em; height: .62em; border-radius: 50%; margin-right: .4em; vertical-align: .06em; flex: none; }
+.sysdot.safe { background: var(--sys-safe); }
+.sysdot.risky { background: var(--sys-risky); }
+.sysdot.danger { background: var(--sys-danger); }
+.trade-systems { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; min-height: 40px; }
+.trade-systems .trade-check { padding-bottom: 0; }
+.trade-runs col.c-what { width: 16%; } .trade-runs col.c-at { width: 25%; } .trade-runs col.c-at2 { width: 32%; }
+.trade-runs col.c-n { width: 8%; } .trade-runs col.c-route { width: 70%; }
+.trade-runs.with-there col.c-at { width: 22%; }
+.trade-runs .hop { font-size: .85em; opacity: .75; margin: 0 .15em; }
+.trade-runs-tile .row + .trade-runs, .trade-runs-tile .row + .empty, .trade-runs-tile .row + .muted { margin-bottom: 14px; }
+.trade-key li > span:nth-child(2) > div { margin-top: 2px; }
+.map-key.trade-key { grid-template-columns: max-content minmax(0, 1fr); align-items: start; min-width: 0; }
+.map-key.trade-key .n { margin-top: 2px; }

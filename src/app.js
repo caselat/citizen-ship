@@ -13,7 +13,7 @@
   // Everything in `state` is saved to disk. `ui` is not.
   const state = {
     // Trade tab
-    tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystem: 'all', tradeAvoidLawless: false, tradeSort: 'rate',
+    tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate',
     trade: null, // { prices, terminals, fetchedAt } from UEX
     priority: 'AUEC Rep',
     currentLocationID: 'auto',
@@ -2052,27 +2052,35 @@
   // Buy here, sell there, from UEX's player-reported prices. See src/core/trade.js.
   const JUMP_MINUTES = 12; // a guess: a trip through a jump point, gateway to gateway
   const FLIGHT_MINUTES = 4; // a guess: undock or take off, spool, and land, on top of quantum time
+  // Systems by safety: green policed, orange lawless but quieter, red lawless.
+  const TRADE_SYSTEMS = [['stanton', 'Stanton', 'safe'], ['nyx', 'Nyx', 'risky'], ['pyro', 'Pyro', 'danger']];
   const tradeStale = () => !state.trade || Date.now() - (state.trade.fetchedAt || 0) > 60 * 60 * 1000;
+  const tradeSystemsOn = () => { const on = state.tradeSystems || {}; return new Set(TRADE_SYSTEMS.map(([id]) => id).filter((id) => on[id] !== false)); };
 
   function tradeShip() {
     const mine = activeShips();
     return mine.find((s) => s.id === state.tradeShipID) || mine.slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0))[0] || null;
   }
 
-  // Where a run starts: where you are, else the place picked in the From box.
+  // Where you start: the place picked in the From box, else where you are.
   function tradeFromID() {
     if (state.tradeFromID && state.locations.some((l) => l.id === state.tradeFromID)) return state.tradeFromID;
     return hereLocationID();
   }
 
   const tradePlaceLabel = (loc) => (loc ? loc.name + ', ' + String(loc.system || '').replace(/^./, (c) => c.toUpperCase()) : '');
+  const sysClass = (system) => { const hit = TRADE_SYSTEMS.find(([id]) => id === String(system || '').toLowerCase()); return hit ? hit[2] : ''; };
+  // A place with its system's colour dot.
+  const tradePlace = (loc) => '<span class="place"><i class="sysdot ' + sysClass(loc && loc.system) + '"></i>' + esc(loc ? loc.name : '?') + '</span>';
 
   // Worked out once per change of inputs: matching UEX terminals to places and timing every leg is slow.
   function tradeResults() {
     if (!state.trade || !state.locations.length) return null;
     const ship = tradeShip();
     const fromID = tradeFromID();
-    const key = [state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, state.tradeSystem, state.tradeAvoidLawless, state.tradeSort, state.locations.length].join('|');
+    const systems = tradeSystemsOn();
+    const anywhere = state.tradeScope === 'anywhere';
+    const key = [state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, [...systems].join(','), anywhere, state.tradeSort, state.locations.length].join('|');
     if (ui.tradeCache && ui.tradeCache.key === key) return ui.tradeCache;
     if (!ui.tradePlaces || ui.tradePlaces.key !== state.trade.fetchedAt + '|' + state.locations.length) {
       const bySystem = new Map();
@@ -2085,30 +2093,35 @@
       ui.tradePlaces = { key: state.trade.fetchedAt + '|' + state.locations.length, places: trade.placeTerminals(state.trade.terminals, match) };
     }
     const places = ui.tradePlaces.places;
-    const systems = state.tradeSystem === 'all' ? null : new Set([state.tradeSystem]);
-    const offers = trade.offers(state.trade.prices, state.trade.terminals, places, { systems, avoidLawless: state.tradeAvoidLawless, maxAgeDays: 7 });
+    const offers = trade.offers(state.trade.prices, state.trade.terminals, places, { systems: systems.size ? systems : new Set(['none']), maxAgeDays: 7 });
     const speed = (ship && ship.quantumSpeed > 0) ? ship.quantumSpeed : 2e8;
     const legs = new Map();
+    // Quantum time is seconds for short hops, so each leg also gets FLIGHT_MINUTES for leaving, spooling and arriving.
     const minutes = (a, b) => {
       if (a === b) return 0;
       const k = a < b ? a + '>' + b : b + '>' + a;
-      // Quantum time is seconds for short hops, so each leg also gets FLIGHT_MINUTES for leaving, spooling and arriving.
       if (!legs.has(k)) { const d = locations.distanceBetween(a, b, state.locations, allJumps()); legs.set(k, d && d.distance >= 0 ? d.distance / speed / 60 + FLIGHT_MINUTES + (d.jumps || 0) * JUMP_MINUTES : null); }
       return legs.get(k);
     };
-    const runs = ship ? trade.bestRuns({ offers, budget: Number(state.tradeBudget) || 0, cargo: ship.cargoCapacity || 0, maxBox: ship.maxContainerSCU || null,
-      fromID, minutes, stopMinutes: Number(state.minutesHangarStop) || 8, sortBy: state.tradeSort, limit: 12 }) : [];
-    runs.forEach((r, i) => { r.id = 'r' + i + '-' + r.commodity; });
-    ui.tradeCache = { key, ship, fromID, runs, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
+    const input = { offers, budget: Number(state.tradeBudget) || 0, cargo: ship ? ship.cargoCapacity || 0 : 0, maxBox: ship ? ship.maxContainerSCU || null : null,
+      fromID: anywhere ? null : fromID, anywhere, minutes, stopMinutes: Number(state.minutesHangarStop) || 8, sortBy: state.tradeSort };
+    const runs = ship ? trade.bestRuns(Object.assign({}, input, { limit: 12 })) : [];
+    const chains = ship ? trade.bestChains(Object.assign({}, input, { fromID, hops: 3, limit: 6 })) : [];
+    // Each pick as a list of hops, and how far its first stop is from you.
+    const toStart = (locID) => (fromID ? minutes(fromID, locID) : null);
+    const items = runs.map((r, i) => ({ id: 'r' + i, kind: 'run', hops: [r], profit: r.profit, minutes: r.minutes, rate: r.rate, toStart: toStart(r.buy.loc.id) }))
+      .concat(chains.map((c, i) => ({ id: 'c' + i, kind: 'chain', hops: c.hops, profit: c.profit, minutes: c.minutes, rate: c.rate, toStart: toStart(c.hops[0].buy.loc.id) })));
+    ui.tradeCache = { key, ship, fromID, anywhere, items, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
     return ui.tradeCache;
   }
 
-  function tradeMapTile(run, fromID) {
-    const locOf = (id) => state.locations.find((l) => l.id === id) || null;
+  // The map of a pick: start, then each stop, buying (pick up), selling (drop off) or both.
+  function tradeMapTile(item, fromID) {
     const stops = [];
-    if (fromID && fromID !== run.buy.loc.id) stops.push({ label: 'Start', name: tradePlaceLabel(locOf(fromID)), loc: locOf(fromID), key: fromID });
-    stops.push({ label: '1', name: run.buy.loc.name, loc: run.buy.loc, key: run.buy.loc.id, pick: true });
-    stops.push({ label: '2', name: run.sell.loc.name, loc: run.sell.loc, key: run.sell.loc.id, drop: true });
+    const first = item.hops[0].buy.loc;
+    if (fromID && fromID !== first.id) { const loc = state.locations.find((l) => l.id === fromID); stops.push({ label: 'Start', name: loc ? loc.name : '', loc, key: fromID }); }
+    stops.push({ label: '1', name: first.name, loc: first, key: first.id, pick: true });
+    item.hops.forEach((h, i) => stops.push({ label: String(i + 2), name: h.sell.loc.name, loc: h.sell.loc, key: h.sell.loc.id + '#' + i, drop: true, pick: i < item.hops.length - 1 }));
     const maps = routeMap.routeMaps(stops, state.locations, allJumps(), { width: 640, height: 460, numbersOnly: true, scenery: true });
     if (!maps.svg.length) return '<div class="warn">These places have no map position.</div>';
     const routeKey = 'trade>' + stops.map((x) => x.key).join('>');
@@ -2118,65 +2131,97 @@
     return tabs + '<div class="maps one">' + maps.svg[shown] + '</div>';
   }
 
+  // The steps of a pick, one line per stop: what to sell there and what to buy.
+  function tradeSteps(item, fromID, now) {
+    const lines = [];
+    const first = item.hops[0].buy;
+    if (fromID && fromID !== first.loc.id) lines.push('<li><span class="n start">Start</span><span>' + tradePlace(state.locations.find((l) => l.id === fromID)) + (item.toStart != null ? '<div class="muted small">' + scoring.formatMinutes(item.toStart) + ' to the first stop</div>' : '') + '</span></li>');
+    const buyText = (h) => 'Buy ' + fmt(h.units) + ' SCU ' + esc(h.commodity) + ' <span class="muted small">' + fmt(h.buy.price) + ' each, ' + fmt(h.cost) + ' total' +
+      (h.buy.sizes && h.buy.sizes.length ? ', boxes of ' + esc(h.buy.sizes.join(', ')) + ' SCU' : '') + (h.buy.scu > 0 ? ', ' + fmt(h.buy.scu) + ' in stock' : '') + ', reported ' + trade.ageText(h.buy.at, now) + '</span>';
+    const sellText = (h) => 'Sell ' + esc(h.commodity) + ' <span class="muted small">' + fmt(h.sell.price) + ' each, ' + fmt(h.units * h.sell.price) + ' back, minus ' + fmt(h.cost) + ' cost = +' + fmt(h.profit) +
+      (h.sell.scu > 0 ? ', wants up to ' + fmt(h.sell.scu) : '') + ', reported ' + trade.ageText(h.sell.at, now) + '</span>';
+    lines.push('<li><span class="n pick">1</span><span>' + tradePlace(first.loc) + '<div>' + buyText(item.hops[0]) + '</div></span></li>');
+    item.hops.forEach((h, i) => {
+      const next = item.hops[i + 1];
+      lines.push('<li><span class="n ' + (next ? 'both' : 'drop') + '">' + (i + 2) + '</span><span>' + tradePlace(h.sell.loc) + '<div>' + sellText(h) + '</div>' + (next ? '<div>' + buyText(next) + '</div>' : '') + '</span></li>');
+    });
+    return '<ol class="map-key trade-key">' + lines.join('') + '</ol>';
+  }
+
   function viewTrade() {
     const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
     const res = tradeResults();
     const ship = res ? res.ship : tradeShip();
     const now = Math.floor(Date.now() / 1000);
-    const cap = (s) => String(s || '').replace(/^./, (c) => c.toUpperCase());
     const age = state.trade ? 'Prices from UEX, fetched ' + trade.ageText(Math.floor(state.trade.fetchedAt / 1000), now) : 'No prices yet';
     const fromID = tradeFromID();
     const hereID = hereLocationID();
+    const on = tradeSystemsOn();
+    const lawlessOff = !on.has('pyro') && !on.has('nyx');
     const fromList = '<datalist id="trade-places">' + state.locations.filter((l) => /station|outpost|landingzone|city|settlement|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, ''))).map((l) => '<option value="' + esc(tradePlaceLabel(l)) + '"></option>').join('') + '</datalist>';
     const fromLoc = fromID ? state.locations.find((l) => l.id === fromID) : null;
+    const anywhere = state.tradeScope === 'anywhere';
     const controls =
       '<div class="tile full trade-controls"><div class="row">' +
       '<label class="field"><span class="muted small">I can spend (aUEC)</span><input type="number" min="0" step="1000" data-bind="tradeBudget" value="' + esc(state.tradeBudget) + '"></label>' +
       '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
-      '<label class="field"><span class="muted small">Starting from' + (!state.tradeFromID && hereID ? ' (where you are)' : '') + '</span><input type="text" id="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '">' + fromList + '</label>' +
+      '<label class="field"><span class="muted small">I am at' + (!state.tradeFromID && hereID ? ' (from the game)' : '') + '</span><input type="text" id="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '">' + fromList + '</label>' +
       (state.tradeFromID && hereID ? '<button class="btn small-btn" data-action="trade-here">Use where I am</button>' : '') +
-      '<label class="field"><span class="muted small">Systems</span><select data-bind="tradeSystem">' + [['all', 'All'], ['stanton', 'Stanton'], ['pyro', 'Pyro'], ['nyx', 'Nyx']].map(([v, t]) => '<option value="' + v + '"' + (state.tradeSystem === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
-      '<label class="trade-check"><input type="checkbox" data-bind="tradeAvoidLawless"' + (state.tradeAvoidLawless ? ' checked' : '') + '> Avoid Pyro and Nyx</label>' +
+      '<div class="field"><span class="muted small">Runs starting</span><div class="seg"><button class="btn small-btn' + (!anywhere ? ' solid' : '') + '" data-action="trade-scope" data-id="near">Near me</button><button class="btn small-btn' + (anywhere ? ' solid' : '') + '" data-action="trade-scope" data-id="anywhere">Anywhere</button></div></div>' +
+      '<div class="field"><span class="muted small">Systems</span><div class="trade-systems">' +
+        TRADE_SYSTEMS.map(([id, label, cls]) => '<label class="trade-check sys-' + cls + '"><input type="checkbox" data-trade-system="' + id + '"' + (on.has(id) ? ' checked' : '') + '><i class="sysdot ' + cls + '"></i>' + label + '</label>').join('') +
+        '<label class="trade-check"><input type="checkbox" data-trade-lawless' + (lawlessOff ? ' checked' : '') + '> Avoid lawless</label></div></div>' +
       '<label class="field"><span class="muted small">Best by</span><select data-bind="tradeSort"><option value="rate"' + (state.tradeSort === 'rate' ? ' selected' : '') + '>Profit per minute</option><option value="profit"' + (state.tradeSort === 'profit' ? ' selected' : '') + '>Total profit</option></select></label>' +
       '<span class="push muted small">' + esc(age) + '</span><button class="btn small-btn" data-action="trade-sync"' + (ui.tradeBusy ? ' disabled' : '') + '>' + (ui.tradeBusy ? 'Fetching' : 'Refresh prices') + '</button>' +
       '</div>' + (ui.tradeError ? '<div class="warn">' + esc(ui.tradeError) + '</div>' : '') +
       '<p class="muted small trade-note">Prices are player reports, so they can be old or from another server. Trading uses your own money: lose the ship and you lose the cargo.</p></div>';
     if (!state.trade) return '<div class="bento">' + controls + '<div class="tile outline full"><div class="empty"><strong>' + (ui.tradeBusy ? 'Getting prices from UEX' : 'No prices yet.') + '</strong>' + (ui.tradeBusy ? '' : 'Press Refresh prices.') + '</div></div></div>';
     if (!res) return '<div class="bento">' + controls + '<div class="tile outline full"><div class="empty"><strong>Places not loaded.</strong>Sync data in Settings first.</div></div></div>';
-    if (!ui.tradePick || !res.runs.some((r) => r.id === ui.tradePick)) ui.tradePick = res.runs.length ? res.runs[0].id : '';
-    const pick = res.runs.find((r) => r.id === ui.tradePick);
+    if (!ui.tradePick || !res.items.some((r) => r.id === ui.tradePick)) ui.tradePick = res.items.length ? res.items[0].id : '';
+    const pick = res.items.find((r) => r.id === ui.tradePick);
     const stale = (at) => at && now - at > 86400;
-    const sysTag = (o) => '<span class="sys' + (trade.LAWLESS.has(o.system) ? ' lawless' : '') + '" title="' + (trade.LAWLESS.has(o.system) ? 'Lawless' : 'Policed') + '">' + esc(cap(o.system)) + '</span>';
-    const where = (o) => esc(o.loc.name) + ' ' + sysTag(o);
-    const runsHTML = res.runs.length
-      ? '<table class="sheet trade-runs"><colgroup><col style="width:17%"><col style="width:26%"><col style="width:26%"><col style="width:8%"><col style="width:9%"><col style="width:7%"><col style="width:7%"></colgroup>' +
-        '<thead><tr><th>Commodity</th><th>Buy at</th><th>Sell at</th><th class="num">SCU</th><th class="num">Profit</th><th class="num">Time</th><th class="num">/ min</th></tr></thead><tbody>' +
-        res.runs.map((r) => '<tr class="' + (r.id === ui.tradePick ? 'on' : '') + '" data-action="trade-pick" data-id="' + esc(r.id) + '">' +
-          '<td><strong>' + esc(r.commodity) + '</strong></td>' +
-          '<td>' + where(r.buy) + ' <span class="muted">' + fmt(r.buy.price) + (stale(r.buy.at) ? ' <span class="old" title="Reported ' + trade.ageText(r.buy.at, now) + '">old</span>' : '') + '</span></td>' +
-          '<td>' + where(r.sell) + ' <span class="muted">' + fmt(r.sell.price) + (stale(r.sell.at) ? ' <span class="old" title="Reported ' + trade.ageText(r.sell.at, now) + '">old</span>' : '') + '</span></td>' +
-          '<td class="num">' + fmt(r.units) + '</td><td class="num"><strong>+' + fmt(r.profit) + '</strong></td><td class="num">' + scoring.formatMinutes(r.minutes) + '</td><td class="num">' + fmt(r.rate) + '</td></tr>').join('') +
+    const price = (o) => ' <span class="muted">' + fmt(o.price) + (stale(o.at) ? ' <span class="old" title="Reported ' + trade.ageText(o.at, now) + '">old</span>' : '') + '</span>';
+    const runs = res.items.filter((x) => x.kind === 'run');
+    const chains = res.items.filter((x) => x.kind === 'chain');
+    const getThere = (x) => (anywhere && x.toStart != null ? '<td class="num muted">' + scoring.formatMinutes(x.toStart) + '</td>' : '');
+    const runsHTML = runs.length
+      ? '<table class="sheet trade-runs' + (anywhere ? ' with-there' : '') + '"><colgroup><col class="c-what"><col class="c-at"><col class="c-at"><col class="c-n"><col class="c-n"><col class="c-n"><col class="c-n">' + (anywhere ? '<col class="c-n">' : '') + '</colgroup>' +
+        '<thead><tr><th>Commodity</th><th>Buy at</th><th>Sell at</th><th class="num">SCU</th><th class="num">Profit</th><th class="num">Time</th><th class="num">/ min</th>' + (anywhere ? '<th class="num" title="From where you are to the first stop, not counted in Time">Get there</th>' : '') + '</tr></thead><tbody>' +
+        runs.map((x) => { const r = x.hops[0]; return '<tr class="' + (x.id === ui.tradePick ? 'on' : '') + '" data-action="trade-pick" data-id="' + x.id + '">' +
+          '<td><strong>' + esc(r.commodity) + '</strong></td><td>' + tradePlace(r.buy.loc) + price(r.buy) + '</td><td>' + tradePlace(r.sell.loc) + price(r.sell) + '</td>' +
+          '<td class="num">' + fmt(r.units) + '</td><td class="num"><strong>+' + fmt(x.profit) + '</strong></td><td class="num">' + scoring.formatMinutes(x.minutes) + '</td><td class="num">' + fmt(x.rate) + '</td>' + getThere(x) + '</tr>'; }).join('') +
         '</tbody></table>'
       : '<div class="empty"><strong>No profitable run found.</strong>Try a bigger budget, another ship, or more systems.</div>';
+    const chainsHTML = chains.length
+      ? '<table class="sheet trade-runs"><colgroup><col class="c-route"><col class="c-n"><col class="c-n"><col class="c-n">' + (anywhere ? '<col class="c-n">' : '') + '</colgroup>' +
+        '<thead><tr><th>Route</th><th class="num">Profit</th><th class="num">Time</th><th class="num">/ min</th>' + (anywhere ? '<th class="num">Get there</th>' : '') + '</tr></thead><tbody>' +
+        chains.map((x) => '<tr class="' + (x.id === ui.tradePick ? 'on' : '') + '" data-action="trade-pick" data-id="' + x.id + '"><td>' + tradePlace(x.hops[0].buy.loc) +
+          x.hops.map((h) => ' <span class="hop">' + esc(h.commodity) + ' →</span> ' + tradePlace(h.sell.loc)).join('') + '</td>' +
+          '<td class="num"><strong>+' + fmt(x.profit) + '</strong></td><td class="num">' + scoring.formatMinutes(x.minutes) + '</td><td class="num">' + fmt(x.rate) + '</td>' + getThere(x) + '</tr>').join('') +
+        '</tbody></table>'
+      : '<div class="muted small">No chain beats a single run with these settings.</div>';
+    const anyLawless = pick && pick.hops.some((h) => trade.LAWLESS.has(h.buy.system) || trade.LAWLESS.has(h.sell.system));
+    const atRisk = pick ? Math.max(...pick.hops.map((h) => h.cost)) : 0;
     const detail = pick
-      ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + esc(pick.commodity) + ': +' + fmt(pick.profit) + ' aUEC profit</h2><span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + ', counting flying, jumps and two stops</span></div>' +
-        '<div class="trade-detail"><div class="trade-steps"><ol class="map-key">' +
-        (res.fromID && res.fromID !== pick.buy.loc.id ? '<li><span class="n start">Start</span><span>' + esc(tradePlaceLabel(state.locations.find((l) => l.id === res.fromID))) + '</span><span></span></li>' : '') +
-        '<li><span class="n pick">1</span><span>Buy ' + fmt(pick.units) + ' SCU at ' + esc(pick.buy.loc.name) + '<div class="muted small">' + esc(pick.buy.terminal.name) + ', ' + fmt(pick.buy.price) + ' each, ' + fmt(pick.cost) + ' total' +
-          (pick.buy.sizes && pick.buy.sizes.length ? ', boxes of ' + esc(pick.buy.sizes.join(', ')) + ' SCU' : '') + (pick.buy.scu > 0 ? ', ' + fmt(pick.buy.scu) + ' SCU in stock' : '') + ', reported ' + trade.ageText(pick.buy.at, now) + '</div></span><span></span></li>' +
-        '<li><span class="n drop">2</span><span>Sell at ' + esc(pick.sell.loc.name) + '<div class="muted small">' + esc(pick.sell.terminal.name) + ', ' + fmt(pick.sell.price) + ' each, ' + fmt(pick.units * pick.sell.price) + ' back, minus ' + fmt(pick.cost) + ' cost = +' + fmt(pick.profit) +
-          (pick.sell.scu > 0 ? ', wants up to ' + fmt(pick.sell.scu) + ' SCU' : '') + ', reported ' + trade.ageText(pick.sell.at, now) + '</div></span><span></span></li></ol>' +
-        (trade.LAWLESS.has(pick.buy.system) || trade.LAWLESS.has(pick.sell.system) ? '<div class="warn">Goes through lawless space with ' + fmt(pick.cost) + ' aUEC of your own cargo on board.</div>' : '') +
+      ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + (pick.kind === 'chain' ? plural(pick.hops.length, 'hop') + ': ' : esc(pick.hops[0].commodity) + ': ') + '+' + fmt(pick.profit) + ' aUEC</h2>' +
+        '<span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + (anywhere ? ' from the first stop' : '') + ', counting flying, jumps and stops</span></div>' +
+        '<div class="trade-detail"><div class="trade-steps">' + tradeSteps(pick, res.fromID, now) +
+        (anyLawless ? '<div class="warn">Goes through lawless space with up to ' + fmt(atRisk) + ' aUEC of your own cargo on board.</div>' : '') +
         '</div><div class="trade-map">' + tradeMapTile(pick, res.fromID) + '</div></div></div>'
       : '';
     const list = res.overview.filter((o) => o.buy || o.sell).slice(0, ui.tradeAll ? 400 : 25);
-    const overviewHTML = '<div class="tile full"><div class="row"><h2>Commodities</h2><span class="muted small push">Cheapest buy and best sell in the systems picked, biggest gap first</span></div>' +
-      '<table class="sheet"><thead><tr><th>Commodity</th><th>Cheapest to buy</th><th>Best place to sell</th><th class="num">Gap per SCU</th></tr></thead><tbody>' +
-      list.map((o) => '<tr><td>' + esc(o.commodity) + '</td><td>' + (o.buy ? fmt(o.buy.price) + ' at ' + where(o.buy) : '<span class="muted">not sold</span>') + '</td><td>' + (o.sell ? fmt(o.sell.price) + ' at ' + where(o.sell) : '<span class="muted">not bought</span>') + '</td><td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>').join('') +
+    const overviewHTML = '<div class="tile full"><div class="row"><h2>Commodities</h2><span class="muted small push">Cheapest buy and best sell in the systems ticked, biggest gap first</span></div>' +
+      '<table class="sheet trade-runs"><colgroup><col class="c-what"><col class="c-at2"><col class="c-at2"><col class="c-n"></colgroup><thead><tr><th>Commodity</th><th>Cheapest to buy</th><th>Best place to sell</th><th class="num">Gap per SCU</th></tr></thead><tbody>' +
+      list.map((o) => '<tr><td>' + esc(o.commodity) + '</td><td>' + (o.buy ? tradePlace(o.buy.loc) + price(o.buy) : '<span class="muted">not sold</span>') + '</td><td>' + (o.sell ? tradePlace(o.sell.loc) + price(o.sell) : '<span class="muted">not bought</span>') + '</td><td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>').join('') +
       '</tbody></table>' + (res.overview.length > 25 && !ui.tradeAll ? '<button class="btn small-btn" data-action="trade-all">Show all ' + res.overview.length + '</button>' : '') +
       '<p class="muted small">' + fmt(res.placed) + ' of ' + fmt(res.terminals) + ' UEX terminals matched to places on the map. Prices older than a week are left out.</p></div>';
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
-    return '<div class="bento">' + controls + shipNote + '<div class="tile full trade-runs-tile"><div class="row"><h2>Best runs</h2><span class="muted small push">' + (ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '') + (res.fromID ? '' : '. Pick a start to count the trip to the first stop') + '</span></div>' + runsHTML + '</div>' + detail + overviewHTML + '</div>';
+    const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
+    const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
+    return '<div class="bento">' + controls + shipNote +
+      '<div class="tile full trade-runs-tile">' + head('Best runs', shipText + (anywhere ? '. Time counts from the first stop' : res.fromID ? '' : '. Pick where you are to count the trip to the first stop')) + runsHTML +
+      head('Chains', 'Each stop sells and buys again, so the money grows') + chainsHTML + '</div>' +
+      detail + overviewHTML + '</div>';
   }
 
   function viewSettings() {
@@ -2716,6 +2761,7 @@
       render();
     },
     'trade-here': () => { state.tradeFromID = ''; save(); render(); },
+    'trade-scope': (id) => { state.tradeScope = id === 'anywhere' ? 'anywhere' : 'near'; save(); render(); },
     'trade-all': () => { ui.tradeAll = true; render(); },
     'trade-pick': (id) => { ui.tradePick = ui.tradePick === id ? '' : id; ui.motion = ''; render(); },
     paste: () => readContract('clipboard'),
@@ -2916,6 +2962,14 @@
       save(); render();
       return;
     }
+    if (el.dataset.tradeSystem !== undefined || el.dataset.tradeLawless !== undefined) {
+      // System boxes; "Avoid lawless" ticks Pyro and Nyx off (or back on).
+      const sys = Object.assign({ stanton: true, nyx: true, pyro: true }, state.tradeSystems || {});
+      if (el.dataset.tradeLawless !== undefined) { sys.pyro = !el.checked; sys.nyx = !el.checked; }
+      else sys[el.dataset.tradeSystem] = el.checked;
+      state.tradeSystems = sys; save(); render();
+      return;
+    }
     if (el.id === 'trade-from') {
       // A place typed or picked in the Trade tab's From box.
       const text = el.value.trim();
@@ -3113,11 +3167,12 @@
       if (info.vehicles) applyVehicles(info.vehicles);
       if (info.tradeOnly.ships) { state.ships = info.tradeOnly.ships; state.ownedShipIDs = info.tradeOnly.owned || []; }
       state.trade = info.tradeOnly; ui.tab = 'trade';
-      for (const [name, set] of [['A-default', {}], ['B-from-ruin', { from: 'Ruin Station' }], ['C-avoid-lawless', { from: 'Ruin Station', avoid: true }], ['D-small-budget', { budget: 8000 }]]) {
-        state.tradeAvoidLawless = !!set.avoid; state.tradeBudget = set.budget || 250000;
+      for (const [name, set] of [['A-default', {}], ['B-from-ruin', { from: 'Ruin Station' }], ['C-avoid-lawless', { from: 'Ruin Station', avoid: true }], ['D-small-budget', { budget: 8000 }], ['E-anywhere', { anywhere: true }]]) {
+        state.tradeSystems = { stanton: true, nyx: !set.avoid, pyro: !set.avoid }; state.tradeScope = set.anywhere ? 'anywhere' : 'near'; state.tradeBudget = set.budget || 250000;
         const from = set.from ? state.locations.find((l) => l.name === set.from) : state.locations.find((l) => l.name === 'Port Tressler');
         state.tradeFromID = from ? from.id : ''; ui.tradeCache = null; ui.tradePick = ''; render();
         for (let i = 0, y = 0; i < 4 && y < document.body.scrollHeight; i++, y += window.innerHeight - 80) { window.scrollTo(0, y); await shot('X-' + name + '-' + i); }
+        if (ui.tradeCache && ui.tradeCache.items.some((x) => x.id === 'c0')) { ui.tradePick = 'c0'; render(); const t = document.querySelector('.trade-pick'); if (t) window.scrollTo(0, t.offsetTop - 70); await shot('X-' + name + '-chain'); ui.tradePick = ''; }
         window.scrollTo(0, 0);
       }
       await api.selfTestDone();

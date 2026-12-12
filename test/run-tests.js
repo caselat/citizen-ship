@@ -2145,4 +2145,21 @@ test('Trade: the best run fits the budget, the hold and the stock, one per commo
   assert.strictEqual(T.ageText(now - 7200, now), '2 h ago');
 });
 
+test('Trade chains: each hop buys where the last sold, and the money grows', () => {
+  const T = require('../src/core/trade.js');
+  const now = 1800000000;
+  const row = (c, t, buy, sell) => ({ id_commodity: c.length, id_terminal: t, commodity_name: c, price_buy: buy || 0, price_sell: sell || 0, scu_buy: 1000, scu_sell: 1000, date_modified: now });
+  const prices = T.trimPrices([row('Gold', 1, 100), row('Gold', 2, 0, 150), row('Ice', 2, 50), row('Ice', 3, 0, 90), row('Gold', 3, 0, 120)]);
+  const terminals = T.trimTerminals([1, 2, 3].map((id) => ({ id, name: 'T' + id, type: 'commodity', star_system_name: 'Stanton', space_station_name: 'S' + id, is_available: 1, is_available_live: 1 })));
+  const places = T.placeTerminals(terminals, (text) => ({ id: text.slice(0, 2), system: 'stanton' }));
+  const offers = T.offers(prices, terminals, places, { now });
+  const chains = T.bestChains({ offers, budget: 10000, cargo: 1000, fromID: 'S1', minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 5, sortBy: 'profit' });
+  const best = chains[0];
+  // 10,000 buys 100 Gold at S1, sold at S2 for 15,000; that 15,000 buys 300 Ice at S2, sold at S3.
+  assert.deepStrictEqual(best.hops.map((h) => [h.commodity, h.buy.loc.id, h.sell.loc.id, h.units]), [['Gold', 'S1', 'S2', 100], ['Ice', 'S2', 'S3', 300]]);
+  assert.strictEqual(best.profit, 5000 + 12000);
+  // From S1: 0 to reach, then each hop a 10 minute leg and a stop at every place = 5 + 10 + 5 + 10 + 5.
+  assert.strictEqual(best.minutes, 35);
+});
+
 console.log('\n' + passed + ' passed');

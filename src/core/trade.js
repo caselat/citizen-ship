@@ -118,6 +118,73 @@
     return runs.filter((r) => (seen.has(r.commodity) ? false : seen.add(r.commodity))).slice(0, input.limit || 10);
   }
 
+  // Chains: a run of 2 or more hops, each buying where the last one sold, so the money from
+  // one sale pays for the next. input as bestRuns, plus hops (most hops, default 3) and
+  // anywhere (true: the trip to the first stop is not counted).
+  // Each chain: { hops: [{ commodity, buy, sell, units, cost, profit }], profit, minutes, rate }
+  function bestChains(input) {
+    const cargo = Math.max(0, input.cargo || 0);
+    const stop = Math.max(0, input.stopMinutes || 0);
+    const maxHops = Math.max(2, input.hops || 3);
+    if (!cargo || !(input.budget > 0)) return [];
+    const buysAt = new Map();
+    for (const c of input.offers.values()) {
+      for (const buy of c.buys) {
+        const smallest = buy.sizes && buy.sizes.length ? Math.min(...buy.sizes) : null;
+        if (input.maxBox && smallest && smallest > input.maxBox) continue;
+        if (!buysAt.has(buy.loc.id)) buysAt.set(buy.loc.id, []);
+        buysAt.get(buy.loc.id).push({ c, buy });
+      }
+    }
+    // The best few hops out of a place (or out of anywhere, for the first hop) with this much money.
+    const hopsFrom = (locID, budget, keep) => {
+      const pool = locID ? buysAt.get(locID) || [] : [].concat(...buysAt.values());
+      const out = [];
+      for (const { c, buy } of pool) {
+        for (const sell of c.sells) {
+          if (sell.loc.id === buy.loc.id || sell.price <= buy.price) continue;
+          let units = Math.min(cargo, Math.floor(budget / buy.price));
+          if (buy.scu > 0) units = Math.min(units, Math.floor(buy.scu));
+          if (sell.scu > 0) units = Math.min(units, Math.floor(sell.scu));
+          if (units <= 0) continue;
+          const leg = input.minutes(buy.loc.id, sell.loc.id);
+          if (leg == null) continue;
+          const profit = units * (sell.price - buy.price);
+          out.push({ commodity: c.name, buy, sell, units, cost: units * buy.price, profit, leg, score: profit / Math.max(1, leg + stop) });
+        }
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out.slice(0, keep);
+    };
+    let beam = [];
+    for (const hop of hopsFrom(null, input.budget, 60)) {
+      const toFirst = input.fromID && !input.anywhere ? input.minutes(input.fromID, hop.buy.loc.id) : 0;
+      if (toFirst == null) continue;
+      beam.push({ hops: [hop], money: input.budget + hop.profit, profit: hop.profit, minutes: toFirst + stop + hop.leg + stop });
+    }
+    const done = [];
+    for (let depth = 1; depth < maxHops; depth++) {
+      const next = [];
+      for (const chain of beam) {
+        const last = chain.hops[chain.hops.length - 1];
+        for (const hop of hopsFrom(last.sell.loc.id, chain.money, 8)) {
+          if (chain.hops.some((h) => h.sell.loc.id === hop.sell.loc.id)) continue; // no going round in circles
+          const grown = { hops: chain.hops.concat(hop), money: chain.money + hop.profit, profit: chain.profit + hop.profit, minutes: chain.minutes + hop.leg + stop };
+          next.push(grown);
+          done.push(grown);
+        }
+      }
+      next.sort((a, b) => b.profit / b.minutes - a.profit / a.minutes);
+      beam = next.slice(0, 80);
+    }
+    done.forEach((c) => { c.rate = c.profit / Math.max(1, c.minutes); });
+    const key = input.sortBy === 'profit' ? (c) => c.profit : (c) => c.rate;
+    done.sort((a, b) => key(b) - key(a));
+    // Different first stops, so the list is not one chain with small changes.
+    const seen = new Set();
+    return done.filter((c) => { const k = c.hops[0].buy.loc.id + '|' + c.hops[0].commodity; return seen.has(k) ? false : seen.add(k); }).slice(0, input.limit || 6);
+  }
+
   // The commodities list: for each, the cheapest place to buy and the best place to sell.
   // near(locID) -> minutes from you, or null; used to prefer a near buy when prices tie.
   function overview(offersByCommodity) {
@@ -141,7 +208,7 @@
     return d + (d === 1 ? ' day ago' : ' days ago');
   }
 
-  const api = { LAWLESS, trimPrices, trimTerminals, placeTerminals, offers, bestRuns, overview, ageText };
+  const api = { LAWLESS, trimPrices, trimTerminals, placeTerminals, offers, bestRuns, bestChains, overview, ageText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.trade = api;
