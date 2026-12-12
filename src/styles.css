@@ -758,3 +758,6 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .fill { margin: 4px 0 6px 26px; padding: 8px 10px; border: 1px dashed rgba(127,127,127,.5); display: grid; gap: 6px; }
 .fill-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .fill-row > span { min-width: 0; }
+
+.fill input.pct { width: 4em; height: 26px; padding: 0 4px; margin: 0 4px; font-size: 13px; }
+.got select { height: 28px; padding-top: 0; padding-bottom: 0; font-size: 13px; }
