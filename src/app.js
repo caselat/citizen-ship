@@ -2155,16 +2155,16 @@
           '<td><strong>' + esc(r.commodity) + '</strong></td>' +
           '<td>' + where(r.buy) + ' <span class="muted">' + fmt(r.buy.price) + (stale(r.buy.at) ? ' <span class="old" title="Reported ' + trade.ageText(r.buy.at, now) + '">old</span>' : '') + '</span></td>' +
           '<td>' + where(r.sell) + ' <span class="muted">' + fmt(r.sell.price) + (stale(r.sell.at) ? ' <span class="old" title="Reported ' + trade.ageText(r.sell.at, now) + '">old</span>' : '') + '</span></td>' +
-          '<td class="num">' + fmt(r.units) + '</td><td class="num"><strong>' + fmt(r.profit) + '</strong></td><td class="num">' + scoring.formatMinutes(r.minutes) + '</td><td class="num">' + fmt(r.rate) + '</td></tr>').join('') +
+          '<td class="num">' + fmt(r.units) + '</td><td class="num"><strong>+' + fmt(r.profit) + '</strong></td><td class="num">' + scoring.formatMinutes(r.minutes) + '</td><td class="num">' + fmt(r.rate) + '</td></tr>').join('') +
         '</tbody></table>'
       : '<div class="empty"><strong>No profitable run found.</strong>Try a bigger budget, another ship, or more systems.</div>';
     const detail = pick
-      ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + esc(pick.commodity) + ': ' + fmt(pick.profit) + ' aUEC profit</h2><span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + ', counting flying, jumps and two stops</span></div>' +
+      ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + esc(pick.commodity) + ': +' + fmt(pick.profit) + ' aUEC profit</h2><span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + ', counting flying, jumps and two stops</span></div>' +
         '<div class="trade-detail"><div class="trade-steps"><ol class="map-key">' +
         (res.fromID && res.fromID !== pick.buy.loc.id ? '<li><span class="n start">Start</span><span>' + esc(tradePlaceLabel(state.locations.find((l) => l.id === res.fromID))) + '</span><span></span></li>' : '') +
         '<li><span class="n pick">1</span><span>Buy ' + fmt(pick.units) + ' SCU at ' + esc(pick.buy.loc.name) + '<div class="muted small">' + esc(pick.buy.terminal.name) + ', ' + fmt(pick.buy.price) + ' each, ' + fmt(pick.cost) + ' total' +
           (pick.buy.sizes && pick.buy.sizes.length ? ', boxes of ' + esc(pick.buy.sizes.join(', ')) + ' SCU' : '') + (pick.buy.scu > 0 ? ', ' + fmt(pick.buy.scu) + ' SCU in stock' : '') + ', reported ' + trade.ageText(pick.buy.at, now) + '</div></span><span></span></li>' +
-        '<li><span class="n drop">2</span><span>Sell at ' + esc(pick.sell.loc.name) + '<div class="muted small">' + esc(pick.sell.terminal.name) + ', ' + fmt(pick.sell.price) + ' each, ' + fmt(pick.units * pick.sell.price) + ' back' +
+        '<li><span class="n drop">2</span><span>Sell at ' + esc(pick.sell.loc.name) + '<div class="muted small">' + esc(pick.sell.terminal.name) + ', ' + fmt(pick.sell.price) + ' each, ' + fmt(pick.units * pick.sell.price) + ' back, minus ' + fmt(pick.cost) + ' cost = +' + fmt(pick.profit) +
           (pick.sell.scu > 0 ? ', wants up to ' + fmt(pick.sell.scu) + ' SCU' : '') + ', reported ' + trade.ageText(pick.sell.at, now) + '</div></span><span></span></li></ol>' +
         (trade.LAWLESS.has(pick.buy.system) || trade.LAWLESS.has(pick.sell.system) ? '<div class="warn">Goes through lawless space with ' + fmt(pick.cost) + ' aUEC of your own cargo on board.</div>' : '') +
         '</div><div class="trade-map">' + tradeMapTile(pick, res.fromID) + '</div></div></div>'
