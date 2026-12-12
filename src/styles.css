@@ -690,6 +690,15 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .trade-controls input[type="number"] { width: 8em; }
 .trade-controls input.trade-from { width: 12em; }
 @media (max-width: 1500px) { .trade-controls .row { flex-wrap: wrap; } }
+/* Every box, dropdown and button in the trade controls is one height, with its label at the top. */
+.trade-controls .row { align-items: start; }
+.trade-controls .field { align-content: start; }
+.trade-controls input, .trade-controls select, .trade-controls .btn { height: 40px; box-sizing: border-box; font-size: 14px; padding-top: 0; padding-bottom: 0; }
+.trade-controls .btn { padding-left: 14px; padding-right: 14px; }
+.trade-controls input.trade-from { width: 15em; }
+.trade-controls .from-dot { display: inline-flex; align-items: center; height: 40px; }
+.trade-controls .from-dot .sysdot { margin-right: 0; width: .75em; height: .75em; }
+.box-secs input { height: 28px; box-sizing: border-box; padding: 0 6px; font-size: 14px; }
 
 /* A trade run in progress */
 .trade-job { display: flex; gap: 8px; align-items: baseline; margin-top: 4px; cursor: pointer; }
@@ -701,6 +710,8 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 /* Where a stop is, and the local map of its planet */
 .guide { font-size: 12.5px; opacity: .8; margin-top: 1px; }
 .trade-active .trade-detail { grid-template-columns: minmax(0, 1.2fr) minmax(200px, 300px) minmax(0, 1fr); }
+/* The local map and the system map are one height, side by side. */
+.trade-active .trade-map svg, .trade-active .localmap { height: min(460px, calc(100vh - 190px)); max-height: none; width: 100%; }
 .localmap { width: 100%; height: auto; max-height: calc(100vh - 190px); display: block; border: 1px solid rgba(127,127,127,.35); }
 .localmap .lm-planet { fill: rgba(127,127,127,.55); }
 .localmap .lm-moon { fill: rgba(127,127,127,.8); }

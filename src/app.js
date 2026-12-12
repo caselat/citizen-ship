@@ -2172,7 +2172,7 @@
     const g = real ? locations.placeGuide(real, state.locations) : null;
     const planet = g && (g.planet || (g.body && /^planet$/i.test(g.body.type) ? g.body : null));
     if (!planet) return '';
-    const W = 300, H = 230, cx = W / 2, cy = H / 2 + 6, pr = 16;
+    const W = 300, H = 340, cx = W / 2, cy = H / 2 + 6, pr = 16;
     const kids = state.locations.filter((l) => l.parentID === planet.id && /^(moon|manmade|landingzone)/i.test(String(l.type || '')));
     const dist = (l) => Math.hypot(l.x - planet.x, l.y - planet.y, (l.z || 0) - (planet.z || 0));
     const surfaceD = Math.max(1, ...state.locations.filter((l) => l.parentID === planet.id && /^outpost/i.test(l.type || '')).map(dist).slice(0, 5));
@@ -2372,7 +2372,8 @@
       '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
       // Where you start: where the game says you are, or a place you type.
       '<div class="field"><span class="muted small">I am at</span><div class="row tight">' +
-        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(tradePlaceLabel(fromLoc)) + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList +
+        '<span class="from-dot"><i class="sysdot ' + sysClass(fromLoc && fromLoc.system) + '"></i></span>' +
+        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList +
         '<button class="btn small-btn toggle' + (useHere ? ' on' : '') + '" data-action="trade-use-here"' + (hereID ? ' title="Use where the game says you are"' : ' disabled title="Where you are is not known yet"') + '>Game</button></div></div>' +
       '<div class="field"><span class="muted small">Runs starting</span><div class="seg">' +
         [['here', 'Here'], ['near', 'Near me'], ['anywhere', 'Anywhere']].map(([id, label]) => '<button class="btn small-btn toggle' + ((state.tradeScope || 'near') === id ? ' on' : '') + '" data-action="trade-scope" data-id="' + id + '">' + label + '</button>').join('') + '</div></div>' +
@@ -2387,8 +2388,7 @@
     if (!res) return '<div class="bento">' + controls + '<div class="tile outline full"><div class="empty"><strong>Places not loaded.</strong>Sync data in Settings first.</div></div></div>';
     if (!ui.tradePick || !res.items.some((r) => r.id === ui.tradePick)) ui.tradePick = res.items.length ? res.items[0].id : '';
     const pick = res.items.find((r) => r.id === ui.tradePick);
-    const stale = (at) => at && now - at > 86400;
-    const price = (o) => ' <span class="muted">' + fmt(o.price) + (stale(o.at) ? ' <span class="old" title="Reported ' + trade.ageText(o.at, now) + '">old</span>' : '') + '</span>';
+    const price = (o) => ' <span class="muted" title="Reported ' + esc(trade.ageText(o.at, now)) + '">' + fmt(o.price) + '</span>';
     const runs = res.items.filter((x) => x.kind === 'run');
     const chains = res.items.filter((x) => x.kind === 'chain');
     const getThere = (x) => (anywhere && x.toStart != null ? '<td class="num muted">' + scoring.formatMinutes(x.toStart) + '</td>' : '');
@@ -3235,7 +3235,7 @@
     if (el.id === 'trade-from') {
       // A place typed or picked in the Trade tab's From box.
       const text = el.value.trim();
-      const loc = state.locations.find((l) => tradePlaceLabel(l) === text) || (text ? (locations.matchLocation(text, state.locations) || {}).location : null);
+      const loc = state.locations.find((l) => tradePlaceLabel(l) === text) || state.locations.find((l) => l.name === text) || (text ? (locations.matchLocation(text, state.locations) || {}).location : null);
       state.tradeFromID = loc ? loc.id : '';
       // A place you type wins over the game until the game sees you somewhere new.
       if (loc) state.tradeUseHere = false;
