@@ -15,6 +15,8 @@
     // Trade tab
     tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate',
     trade: null, // { prices, terminals, fetchedAt } from UEX
+    tradeRun: null, // the trade run in progress: a copy of the picked run, with what has been ticked
+    tradeLog: [], // finished trade runs, newest first
     priority: 'AUEC Rep',
     currentLocationID: 'auto',
     hereConfirmedAt: null, // when you last chose or confirmed where you are
@@ -2151,6 +2153,64 @@
     return '<ol class="map-key trade-key">' + lines.join('') + '</ol>';
   }
 
+  // A started run keeps its own copy of the hops: places by id, prices as they were.
+  const snapPlace = (o) => ({ locID: o.loc.id, name: o.loc.name, system: o.system || o.loc.system, price: o.price, terminal: o.terminal ? o.terminal.name : '', sizes: o.sizes || [], at: o.at });
+  const runLoc = (p) => state.locations.find((l) => l.id === p.locID) || { id: p.locID, name: p.name, system: p.system };
+  // The run's hops in the shape the map and steps use.
+  const liveHops = (run) => run.hops.map((h) => Object.assign({}, h, {
+    buy: Object.assign({}, h.buy, { loc: runLoc(h.buy), system: h.buy.system }), sell: Object.assign({}, h.sell, { loc: runLoc(h.sell), system: h.sell.system }) }));
+  // Each stop of a run and what to do there: buy at the first, then sell (and buy again) at each next.
+  function runStops(run) {
+    const stops = [{ loc: run.hops[0].buy, jobs: [{ key: 'b0', text: 'Buy ' + fmt(run.hops[0].units) + ' SCU ' + run.hops[0].commodity, note: fmt(run.hops[0].buy.price) + ' each, ' + fmt(run.hops[0].cost) + ' total' }] }];
+    run.hops.forEach((h, i) => {
+      const jobs = [{ key: 's' + i, text: 'Sell ' + fmt(h.units) + ' SCU ' + h.commodity, note: fmt(h.sell.price) + ' each, +' + fmt(h.profit) }];
+      const next = run.hops[i + 1];
+      if (next) jobs.push({ key: 'b' + (i + 1), text: 'Buy ' + fmt(next.units) + ' SCU ' + next.commodity, note: fmt(next.buy.price) + ' each, ' + fmt(next.cost) + ' total' });
+      stops.push({ loc: h.sell, jobs });
+    });
+    return stops;
+  }
+  function finishTradeRun(ended) {
+    const run = state.tradeRun;
+    if (!run) return;
+    const made = run.hops.reduce((sum, h, i) => sum + (run.done.includes('s' + i) ? h.profit : 0), 0);
+    state.tradeLog = [{ startedAt: run.startedAt, endedAt: Date.now(), route: [run.hops[0].buy.name].concat(run.hops.map((h) => h.sell.name)), goods: run.hops.map((h) => h.commodity),
+      expected: run.profit, made, ended: !!ended, ship: run.shipName }].concat(state.tradeLog || []).slice(0, 30);
+    state.tradeRun = null;
+  }
+
+  function tradeRunTile() {
+    const run = state.tradeRun;
+    if (!run) return '';
+    const stops = runStops(run);
+    const all = [].concat(...stops.map((st) => st.jobs.map((j) => j.key)));
+    const nextStop = stops.findIndex((st) => st.jobs.some((j) => !run.done.includes(j.key)));
+    const made = run.hops.reduce((sum, h, i) => sum + (run.done.includes('s' + i) ? h.profit : 0), 0);
+    const mins = Math.round((Date.now() - run.startedAt) / 60000);
+    const item = { hops: liveHops(run) };
+    const rows = stops.map((st, i) => '<li class="' + (i === nextStop ? 'next' : '') + '"><span class="n ' + (i === 0 ? 'pick' : i === stops.length - 1 ? 'drop' : 'both') + '">' + (i + 1) + '</span><span>' +
+      tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') +
+      st.jobs.map((j) => '<label class="trade-job' + (run.done.includes(j.key) ? ' is-done' : '') + '"><input type="checkbox" data-trade-tick="' + j.key + '"' + (run.done.includes(j.key) ? ' checked' : '') + '>' + esc(j.text) + ' <span class="muted small">' + esc(j.note) + '</span></label>').join('') + '</span></li>').join('');
+    return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(run.profit) + ' aUEC</h2>' +
+      '<span class="muted small push">' + run.done.length + ' of ' + all.length + ' done, started ' + (mins < 1 ? 'just now' : mins + ' min ago') + ', ' + esc(run.shipName || '') + '</span>' +
+      '<button class="btn small-btn" data-action="trade-end">End run</button></div>' +
+      '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' +
+      '<p class="muted small">Prices as they were when you started. Tick each buy and sale as you make it.</p></div>' +
+      '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
+  }
+
+  function tradeLogTile() {
+    const log = state.tradeLog || [];
+    if (!log.length) return '';
+    const total = log.reduce((sum, r) => sum + (r.made || 0), 0);
+    return '<div class="tile full"><div class="row"><h2>Trade log</h2><span class="muted small push">+' + fmt(total) + ' aUEC over ' + plural(log.length, 'run') + '</span></div>' +
+      '<table class="sheet trade-runs"><colgroup><col style="width:14%"><col style="width:50%"><col class="c-n"><col class="c-n"><col class="c-n"></colgroup><thead><tr><th>When</th><th>Route</th><th class="num">Made</th><th class="num">Expected</th><th class="num">Took</th></tr></thead><tbody>' +
+      log.slice(0, 8).map((r) => '<tr><td>' + esc(new Date(r.endedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</td><td>' +
+        esc(r.route.map((name, i) => (i ? (r.goods[i - 1] ? ' (' + r.goods[i - 1] + ') → ' : ' → ') : '') + name).join('')) + (r.ended ? ' <span class="muted small">ended early</span>' : '') + '</td>' +
+        '<td class="num"><strong>+' + fmt(r.made) + '</strong></td><td class="num muted">+' + fmt(r.expected) + '</td><td class="num">' + scoring.formatMinutes((r.endedAt - r.startedAt) / 60000) + '</td></tr>').join('') +
+      '</tbody></table></div>';
+  }
+
   function viewTrade() {
     const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
     const res = tradeResults();
@@ -2211,7 +2271,8 @@
     const atRisk = pick ? Math.max(...pick.hops.map((h) => h.cost)) : 0;
     const detail = pick
       ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + (pick.kind === 'chain' ? plural(pick.hops.length, 'hop') + ': ' : esc(pick.hops[0].commodity) + ': ') + '+' + fmt(pick.profit) + ' aUEC</h2>' +
-        '<span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + (anywhere ? ' from the first stop' : '') + ', counting flying, jumps and stops</span></div>' +
+        '<span class="muted small push">About ' + scoring.formatMinutes(pick.minutes) + (anywhere ? ' from the first stop' : '') + ', counting flying, jumps and stops</span>' +
+        (state.tradeRun ? '' : '<button class="btn small-btn toggle on" data-action="trade-start">Start this run</button>') + '</div>' +
         '<div class="trade-detail"><div class="trade-steps">' + tradeSteps(pick, res.fromID, now) +
         (anyLawless ? '<div class="warn">Goes through lawless space with up to ' + fmt(atRisk) + ' aUEC of your own cargo on board.</div>' : '') +
         '</div><div class="trade-map">' + tradeMapTile(pick, res.fromID) + '</div></div></div>'
@@ -2225,10 +2286,10 @@
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
     const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
-    return '<div class="bento">' + controls + shipNote +
+    return '<div class="bento">' + tradeRunTile() + controls + shipNote +
       '<div class="tile full trade-runs-tile">' + head('Best runs', shipText + (res.hereOnly ? '. Buying at ' + esc((fromLoc || {}).name || '') : anywhere ? '. Time counts from the first stop' : res.fromID ? '' : '. Pick where you are to count the trip to the first stop')) + runsHTML +
       head('Chains', 'Each stop sells and buys again, so the money grows') + chainsHTML + '</div>' +
-      detail + overviewHTML + '</div>';
+      detail + tradeLogTile() + overviewHTML + '</div>';
   }
 
   function viewSettings() {
@@ -2772,6 +2833,14 @@
     // System buttons; "Avoid lawless" turns Pyro and Nyx off, or back on.
     'trade-system': (id) => { const sys = Object.assign({ stanton: true, nyx: true, pyro: true }, state.tradeSystems || {}); sys[id] = sys[id] === false; state.tradeSystems = sys; save(); render(); },
     'trade-lawless': () => { const sys = Object.assign({ stanton: true, nyx: true, pyro: true }, state.tradeSystems || {}); const off = sys.pyro === false && sys.nyx === false; sys.pyro = off; sys.nyx = off; state.tradeSystems = sys; save(); render(); },
+    'trade-start': () => {
+      const res = ui.tradeCache; const pick = res && res.items.find((x) => x.id === ui.tradePick);
+      if (!pick || state.tradeRun) return;
+      state.tradeRun = { startedAt: Date.now(), shipName: res.ship ? res.ship.name : '', profit: pick.profit, minutes: pick.minutes, done: [],
+        hops: pick.hops.map((h) => ({ commodity: h.commodity, units: h.units, cost: h.cost, profit: h.profit, buy: snapPlace(h.buy), sell: snapPlace(h.sell) })) };
+      save(); window.scrollTo(0, 0); render();
+    },
+    'trade-end': () => { finishTradeRun(true); save(); render(); },
     'trade-scope': (id) => { state.tradeScope = ['here', 'anywhere'].includes(id) ? id : 'near'; save(); render(); },
     'trade-all': () => { ui.tradeAll = true; render(); },
     'trade-pick': (id) => { ui.tradePick = ui.tradePick === id ? '' : id; ui.motion = ''; render(); },
@@ -2970,6 +3039,14 @@
     const el = event.target;
     if (el.dataset.colour) {
       if (isHex(el.value)) state.colours[el.dataset.colour] = el.value.toLowerCase();
+      save(); render();
+      return;
+    }
+    if (el.dataset.tradeTick && state.tradeRun) {
+      const run = state.tradeRun; const key = el.dataset.tradeTick;
+      run.done = el.checked ? [...new Set(run.done.concat(key))] : run.done.filter((k) => k !== key);
+      const all = runStops(run).reduce((n, st) => n + st.jobs.length, 0);
+      if (run.done.length >= all) { finishTradeRun(false); setStatus('Trade run done.'); }
       save(); render();
       return;
     }
@@ -3178,6 +3255,11 @@
         if (ui.tradeCache && ui.tradeCache.items.some((x) => x.id === 'c0')) { ui.tradePick = 'c0'; render(); const t = document.querySelector('.trade-pick'); if (t) window.scrollTo(0, t.offsetTop - 70); await shot('X-' + name + '-chain'); ui.tradePick = ''; }
         window.scrollTo(0, 0);
       }
+      // A chain started, its first buy ticked, then ended into the log.
+      state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; state.tradeScope = 'near'; state.tradeSystems = { stanton: true, nyx: true, pyro: true };
+      ui.tradeCache = null; render(); ui.tradePick = 'c0'; render(); actions['trade-start']();
+      state.tradeRun.done = ['b0']; render(); window.scrollTo(0, 0); await shot('X-H-run-0');
+      actions['trade-end'](); window.scrollTo(0, 0); const log = document.querySelector('.trade-runs-tile'); if (log) window.scrollTo(0, document.body.scrollHeight); await shot('X-H-run-log');
       await api.selfTestDone();
       return;
     }
