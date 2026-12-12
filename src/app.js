@@ -14,7 +14,7 @@
   const state = {
     // Trade tab
     tradeBoxSeconds: 12, // seconds to load one box by hand, counted into a trade run's time
-    tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate',
+    tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate', tradeStops: 'any',
     trade: null, // { prices, terminals, fetchedAt } from UEX
     tradeRun: null, // the trade run in progress: a copy of the picked run, with what has been ticked
     tradeLog: [], // finished trade runs, newest first
@@ -2088,7 +2088,7 @@
     const systems = tradeSystemsOn();
     const anywhere = state.tradeScope === 'anywhere';
     const hereOnly = state.tradeScope === 'here' && fromID ? fromID : null;
-    const key = [hereOnly, state.tradeBoxSeconds, state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, [...systems].join(','), anywhere, state.tradeSort, state.locations.length].join('|');
+    const key = [state.tradeStops, hereOnly, state.tradeBoxSeconds, state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, [...systems].join(','), anywhere, state.tradeSort, state.locations.length].join('|');
     if (ui.tradeCache && ui.tradeCache.key === key) return ui.tradeCache;
     if (!ui.tradePlaces || ui.tradePlaces.key !== state.trade.fetchedAt + '|' + state.locations.length) {
       const bySystem = new Map();
@@ -2102,6 +2102,9 @@
     }
     const places = ui.tradePlaces.places;
     const offers = trade.offers(state.trade.prices, state.trade.terminals, places, { systems: systems.size ? systems : new Set(['none']), maxAgeDays: 7 });
+    // Stations only, or stations and cities: outposts and places on a surface are left out.
+    const kinds = state.tradeStops === 'stations' ? /^manmade/i : state.tradeStops === 'landing' ? /^(manmade|landingzone)/i : null;
+    if (kinds) for (const o of offers.values()) { const ok = (e) => kinds.test(String((e.loc && e.loc.type) || '')); o.buys = o.buys.filter(ok); o.sells = o.sells.filter(ok); }
     const speed = (ship && ship.quantumSpeed > 0) ? ship.quantumSpeed : 2e8;
     const legs = new Map();
     // Quantum time is seconds for short hops, so each leg also gets FLIGHT_MINUTES for leaving, spooling and arriving.
@@ -2380,6 +2383,7 @@
       '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
         TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') +
         '<button class="btn small-btn toggle' + (lawlessOff ? ' on' : '') + '" data-action="trade-lawless">Avoid lawless</button></div></div>' +
+      '<label class="field"><span class="muted small">Stops</span><select data-bind="tradeStops">' + [['any', 'Any place'], ['stations', 'Stations only'], ['landing', 'Stations and cities']].map(([v, t]) => '<option value="' + v + '"' + ((state.tradeStops || 'any') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<label class="field"><span class="muted small">Best by</span><select data-bind="tradeSort"><option value="rate"' + (state.tradeSort === 'rate' ? ' selected' : '') + '>Profit per minute</option><option value="profit"' + (state.tradeSort === 'profit' ? ' selected' : '') + '>Total profit</option><option value="boxes"' + (state.tradeSort === 'boxes' ? ' selected' : '') + '>Fewest boxes</option></select></label>' +
       '<div class="field push"><span class="muted small">' + (state.trade ? 'Prices ' + esc(trade.ageText(Math.floor(state.trade.fetchedAt / 1000), now)) : 'No prices yet') + '</span><button class="btn small-btn" data-action="trade-sync" title="' + esc(age) + '"' + (ui.tradeBusy ? ' disabled' : '') + '>' + (ui.tradeBusy ? 'Fetching' : 'Refresh') + '</button></div>' +
       '</div>' + (ui.tradeError ? '<div class="warn">' + esc(ui.tradeError) + '</div>' : '') +
