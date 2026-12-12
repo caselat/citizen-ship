@@ -631,15 +631,32 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .map-key .n.you { background: var(--orange); color: #0a0a0a; }
 
 /* Trade tab: every tile full width; on a wide screen the runs and the picked run sit side by side. */
-.bento > .full { grid-column: 1 / -1; }
-.trade-runs tr.on td { background: var(--tile-ink, rgba(0,0,0,.06)); }
-.trade-runs td { vertical-align: top; }
-.field { display: grid; gap: 4px; }
+.bento > .full { grid-column: 1 / -1; min-width: 0; }
+.trade-controls .row { gap: 12px; flex-wrap: wrap; align-items: end; }
+.trade-controls input[type="number"], .trade-controls input[type="text"] { width: 11em; }
+.trade-controls .field { display: grid; gap: 3px; }
+.trade-check { display: flex; gap: 8px; align-items: center; padding-bottom: 8px; white-space: nowrap; }
+.trade-check input { width: 18px; height: 18px; flex: none; }
+.trade-note { margin: 6px 0 0; }
+.trade-runs { table-layout: fixed; width: 100%; }
+.trade-runs th, .trade-runs td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: baseline; }
+.trade-runs tbody tr { cursor: pointer; }
+.trade-runs tr.on td { background: rgba(127, 127, 127, .16); }
+.trade-runs .old { font-size: .8em; border: 1px solid currentColor; padding: 0 3px; border-radius: 3px; }
+.sys { font-size: .78em; opacity: .7; }
+.sys.lawless { color: #d33; opacity: 1; }
+.trade-detail { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
+.trade-detail .map-key { margin: 0; }
+.trade-map .maps.one { grid-template-columns: minmax(0, 1fr); }
+.trade-map svg { width: 100%; height: auto; max-height: 62vh; display: block; }
 @media (min-width: 1800px) {
+  .bento > .trade-controls { grid-column: 1 / -1; }
   .bento > .trade-runs-tile { grid-column: 1 / span 5; }
   .bento > .trade-pick { grid-column: 6 / -1; }
 }
-.trade-pick .map-row { grid-template-columns: minmax(300px, 600px) minmax(0, 1fr); }
-.trade-pick .maps.one { grid-template-columns: minmax(0, 1fr); }
-.trade-pick .maps svg { width: 100%; height: auto; }
-@media (max-width: 900px) { .trade-pick .map-row { grid-template-columns: 1fr; } }
+/* A short wide strip (Xeneon Edge): the map sits beside the stops, sized to the height. */
+@media (min-aspect-ratio: 5/2) and (max-height: 780px) {
+  .trade-detail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .trade-map svg { max-height: calc(100vh - 190px); width: 100%; }
+  .trade-note { display: none; }
+}
