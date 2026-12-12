@@ -718,3 +718,6 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .resell table { max-width: 720px; }
 .resell .btn.small-btn { padding: 2px 8px; font-size: 12px; }
 .resell .trade-runs td { overflow: visible; }
+.resell input.resell-place { width: 26em; }
+.resell input.resell-price { width: 7em; margin-left: 6px; }
+.resell-preview { margin-top: 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }

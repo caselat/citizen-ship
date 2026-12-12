@@ -2246,28 +2246,47 @@
     return [...best.values()];
   }
 
-  // The other places a hop's cargo could be sold, with what each would make and how far it is.
-  function resellList(run, i) {
-    const h = run.hops[i];
+  // Where else a hop's cargo could be sold: type a place or pick one from the list of places buying it.
+  // A place with no reported price, or a price you see at the kiosk, can be typed in.
+  function resellMinutes(id) {
     const here = hereLocationID();
+    if (!here) return null;
+    if (here === id) return 0;
     const ship = tradeShip();
     const speed = ship && ship.quantumSpeed > 0 ? ship.quantumSpeed : 2e8;
-    const minsTo = (id) => { if (!here) return null; if (here === id) return 0; const d = locations.distanceBetween(here, id, state.locations, allJumps()); return d && d.distance >= 0 ? d.distance / speed / 60 + FLIGHT_MINUTES + (d.jumps || 0) * JUMP_MINUTES : null; };
-    const now = Math.floor(Date.now() / 1000);
-    const rows = sellPlacesFor(h.commodity).map((o) => {
+    const d = locations.distanceBetween(here, id, state.locations, allJumps());
+    return d && d.distance >= 0 ? d.distance / speed / 60 + FLIGHT_MINUTES + (d.jumps || 0) * JUMP_MINUTES : null;
+  }
+  function resellOptions(run, i) {
+    const h = run.hops[i];
+    const here = hereLocationID();
+    return sellPlacesFor(h.commodity).map((o) => {
       const units = o.scu > 0 ? Math.min(h.units, Math.floor(o.scu)) : h.units;
-      return Object.assign(o, { units, profit: units * (o.price - h.buy.price), minutes: minsTo(o.loc.id), here: o.loc.id === here, planned: o.loc.id === h.sell.locID });
-    }).sort((a, b) => (b.here - a.here) || (b.profit - a.profit)).slice(0, 12);
-    if (!rows.length) return '<div class="muted small">No other place buying ' + esc(h.commodity) + ' in the latest prices.</div>';
+      return Object.assign(o, { units, profit: units * (o.price - h.buy.price), here: o.loc.id === here, label: o.loc.name + ', ' + fmt(o.price) + ' each, ' + (units * (o.price - h.buy.price) >= 0 ? '+' : '') + fmt(units * (o.price - h.buy.price)) + (o.loc.id === here ? ' (you are here)' : '') });
+    }).sort((a, b) => (b.here - a.here) || (b.profit - a.profit));
+  }
+  function resellList(run, i) {
+    const h = run.hops[i];
+    const opts = resellOptions(run, i);
+    const pick = ui.resellPick && ui.resellPick.i === i ? ui.resellPick : null;
+    const loc = pick ? state.locations.find((l) => l.id === pick.locID) : null;
+    const offer = loc ? opts.find((o) => o.loc.id === loc.id) : null;
+    const price = pick && pick.price > 0 ? pick.price : offer ? offer.price : null;
+    const units = offer ? offer.units : h.units;
+    const profit = price != null ? units * (price - h.buy.price) : null;
+    const mins = loc ? resellMinutes(loc.id) : null;
     const later = run.hops.length - 1 - i;
-    return '<div class="resell">' + (later > 0 ? '<div class="warn">Selling somewhere else ends the chain here: the ' + plural(later, 'later hop') + ' started from ' + esc(h.sell.name) + ' and would be dropped.</div>' : '') +
-      '<table class="sheet trade-runs"><colgroup><col style="width:36%"><col style="width:10%"><col style="width:17%"><col style="width:11%"><col style="width:26%"></colgroup><thead><tr><th>Place</th><th class="num">Price</th><th class="num">Profit</th><th class="num">From you</th><th></th></tr></thead><tbody>' +
-      rows.map((o) => '<tr' + (o.planned ? ' class="on"' : '') + '><td>' + tradePlace(o.loc) + (o.here ? ' <span class="here">You are here</span>' : '') + (o.planned ? ' <span class="muted small">planned</span>' : '') +
-        (o.at && now - o.at > 86400 ? ' <span class="old" title="Reported ' + trade.ageText(o.at, now) + '">old</span>' : '') + '</td>' +
-        '<td class="num">' + fmt(o.price) + '</td><td class="num"><strong>' + (o.profit >= 0 ? '+' : '') + fmt(o.profit) + '</strong>' + (o.units < h.units ? '<div class="muted small">only ' + fmt(o.units) + ' SCU wanted</div>' : '') + '</td>' +
-        '<td class="num">' + (o.minutes == null ? '' : o.here ? 'here' : scoring.formatMinutes(o.minutes)) + '</td>' +
-        '<td>' + (o.planned ? '' : '<button class="btn small-btn" data-action="trade-resell" data-id="' + i + '|' + esc(o.loc.id) + '">Sell here instead</button>') + '</td></tr>').join('') +
-      '</tbody></table></div>';
+    return '<div class="resell">' +
+      (later > 0 ? '<div class="warn">Selling somewhere else ends the chain here: the ' + plural(later, 'later hop') + ' started from ' + esc(h.sell.name) + ' and would be dropped.</div>' : '') +
+      '<div class="row tight"><input type="text" class="resell-place" data-resell-hop="' + i + '" list="resell-' + i + '" autocomplete="off" placeholder="Type a place, or pick from the list" value="' + esc(loc ? loc.name : '') + '">' +
+      '<datalist id="resell-' + i + '">' + opts.map((o) => '<option value="' + esc(o.label) + '"></option>').join('') + '</datalist>' +
+      (loc ? '<label class="muted small">Price each <input type="number" min="0" class="resell-price" data-resell-price="' + i + '" value="' + esc(price != null ? price : '') + '" placeholder="?"></label>' : '') + '</div>' +
+      (loc ? '<div class="resell-preview">' + tradePlace(loc) + (mins != null ? ' <span class="muted small">' + (mins === 0 ? 'you are here' : scoring.formatMinutes(mins) + ' from you') + '</span>' : '') +
+        (profit != null ? ' <strong>' + (profit >= 0 ? '+' : '') + fmt(profit) + '</strong> <span class="muted small">vs +' + fmt(h.profit) + ' planned' + (units < h.units ? ', only ' + fmt(units) + ' SCU wanted' : '') + (offer && !(pick.price > 0) ? ', reported ' + trade.ageText(offer.at, Math.floor(Date.now() / 1000)) : '') + '</span>'
+          : ' <span class="muted small">No reported price here. Type the price the kiosk shows.</span>') +
+        ' <button class="btn small-btn" data-action="trade-resell" data-id="' + i + '"' + (price != null ? '' : ' disabled') + '>Sell here instead</button></div>'
+        : '<div class="muted small">' + (opts.length ? opts.length + ' places buy ' + esc(h.commodity) + ' in the latest prices.' : 'No place buying ' + esc(h.commodity) + ' in the latest prices: type one and the price you see.') + '</div>') +
+      '</div>';
   }
 
   function tradeRunTile() {
@@ -2934,18 +2953,21 @@
         hops: pick.hops.map((h) => ({ commodity: h.commodity, units: h.units, cost: h.cost, profit: h.profit, buy: snapPlace(h.buy), sell: snapPlace(h.sell) })) };
       save(); window.scrollTo(0, 0); render();
     },
-    'trade-alt': (key) => { ui.tradeAlt = ui.tradeAlt === key ? '' : key; render(); },
+    'trade-alt': (key) => { ui.tradeAlt = ui.tradeAlt === key ? '' : key; ui.resellPick = null; render(); },
     'trade-resell': (id) => {
-      const run = state.tradeRun; if (!run) return;
-      const [iText, locID] = String(id).split('|'); const i = Number(iText); const h = run.hops[i];
-      const o = h && sellPlacesFor(h.commodity).find((x) => x.loc.id === locID); if (!o) return;
-      const units = o.scu > 0 ? Math.min(h.units, Math.floor(o.scu)) : h.units;
+      const run = state.tradeRun; const i = Number(id); const h = run && run.hops[i]; const pick = ui.resellPick;
+      if (!h || !pick || pick.i !== i) return;
+      const loc = state.locations.find((l) => l.id === pick.locID); if (!loc) return;
+      const offer = resellOptions(run, i).find((o) => o.loc.id === loc.id);
+      const price = pick.price > 0 ? pick.price : offer ? offer.price : null; if (price == null) return;
+      const units = offer ? offer.units : h.units;
       run.hops = run.hops.slice(0, i + 1);
-      run.hops[i] = Object.assign({}, h, { units, profit: units * (o.price - h.buy.price), sell: snapPlace(o) });
+      run.hops[i] = Object.assign({}, h, { units, profit: units * (price - h.buy.price),
+        sell: { locID: loc.id, name: loc.name, system: String(loc.system || '').toLowerCase(), price, terminal: offer && offer.terminal ? offer.terminal.name : '', sizes: [], at: pick.price > 0 ? Math.floor(Date.now() / 1000) : offer.at } });
       run.profit = run.hops.reduce((sum, x) => sum + x.profit, 0);
-      const keys = new Set(['b0'].concat(...run.hops.map((x, k) => ['s' + k, k ? 'b' + k : 'b0'])));
+      const keys = new Set(['b0'].concat(...run.hops.map((x, k) => ['s' + k, 'b' + k])));
       run.done = run.done.filter((k) => keys.has(k));
-      ui.tradeAlt = ''; save(); render();
+      ui.tradeAlt = ''; ui.resellPick = null; save(); render();
     },
     'trade-end': () => { finishTradeRun(true); save(); render(); },
     'trade-scope': (id) => { state.tradeScope = ['here', 'anywhere'].includes(id) ? id : 'near'; save(); render(); },
@@ -3147,6 +3169,22 @@
     if (el.dataset.colour) {
       if (isHex(el.value)) state.colours[el.dataset.colour] = el.value.toLowerCase();
       save(); render();
+      return;
+    }
+    if (el.dataset.resellHop !== undefined && state.tradeRun) {
+      // A place typed or picked for selling elsewhere: a list entry, else the place it names.
+      const i = Number(el.dataset.resellHop);
+      const text = el.value.trim();
+      const opt = resellOptions(state.tradeRun, i).find((o) => o.label === text || o.loc.name === text);
+      const loc = opt ? opt.loc : text ? (locations.matchLocation(text, state.locations) || {}).location : null;
+      ui.resellPick = loc ? { i, locID: loc.id, price: null } : null;
+      render();
+      const box = document.querySelector('.resell-price'); if (box && !(ui.resellPick && opt)) box.focus();
+      return;
+    }
+    if (el.dataset.resellPrice !== undefined && ui.resellPick) {
+      ui.resellPick.price = Math.max(0, Number(el.value) || 0) || null;
+      render();
       return;
     }
     if (el.dataset.tradeTick && state.tradeRun) {
@@ -3369,6 +3407,10 @@
       { const k = state.locations.find((l) => l.name === 'Rayari Kaltag Research Outpost'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-kaltag'); } }
       { const k = state.locations.find((l) => l.name === 'Port Tressler'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-tressler'); } }
       { const was = JSON.stringify(state.tradeRun); ui.tradeAlt = 's0'; render(); await shot('X-H-run-alt');
+        const box = document.querySelector('.resell-place'); const first = document.querySelector('#resell-0 option');
+        if (box && first) { box.value = first.value; box.dispatchEvent(new Event('change', { bubbles: true })); await shot('X-H-run-picked'); }
+        const typed = document.querySelector('.resell-place'); if (typed) { typed.value = 'Rayari Kaltag Research Outpost'; typed.dispatchEvent(new Event('change', { bubbles: true })); await shot('X-H-run-typed');
+          const pr = document.querySelector('.resell-price'); if (pr) { pr.value = '300'; pr.dispatchEvent(new Event('change', { bubbles: true })); await shot('X-H-run-typed-price'); } }
         const btn = document.querySelector('[data-action="trade-resell"]'); if (btn) { btn.click(); await shot('X-H-run-resold'); }
         state.tradeRun = JSON.parse(was); ui.tradeAlt = ''; render(); }
       { const k = state.locations.find((l) => l.name === 'HDMS-Thedus'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-thedus'); } }
