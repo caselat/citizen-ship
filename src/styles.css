@@ -683,3 +683,10 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .btn.toggle .sysdot { margin-right: .45em; }
 .row.tight { gap: 6px; flex-wrap: nowrap; align-items: center; }
 .trade-here { white-space: nowrap; padding: 0 4px; }
+.trade-controls input.trade-from { width: 14em; }
+.trade-controls input.trade-from:disabled { opacity: 1; color: inherit; }
+.trade-controls .row { flex-wrap: nowrap; }
+.trade-controls .field { min-width: 0; }
+.trade-controls input[type="number"] { width: 8em; }
+.trade-controls input.trade-from { width: 12em; }
+@media (max-width: 1500px) { .trade-controls .row { flex-wrap: wrap; } }

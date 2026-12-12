@@ -2162,4 +2162,17 @@ test('Trade chains: each hop buys where the last sold, and the money grows', () 
   assert.strictEqual(best.minutes, 35);
 });
 
+test('Trade "Here": only runs and chains that buy where you are', () => {
+  const T = require('../src/core/trade.js');
+  const now = 1800000000;
+  const row = (c, t, buy, sell) => ({ id_commodity: c.length, id_terminal: t, commodity_name: c, price_buy: buy || 0, price_sell: sell || 0, scu_buy: 1000, scu_sell: 1000, date_modified: now });
+  const prices = T.trimPrices([row('Gold', 1, 100), row('Gold', 2, 0, 500), row('Ice', 3, 50), row('Ice', 2, 0, 90)]);
+  const terminals = T.trimTerminals([1, 2, 3].map((id) => ({ id, name: 'T' + id, type: 'commodity', star_system_name: 'Stanton', space_station_name: 'S' + id, is_available: 1, is_available_live: 1 })));
+  const places = T.placeTerminals(terminals, (text) => ({ id: text.slice(0, 2), system: 'stanton' }));
+  const input = { offers: T.offers(prices, terminals, places, { now }), budget: 1000, cargo: 100, fromID: 'S3', minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 5, sortBy: 'profit' };
+  assert.strictEqual(T.bestRuns(input)[0].commodity, 'Gold'); // Gold pays more, but is sold at S1
+  const here = T.bestRuns(Object.assign({}, input, { startAt: 'S3' }));
+  assert.deepStrictEqual(here.map((r) => r.buy.loc.id), ['S3']);
+});
+
 console.log('\n' + passed + ' passed');

@@ -82,7 +82,7 @@
   // The best buy-here-sell-there runs.
   // input: { offers (from offers()), budget, cargo (SCU), maxBox (ship's largest box, or null),
   //          fromID (start location id, or null), minutes(fromLocID, toLocID) -> minutes or null,
-  //          stopMinutes, sortBy: 'rate' | 'profit', limit }
+  //          stopMinutes, sortBy: 'rate' | 'profit', limit, startAt (only buys at this location id) }
   // Each run: { commodity, buy, sell, units, cost, profit, margin, minutes, rate }
   function bestRuns(input) {
     const budget = Math.max(0, input.budget || 0);
@@ -92,6 +92,7 @@
     if (!budget || !cargo) return runs;
     for (const c of input.offers.values()) {
       for (const buy of c.buys) {
+        if (input.startAt && buy.loc.id !== input.startAt) continue; // "Here": only what is for sale where you are
         // The terminal sells in boxes the ship cannot take.
         const smallest = buy.sizes && buy.sizes.length ? Math.min(...buy.sizes) : null;
         if (input.maxBox && smallest && smallest > input.maxBox) continue;
@@ -157,7 +158,7 @@
       return out.slice(0, keep);
     };
     let beam = [];
-    for (const hop of hopsFrom(null, input.budget, 60)) {
+    for (const hop of hopsFrom(input.startAt || null, input.budget, 60)) {
       const toFirst = input.fromID && !input.anywhere ? input.minutes(input.fromID, hop.buy.loc.id) : 0;
       if (toFirst == null) continue;
       beam.push({ hops: [hop], money: input.budget + hop.profit, profit: hop.profit, minutes: toFirst + stop + hop.leg + stop });
