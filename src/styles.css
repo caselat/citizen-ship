@@ -718,6 +718,19 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
 .resell table { max-width: 720px; }
 .resell .btn.small-btn { padding: 2px 8px; font-size: 12px; }
 .resell .trade-runs td { overflow: visible; }
-.resell input.resell-place { width: 26em; }
+.resell input.resell-place { width: 34em; max-width: 100%; }
 .resell input.resell-price { width: 7em; margin-left: 6px; }
 .resell-preview { margin-top: 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+
+/* The places menu for selling elsewhere: opens while the box has focus */
+.resell-box { position: relative; }
+.resell-menu { display: block; margin-top: 4px; width: 34em; max-width: 100%; max-height: 210px; overflow-y: auto; border: 1px solid rgba(127,127,127,.5); }
+.resell-item { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; padding: 6px 10px; background: none; border: 0; border-bottom: 1px solid rgba(127,127,127,.2); color: inherit; font: inherit; cursor: pointer; }
+.resell-item:hover { background: rgba(127,127,127,.18); }
+.resell-item .push { margin-left: auto; white-space: nowrap; }
+.resell-item.none { opacity: .45; }
+.resell-item.none:hover { opacity: .8; }
+.resell-empty { padding: 8px 10px; }
+.resell > .row.tight { align-items: flex-start; }
+.resell-item.on, .resell-item.on:hover { background: var(--text); color: var(--ground); opacity: 1; }
+.resell-item.on .muted { color: inherit; }

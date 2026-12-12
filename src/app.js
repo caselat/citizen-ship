@@ -2265,6 +2265,30 @@
       return Object.assign(o, { units, profit: units * (o.price - h.buy.price), here: o.loc.id === here, label: o.loc.name + ', ' + fmt(o.price) + ' each, ' + (units * (o.price - h.buy.price) >= 0 ? '+' : '') + fmt(units * (o.price - h.buy.price)) + (o.loc.id === here ? ' (you are here)' : '') });
     }).sort((a, b) => (b.here - a.here) || (b.profit - a.profit));
   }
+  // The places menu under the box: buyers first, then every other station, outpost and city,
+  // greyed, so a place you type is always there even when no price is reported.
+  function resellMenu(run, i, text) {
+    const h = run.hops[i];
+    const q = String(text || '').toLowerCase().trim();
+    const buyers = resellOptions(run, i);
+    const buyerIDs = new Set(buyers.map((o) => o.loc.id));
+    const hit = (name) => !q || name.toLowerCase().includes(q);
+    const picked = ui.resellPick && ui.resellPick.i === i ? ui.resellPick.locID : null;
+    const rows = buyers.filter((o) => hit(o.loc.name)).slice(0, 12).map((o) => '<button class="resell-item' + (picked === o.loc.id ? ' on' : '') + '" data-action="resell-choose" data-id="' + i + '|' + esc(o.loc.id) + '">' + tradePlace(o.loc) + (o.here ? ' <span class="here">You are here</span>' : '') +
+      '<span class="push">' + fmt(o.price) + ' each <strong>' + (o.profit >= 0 ? '+' : '') + fmt(o.profit) + '</strong></span></button>');
+    {
+      // Everywhere else, greyed: where you are first, then by name (by distance when you have typed nothing).
+      const here = hereLocationID();
+      const hereLoc = here && state.locations.find((l) => l.id === here);
+      const far = (l) => (hereLoc && l.system === hereLoc.system ? Math.hypot(l.x - hereLoc.x, l.y - hereLoc.y) : Infinity);
+      const others = state.locations.filter((l) => !buyerIDs.has(l.id) && /station|outpost|landingzone|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, '')) && hit(l.name))
+        .sort((a, b) => (b.id === here) - (a.id === here) || (q ? 0 : far(a) - far(b)) || a.name.localeCompare(b.name)).slice(0, q ? 20 : 30);
+      others.forEach((l) => rows.push('<button class="resell-item none' + (picked === l.id ? ' on' : '') + '" data-action="resell-choose" data-id="' + i + '|' + esc(l.id) + '">' + tradePlace(l) + (l.id === here ? ' <span class="here">You are here</span>' : '') +
+        '<span class="push muted small">no reported price for ' + esc(h.commodity) + '</span></button>'));
+    }
+    return rows.length ? rows.join('') : '<div class="muted small resell-empty">No place by that name.</div>';
+  }
+
   function resellList(run, i) {
     const h = run.hops[i];
     const opts = resellOptions(run, i);
@@ -2278,8 +2302,8 @@
     const later = run.hops.length - 1 - i;
     return '<div class="resell">' +
       (later > 0 ? '<div class="warn">Selling somewhere else ends the chain here: the ' + plural(later, 'later hop') + ' started from ' + esc(h.sell.name) + ' and would be dropped.</div>' : '') +
-      '<div class="row tight"><input type="text" class="resell-place" data-resell-hop="' + i + '" list="resell-' + i + '" autocomplete="off" placeholder="Type a place, or pick from the list" value="' + esc(loc ? loc.name : '') + '">' +
-      '<datalist id="resell-' + i + '">' + opts.map((o) => '<option value="' + esc(o.label) + '"></option>').join('') + '</datalist>' +
+      '<div class="row tight"><div class="resell-box"><input type="text" class="resell-place" data-resell-hop="' + i + '" autocomplete="off" placeholder="Type a place, or pick from the list" value="' + esc(loc ? loc.name : '') + '">' +
+      '<div class="resell-menu" id="resell-menu-' + i + '">' + resellMenu(run, i, '') + '</div></div>' +
       (loc ? '<label class="muted small">Price each <input type="number" min="0" class="resell-price" data-resell-price="' + i + '" value="' + esc(price != null ? price : '') + '" placeholder="?"></label>' : '') + '</div>' +
       (loc ? '<div class="resell-preview">' + tradePlace(loc) + (mins != null ? ' <span class="muted small">' + (mins === 0 ? 'you are here' : scoring.formatMinutes(mins) + ' from you') + '</span>' : '') +
         (profit != null ? ' <strong>' + (profit >= 0 ? '+' : '') + fmt(profit) + '</strong> <span class="muted small">vs +' + fmt(h.profit) + ' planned' + (units < h.units ? ', only ' + fmt(units) + ' SCU wanted' : '') + (offer && !(pick.price > 0) ? ', reported ' + trade.ageText(offer.at, Math.floor(Date.now() / 1000)) : '') + '</span>'
@@ -2953,6 +2977,13 @@
         hops: pick.hops.map((h) => ({ commodity: h.commodity, units: h.units, cost: h.cost, profit: h.profit, buy: snapPlace(h.buy), sell: snapPlace(h.sell) })) };
       save(); window.scrollTo(0, 0); render();
     },
+    'resell-choose': (id) => {
+      const [iText, locID] = String(id).split('|');
+      ui.resellPick = { i: Number(iText), locID, price: null }; render();
+      const loc = state.locations.find((l) => l.id === locID);
+      const has = state.tradeRun && loc && resellOptions(state.tradeRun, Number(iText)).some((o) => o.loc.id === locID);
+      const box = document.querySelector('.resell-price'); if (box && !has) box.focus();
+    },
     'trade-alt': (key) => { ui.tradeAlt = ui.tradeAlt === key ? '' : key; ui.resellPick = null; render(); },
     'trade-resell': (id) => {
       const run = state.tradeRun; const i = Number(id); const h = run && run.hops[i]; const pick = ui.resellPick;
@@ -3176,8 +3207,10 @@
       const i = Number(el.dataset.resellHop);
       const text = el.value.trim();
       const opt = resellOptions(state.tradeRun, i).find((o) => o.label === text || o.loc.name === text);
-      const loc = opt ? opt.loc : text ? (locations.matchLocation(text, state.locations) || {}).location : null;
-      ui.resellPick = loc ? { i, locID: loc.id, price: null } : null;
+      // Only a full name: part of a name is left for the menu, or the redraw would swallow the click on it.
+      const loc = opt ? opt.loc : text ? state.locations.find((l) => l.name.toLowerCase() === text.toLowerCase()) : null;
+      if (!loc || (ui.resellPick && ui.resellPick.locID === loc.id)) return; // a click in the menu chose already
+      ui.resellPick = { i, locID: loc.id, price: null };
       render();
       const box = document.querySelector('.resell-price'); if (box && !(ui.resellPick && opt)) box.focus();
       return;
@@ -3272,6 +3305,12 @@
 
   document.addEventListener('input', (event) => {
     if (event.target.dataset && event.target.dataset.field && ui.draft) return draftRowEdited(event.target, false);
+    if (event.target.classList && event.target.classList.contains('resell-place') && state.tradeRun) {
+      const i = Number(event.target.dataset.resellHop);
+      const menu = document.getElementById('resell-menu-' + i);
+      if (menu) { menu.innerHTML = resellMenu(state.tradeRun, i, event.target.value); menu.classList.add('open'); }
+      return;
+    }
     if (event.target.id === 'fleet-search') {
       ui.fleetSearch = event.target.value;
       $('#fleet-list').innerHTML = fleetRows(); // keeps the cursor in the search box
@@ -3407,9 +3446,11 @@
       { const k = state.locations.find((l) => l.name === 'Rayari Kaltag Research Outpost'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-kaltag'); } }
       { const k = state.locations.find((l) => l.name === 'Port Tressler'); if (k) { state.tradeRun.hops[0].sell = Object.assign({}, state.tradeRun.hops[0].sell, { locID: k.id, name: k.name, system: 'stanton' }); render(); await shot('X-H-run-tressler'); } }
       { const was = JSON.stringify(state.tradeRun); ui.tradeAlt = 's0'; render(); await shot('X-H-run-alt');
-        const box = document.querySelector('.resell-place'); const first = document.querySelector('#resell-0 option');
-        if (box && first) { box.value = first.value; box.dispatchEvent(new Event('change', { bubbles: true })); await shot('X-H-run-picked'); }
-        const typed = document.querySelector('.resell-place'); if (typed) { typed.value = 'Rayari Kaltag Research Outpost'; typed.dispatchEvent(new Event('change', { bubbles: true })); await shot('X-H-run-typed');
+        const box = document.querySelector('.resell-place');
+        if (box) { box.focus(); box.value = 'po'; box.dispatchEvent(new Event('input', { bubbles: true })); await shot('X-H-run-menu');
+          const first = document.querySelector('.resell-item:not(.none)'); if (first) { first.click(); await shot('X-H-run-picked'); } }
+        const typed = document.querySelector('.resell-place'); if (typed) { typed.focus(); typed.value = 'kaltag'; typed.dispatchEvent(new Event('input', { bubbles: true })); await shot('X-H-run-menu-grey');
+          const grey = document.querySelector('.resell-item.none'); if (grey) grey.click(); await shot('X-H-run-typed');
           const pr = document.querySelector('.resell-price'); if (pr) { pr.value = '300'; pr.dispatchEvent(new Event('change', { bubbles: true })); await shot('X-H-run-typed-price'); } }
         const btn = document.querySelector('[data-action="trade-resell"]'); if (btn) { btn.click(); await shot('X-H-run-resold'); }
         state.tradeRun = JSON.parse(was); ui.tradeAlt = ''; render(); }
