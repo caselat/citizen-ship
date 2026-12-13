@@ -222,7 +222,64 @@
     return d + (d === 1 ? ' day ago' : ' days ago');
   }
 
-  const api = { LAWLESS, trimPrices, trimTerminals, placeTerminals, offers, boxesFor, bestRuns, bestChains, overview, ageText };
+
+  // Fill the hold: several goods bought at one place (input.startAt) and sold together at one
+  // stop, sharing the money and the space. For each stop, goods are added best first (by profit
+  // per SCU, and again by profit per aUEC; the better fill is kept). Only fills of 2 or more goods.
+  // Each: { sell: loc, goods: [run-like hops], units, cost, profit, minutes, rate, boxes }
+  function stackRuns(input) {
+    const budget = Math.max(0, input.budget || 0);
+    const cargo = Math.max(0, input.cargo || 0);
+    const stop = Math.max(0, input.stopMinutes || 0);
+    if (!budget || !cargo || !input.startAt) return [];
+    const byStop = new Map(); // sell loc id -> [{ c, buy, sell }]
+    for (const c of input.offers.values()) {
+      const buy = c.buys.find((b) => b.loc.id === input.startAt);
+      if (!buy) continue;
+      const smallest = buy.sizes && buy.sizes.length ? Math.min(...buy.sizes) : null;
+      if (input.maxBox && smallest && smallest > input.maxBox) continue;
+      for (const sell of c.sells) {
+        if (sell.loc.id === buy.loc.id || sell.price <= buy.price) continue;
+        if (!byStop.has(sell.loc.id)) byStop.set(sell.loc.id, []);
+        byStop.get(sell.loc.id).push({ c, buy, sell });
+      }
+    }
+    const fill = (list) => {
+      let space = cargo, money = budget;
+      const goods = [];
+      for (const { c, buy, sell } of list) {
+        let units = Math.min(space, Math.floor(money / buy.price));
+        if (buy.scu > 0) units = Math.min(units, Math.floor(buy.scu));
+        if (sell.scu > 0) units = Math.min(units, Math.floor(sell.scu));
+        if (units <= 0) continue;
+        const boxes = boxesFor(units, buy.sizes, input.maxBox);
+        goods.push({ commodity: c.name, buy, sell, units, cost: units * buy.price, profit: units * (sell.price - buy.price), margin: sell.price - buy.price, boxes });
+        space -= units; money -= units * buy.price;
+        if (space <= 0 || money <= 0) break;
+      }
+      return goods;
+    };
+    const out = [];
+    for (const [locID, list] of byStop) {
+      if (list.length < 2) continue;
+      const bySpace = fill(list.slice().sort((a, b) => (b.sell.price - b.buy.price) - (a.sell.price - a.buy.price)));
+      const byMoney = fill(list.slice().sort((a, b) => (b.sell.price / b.buy.price) - (a.sell.price / a.buy.price)));
+      const sum = (g) => g.reduce((n, x) => n + x.profit, 0);
+      const goods = sum(byMoney) > sum(bySpace) ? byMoney : bySpace;
+      if (goods.length < 2) continue;
+      const leg = input.minutes(input.startAt, locID);
+      if (leg == null) continue;
+      const boxes = goods.reduce((n, g) => n + g.boxes.count, 0);
+      const minutes = leg + stop * 2 + boxes * (input.boxSeconds || 0) / 60;
+      const profit = sum(goods);
+      goods.forEach((g) => { g.minutes = minutes; g.rate = profit / Math.max(1, minutes); });
+      out.push({ sell: goods[0].sell, goods, units: goods.reduce((n, g) => n + g.units, 0), cost: goods.reduce((n, g) => n + g.cost, 0), profit, minutes, rate: profit / Math.max(1, minutes), boxes });
+    }
+    const key = input.sortBy === 'profit' ? (r) => r.profit : input.sortBy === 'boxes' ? (r) => -r.boxes + r.rate / 1e9 : (r) => r.rate;
+    return out.sort((a, b) => key(b) - key(a)).slice(0, input.limit || 5);
+  }
+
+  const api = { LAWLESS, trimPrices, trimTerminals, placeTerminals, offers, boxesFor, bestRuns, bestChains, stackRuns, overview, ageText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.trade = api;

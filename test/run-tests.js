@@ -2203,4 +2203,21 @@ test('Game.log: an outpost code finds its full name (Cantwell, Kaltag)', () => {
   assert.strictEqual(gl.matchPlace(gl.placeFromCode('Stanton4a_RayariHydro_Kaltag'), list, lc).id, 'b');
 });
 
+test('Trade: fill the hold stacks goods from here to one stop, within money and space', () => {
+  const tr = require('../src/core/trade.js');
+  const A = { id: 'A' }, B = { id: 'B' }, C = { id: 'C' };
+  const e = (loc, price, scu) => ({ loc, price, scu, sizes: [1, 8, 16, 32], system: 'stanton' });
+  const offers = new Map([
+    ['Quartz', { name: 'Quartz', buys: [e(A, 1000, 103)], sells: [e(B, 1500, 0)] }],
+    ['Iron', { name: 'Iron', buys: [e(A, 200, 0)], sells: [e(B, 300, 0), e(C, 350, 0)] }],
+    ['Gold', { name: 'Gold', buys: [e(A, 5000, 0)], sells: [e(C, 5200, 0)] }],
+  ]);
+  const got = tr.stackRuns({ offers, budget: 1000000, cargo: 640, maxBox: 32, startAt: 'A', minutes: () => 5, stopMinutes: 8, boxSeconds: 0, sortBy: 'profit' });
+  assert.strictEqual(got.length, 1); // at C one good fills the money or the hold alone, so no stack
+  const toB = got.find((g) => g.sell.loc.id === 'B');
+  assert.deepStrictEqual(toB.goods.map((g) => [g.commodity, g.units]), [['Quartz', 103], ['Iron', 537]]);
+  assert.strictEqual(toB.profit, 103 * 500 + 537 * 100);
+  assert.ok(toB.cost <= 1000000 && toB.units <= 640);
+});
+
 console.log('\n' + passed + ' passed');
