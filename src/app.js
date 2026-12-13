@@ -2181,7 +2181,7 @@
     const lines = [];
     const first = item.hops[0].buy;
     if (fromID && fromID !== first.loc.id) lines.push('<li><span class="n start">Start</span><span>' + tradePlace(state.locations.find((l) => l.id === fromID)) + (item.toStart != null ? '<div class="muted small">' + scoring.formatMinutes(item.toStart) + ' away</div>' : '') + '</span></li>');
-    const buyText = (h) => 'Buy ' + fmt(h.units) + ' SCU ' + esc(h.commodity) + (h.boxes ? ' (' + fmt(h.boxes.count) + ' × ' + h.boxes.size + ' SCU boxes)' : '') + ' <span class="muted small" title="Reported ' + esc(trade.ageText(h.buy.at, now)) + '">' + fmt(h.buy.price) + ' each, ' + fmt(h.cost) + ' total' + (h.buy.scu > 0 ? ', ' + fmt(h.buy.scu) + ' in stock' : '') + '</span>';
+    const buyText = (h) => 'Buy ' + fmt(h.units) + ' SCU ' + esc(h.commodity) + (h.boxes ? ' (' + fmt(h.boxes.count) + ' × ' + h.boxes.size + ' SCU boxes)' : '') + ' <span class="muted small" title="Reported ' + esc(trade.ageText(h.buy.at, now)) + '">' + fmt(h.buy.price) + ' each, ' + fmt(h.cost) + ' total</span>';
     const sellText = (h) => 'Sell ' + esc(h.commodity) + ' <span class="muted small" title="Reported ' + esc(trade.ageText(h.sell.at, now)) + '">' + fmt(h.sell.price) + ' each, +' + fmt(h.profit) + '</span>';
     if (item.goods) {
       lines.push('<li><span class="n pick">1</span><span>' + tradePlace(first.loc) + guideLine(first.loc) + item.goods.map((g) => '<div>' + buyText(g) + '</div>').join('') + '</span></li>');
