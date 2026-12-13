@@ -14,7 +14,7 @@
   const state = {
     // Trade tab
     tradeBoxSeconds: 12, // seconds to load one box by hand, counted into a trade run's time
-    tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate', tradeStops: 'any', tradeExtraPct: 10, tradeStock: {},
+    tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate', tradeStops: 'any', tradeExtraPct: 10, tradeStock: {}, tradeBuild: { lines: [] },
     trade: null, // { prices, terminals, fetchedAt } from UEX
     tradeRun: null, // the trade run in progress: a copy of the picked run, with what has been ticked
     tradeLog: [], // finished trade runs, newest first
@@ -2106,6 +2106,170 @@
       '<button class="btn small-btn" data-action="stock-add">Add</button></div>';
   }
 
+
+  // ---- Run builder: lines of goods you plan before starting, every value editable ----
+  // A line: { id, commodity, buyLocID, units, buyPrice, sellLocID, sellPrice }.
+  const placeName = (id) => { const l = state.locations.find((x) => x.id === id); return l ? l.name : ''; };
+  function priceAt(commodity, locID, side) {
+    if (!state.trade || !ui.tradePlaces || !commodity || !locID) return null;
+    let best = null;
+    for (const p of state.trade.prices) {
+      if (p.name !== commodity || !(p[side] > 0)) continue;
+      const loc = ui.tradePlaces.places.get(p.t);
+      if (!loc || loc.id !== locID) continue;
+      if (!best || (side === 'buy' ? p.buy < best.buy : p.sell > best.sell)) best = p;
+    }
+    return best;
+  }
+  function findPlace(text) {
+    const t = String(text || '').trim();
+    if (!t) return null;
+    return state.locations.find((l) => tradePlaceLabel(l) === t) || state.locations.find((l) => l.name === t) || (locations.matchLocation(t, state.locations) || {}).location || null;
+  }
+  function buyersFor(commodity) {
+    const on = tradeSystemsOn();
+    const kinds = state.tradeStops === 'stations' ? /^manmade/i : state.tradeStops === 'landing' ? /^(manmade|landingzone)/i : null;
+    return sellPlacesFor(commodity).filter((x) => on.has(x.system) && (!kinds || kinds.test(String(x.loc.type || '')))).sort((a, b) => b.price - a.price);
+  }
+
+  // Stops in order, with the hold and the wallet worked out along the way.
+  function buildRoute(lines) {
+    const ship = tradeShip();
+    const order = [];
+    const add = (id) => { if (id && !order.includes(id)) order.push(id); };
+    for (const l of lines) { add(l.buyLocID); add(l.sellLocID); }
+    let load = 0, wallet = Number(state.tradeBudget) || 0, peak = 0, low = wallet, boxes = 0, profit = 0;
+    const after = []; // hold and wallet when leaving each stop
+    for (let k = 0; k < order.length; k++) {
+      for (const l of lines) if (l.sellLocID === order[k] && order.indexOf(l.buyLocID) < k) { load -= l.units; wallet += l.units * (l.sellPrice || 0); }
+      for (const l of lines) if (l.buyLocID === order[k]) {
+        load += l.units; wallet -= l.units * (l.buyPrice || 0);
+        const p = priceAt(l.commodity, l.buyLocID, 'buy');
+        boxes += trade.boxesFor(l.units, p && p.sizes, ship && ship.maxContainerSCU).count;
+      }
+      peak = Math.max(peak, load); low = Math.min(low, wallet);
+      after.push({ load, wallet });
+    }
+    for (const l of lines) if (l.sellLocID && l.sellPrice > 0) profit += l.units * (l.sellPrice - (l.buyPrice || 0));
+    const fromID = tradeFromID();
+    let minutes = fromID && order[0] ? legMinutes(fromID, order[0], ship) || 0 : 0;
+    for (let k = 1; k < order.length; k++) minutes += legMinutes(order[k - 1], order[k], ship) || 0;
+    minutes += order.length * (Number(state.minutesHangarStop) || 8) + boxes * (state.tradeBoxSeconds == null ? 12 : Number(state.tradeBoxSeconds) || 0) / 60;
+    return { order, after, peak, low, boxes, profit, minutes, cap: ship ? ship.cargoCapacity || 0 : 0 };
+  }
+
+  // A new line: a good bought at locID, the most that fits and is affordable, sold at the best buyer.
+  function newLine(locID, commodity, sellLocID) {
+    const lines = state.tradeBuild.lines;
+    const id = lines.reduce((n, l) => Math.max(n, l.id + 1), 0);
+    const line = { id, commodity: commodity || '', buyLocID: locID, units: 0, buyPrice: 0, sellLocID: '', sellPrice: 0 };
+    if (commodity) fillLine(line, sellLocID);
+    return line;
+  }
+  function fillLine(line, sellLocID) {
+    const p = priceAt(line.commodity, line.buyLocID, 'buy');
+    line.buyPrice = p ? p.buy : 0;
+    const buyers = buyersFor(line.commodity).filter((b) => b.loc.id !== line.buyLocID);
+    const sell = (sellLocID && buyers.find((b) => b.loc.id === sellLocID)) || buyers[0] || null;
+    line.sellLocID = sell ? sell.loc.id : sellLocID || '';
+    line.sellPrice = sell ? sell.price : 0;
+    // Room and money from the stop it is bought at onward: a chain stop has the earlier sales' money.
+    const r = buildRoute(state.tradeBuild.lines.filter((l) => l !== line));
+    const k = r.order.indexOf(line.buyLocID);
+    const rest = k >= 0 ? r.after.slice(k) : [{ load: r.after.length ? r.after[r.after.length - 1].load : 0, wallet: r.after.length ? r.after[r.after.length - 1].wallet : Number(state.tradeBudget) || 0 }];
+    const room = Math.max(0, r.cap - Math.max(...rest.map((x) => x.load)));
+    const money = Math.max(0, Math.min(...rest.map((x) => x.wallet)));
+    line.units = Math.max(0, Math.min(room, line.buyPrice > 0 ? Math.floor(money / line.buyPrice) : room));
+  }
+
+  // What could fill what is left: bought at the first stop, sold on the route first.
+  function buildSuggestions(r) {
+    const ship = tradeShip();
+    const lines = state.tradeBuild.lines;
+    const at = r.order[0];
+    const room = r.cap - r.peak, money = r.low;
+    if (!at || room < 1 || money < 1 || !state.trade || !ui.tradePlaces) return [];
+    const taken = new Set(lines.filter((l) => l.buyLocID === at).map((l) => l.commodity));
+    const floor = r.profit * (state.tradeExtraPct == null ? 10 : Number(state.tradeExtraPct) || 0) / 100;
+    const out = new Map();
+    for (const name of goodsSoldAt(at)) {
+      if (taken.has(name)) continue;
+      const p = priceAt(name, at, 'buy'); if (!p) continue;
+      for (const b of buyersFor(name)) {
+        if (b.price <= p.buy || b.loc.id === at) continue;
+        const units = Math.min(room, Math.floor(money / p.buy), b.scu > 0 ? b.scu : room);
+        if (units < 1) continue;
+        const onRoute = r.order.includes(b.loc.id);
+        const profit = units * (b.price - p.buy);
+        if (profit < Math.max(5000, r.profit * 0.02) || (!onRoute && profit < floor)) continue;
+        const extra = onRoute ? 0 : legMinutes(r.order[r.order.length - 1], b.loc.id, ship);
+        const v = onRoute ? 1e12 + profit : extra == null ? -1 : profit / (extra + (Number(state.minutesHangarStop) || 8));
+        const was = out.get(name);
+        if (!was || v > was.v) out.set(name, { name, units, buy: p.buy, sell: b, profit, onRoute, extra, v });
+      }
+    }
+    return [...out.values()].sort((a, b) => b.v - a.v).slice(0, 3);
+  }
+
+  function builderTile() {
+    if (state.tradeRun || !state.trade) return '';
+    const b = state.tradeBuild = state.tradeBuild || { lines: [] };
+    const fromID = tradeFromID();
+    if (!b.lines.length) return '<div class="tile full builder"><div class="row"><h2>Plan</h2><button class="btn small-btn push" data-action="build-add"' + (fromID ? '' : ' disabled title="Set where you are first"') + '>Add a good</button></div></div>';
+    const r = buildRoute(b.lines);
+    ui.buildSuggest = buildSuggestions(r);
+    const placeList = '<datalist id="build-places">' + state.locations.filter((l) => /manmade|outpost|landingzone/i.test(String(l.type || ''))).map((l) => '<option value="' + esc(l.name) + '"></option>').join('') + '</datalist>';
+    const rows = b.lines.map((l) => {
+      const goods = goodsSoldAt(l.buyLocID);
+      const buyers = l.commodity ? buyersFor(l.commodity).filter((x) => x.loc.id !== l.buyLocID) : [];
+      const sellLoc = state.locations.find((x) => x.id === l.sellLocID);
+      const f = (field) => 'data-build="' + l.id + '|' + field + '"';
+      return '<tr>' +
+        '<td><input type="text" list="build-goods-' + l.id + '" ' + f('commodity') + ' value="' + esc(l.commodity) + '" placeholder="Commodity"><datalist id="build-goods-' + l.id + '">' + goods.map((n) => '<option value="' + esc(n) + '"></option>').join('') + '</datalist></td>' +
+        '<td><span class="sysdot-wrap"><i class="sysdot ' + sysClass((state.locations.find((x) => x.id === l.buyLocID) || {}).system) + '"></i></span><input type="text" list="build-places" ' + f('buy') + ' value="' + esc(placeName(l.buyLocID)) + '"></td>' +
+        '<td class="num"><input type="number" min="0" ' + f('units') + ' value="' + esc(l.units) + '"></td>' +
+        '<td class="num"><input type="number" min="0" ' + f('buyPrice') + ' value="' + esc(l.buyPrice || '') + '"></td>' +
+        '<td><span class="sysdot-wrap"><i class="sysdot ' + sysClass(sellLoc && sellLoc.system) + '"></i></span><input type="text" list="build-buyers-' + l.id + '" ' + f('sell') + ' value="' + esc(sellLoc ? sellLoc.name : '') + '" placeholder="Sell at">' +
+          '<datalist id="build-buyers-' + l.id + '">' + buyers.map((x) => '<option value="' + esc(x.loc.name) + '">' + fmt(x.price) + '</option>').join('') + '</datalist></td>' +
+        '<td class="num"><input type="number" min="0" ' + f('sellPrice') + ' value="' + esc(l.sellPrice || '') + '"></td>' +
+        '<td class="num"><strong>' + (l.sellPrice > 0 ? (l.sellPrice >= l.buyPrice ? '+' : '') + fmt(l.units * (l.sellPrice - l.buyPrice)) : '') + '</strong></td>' +
+        '<td><button class="btn quiet small" data-action="build-remove" data-id="' + l.id + '" title="Remove">×</button></td></tr>';
+    }).join('');
+    const over = r.peak > r.cap, broke = r.low < 0;
+    const sug = ui.buildSuggest.length ? '<div class="build-sug">' + ui.buildSuggest.map((o, k) =>
+      '<button class="btn small-btn" data-action="build-suggest" data-id="' + k + '">+ ' + esc(o.name) + ' ' + fmt(o.units) + ' → ' + esc(o.sell.loc.name) + ' <strong>+' + fmt(o.profit) + '</strong>' + (o.onRoute ? '' : o.extra != null ? ' <span class="muted small">+' + scoring.formatMinutes(o.extra) + '</span>' : '') + '</button>').join('') + '</div>' : '';
+    return '<div class="tile full builder"><div class="row"><h2>Plan: ' + (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC</h2>' +
+      '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' aUEC spare</span> · ' + fmt(r.boxes) + ' boxes · ' + scoring.formatMinutes(r.minutes) + '</span>' +
+      '<button class="btn small-btn toggle on" data-action="build-start"' + (over || broke || !r.profit ? ' disabled' : '') + '>Start run</button></div>' +
+      '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList +
+      '<div class="row tight build-actions"><button class="btn small-btn" data-action="build-add">Add a good here</button><button class="btn small-btn" data-action="build-chain">Add a chain stop</button>' +
+      '<button class="btn small-btn push" data-action="build-clear">Clear</button></div>' + sug + '</div>';
+  }
+
+  // Lines into a run: a chain of hops (each bought where the last sold), the rest as extras.
+  function buildToRun() {
+    const lines = state.tradeBuild.lines.filter((l) => l.commodity && l.units > 0 && l.buyLocID && l.sellLocID);
+    if (!lines.length) return null;
+    const ship = tradeShip();
+    const snap = (locID, price, l) => { const loc = state.locations.find((x) => x.id === locID) || { id: locID, name: '' }; const p = priceAt(l.commodity, l.buyLocID, 'buy');
+      return snapPlace({ loc, price, system: String(loc.system || '').toLowerCase(), sizes: p ? p.sizes : [], at: Math.floor(Date.now() / 1000) }); };
+    const asHop = (l) => { const p = priceAt(l.commodity, l.buyLocID, 'buy');
+      return { commodity: l.commodity, units: l.units, cost: l.units * l.buyPrice, profit: l.units * (l.sellPrice - l.buyPrice), boxes: trade.boxesFor(l.units, p && p.sizes, ship && ship.maxContainerSCU), buy: snap(l.buyLocID, l.buyPrice, l), sell: snap(l.sellLocID, l.sellPrice, l) }; };
+    const left = lines.slice();
+    const hops = [], extras = [];
+    let at = left[0].buyLocID;
+    while (left.length) {
+      const here = left.filter((l) => l.buyLocID === at);
+      if (!here.length) break;
+      const main = here.slice().sort((a, b) => b.units * (b.sellPrice - b.buyPrice) - a.units * (a.sellPrice - a.buyPrice))[0];
+      hops.push(asHop(main));
+      for (const l of here) { left.splice(left.indexOf(l), 1); if (l !== main) extras.push(Object.assign(asHop(l), { id: extras.length, from: hops.length - 1 })); }
+      at = main.sellLocID;
+    }
+    const profit = hops.concat(extras).reduce((n, h) => n + h.profit, 0);
+    return { startedAt: Date.now(), shipName: ship ? ship.name : '', profit, minutes: buildRoute(lines).minutes, done: [], hops, extras, skipped: left.length };
+  }
+
   function tradeResults() {
     if (!state.trade || !state.locations.length) return null;
     const ship = tradeShip();
@@ -2264,12 +2428,15 @@
     const income = sold.amount > 0 ? Number(sold.amount) : units * h.sell.price;
     return { units, cost, income, profit: income - cost };
   }
+  // What the run should make now: each buy and sale as you entered it, else as planned.
+  const runExpected = (run) => run.hops.reduce((sum, h, i) => sum + hopActual(run, h, 'b' + i, 's' + i).profit, 0) +
+    (run.extras || []).reduce((sum, x) => sum + hopActual(run, x, 'xb' + x.id, 'xs' + x.id).profit, 0);
   const runMade = (run) => run.hops.reduce((sum, h, i) => sum + (run.done.includes('s' + i) ? hopActual(run, h, 'b' + i, 's' + i).profit : 0), 0) +
     (run.extras || []).reduce((sum, x) => sum + (run.done.includes('xs' + x.id) ? hopActual(run, x, 'xb' + x.id, 'xs' + x.id).profit : 0), 0);
 
   function runStops(run) {
     const boxText = (h) => (h.boxes ? ', ' + fmt(h.boxes.count) + ' × ' + h.boxes.size + ' SCU boxes' : '');
-    const buyJob = (h, key) => ({ key, buy: true, text: 'Buy ' + fmt(h.units) + ' SCU ' + h.commodity, note: fmt(h.buy.price) + ' each, ' + fmt(h.cost) + ' total' + boxText(h) });
+    const buyJob = (h, key) => { const a = hopActual(run, h, key, ''); return { key, buy: true, text: 'Buy ' + fmt(a.units) + ' SCU ' + h.commodity, note: fmt(h.buy.price) + ' each, ' + fmt(a.cost) + ' total' + boxText(h.boxes && a.units !== h.units ? { boxes: { size: h.boxes.size, count: Math.ceil(a.units / h.boxes.size) } } : h) }; };
     const sellJob = (h, key, buyKey) => ({ key, sell: true, buyKey, text: 'Sell ' + fmt(hopActual(run, h, buyKey, key).units) + ' SCU ' + h.commodity, note: fmt(h.sell.price) + ' each' });
     const stops = [{ loc: run.hops[0].buy, jobs: [buyJob(run.hops[0], 'b0')] }];
     run.hops.forEach((h, i) => {
@@ -2296,7 +2463,7 @@
     if (!run) return;
     const made = runMade(run);
     state.tradeLog = [{ startedAt: run.startedAt, endedAt: Date.now(), route: [run.hops[0].buy.name].concat(run.hops.map((h) => h.sell.name)), goods: run.hops.map((h) => h.commodity).concat((run.extras || []).map((x) => x.commodity)),
-      expected: run.profit, made, ended: !!ended, ship: run.shipName }].concat(state.tradeLog || []).slice(0, 30);
+      expected: runExpected(run), made, ended: !!ended, ship: run.shipName }].concat(state.tradeLog || []).slice(0, 30);
     state.tradeRun = null;
   }
 
@@ -2431,7 +2598,7 @@
     for (const o of list) { const k = o.commodity; const was = best.get(k); const v = o.onRoute ? 1e12 + o.profit : o.extra == null ? -1 : o.profit / (o.extra + Number(state.minutesHangarStop || 8)); if (!was || v > was.v) best.set(k, Object.assign(o, { v })); }
     // An extra stop must add at least tradeExtraPct % of the run's profit; on-route sales always count.
     const pct = state.tradeExtraPct == null ? 10 : Number(state.tradeExtraPct) || 0;
-    const floor = (run.profit || 0) * pct / 100;
+    const floor = runExpected(run) * pct / 100;
     const all = [...best.values()];
     const kept = all.filter((o) => o.onRoute || o.profit >= floor);
     return { room, money, hidden: all.length - kept.length, list: kept.sort((a, b) => b.v - a.v).slice(0, 3) };
@@ -2489,7 +2656,7 @@
           (ui.tradeAlt === j.key ? moveExtraTile(run, (run.extras || []).find((x) => 'xs' + x.id === j.key)) : '') : '') +
         (/^s\d+$/.test(j.key) && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Sell elsewhere</button>' +
           (ui.tradeAlt === j.key ? resellList(run, Number(j.key.slice(1))) : '') : '')).join('') + '</span></li>').join('');
-    return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(run.profit) + ' aUEC</h2>' +
+    return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(runExpected(run)) + ' aUEC</h2>' +
       '<span class="muted small push">' + run.done.length + ' of ' + all.length + '</span>' +
       (finished ? '<button class="btn small-btn toggle on" data-action="trade-finish">Finish run</button>' : '<button class="btn small-btn" data-action="trade-end">End run</button>') + '</div>' +
       '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' +
@@ -2579,7 +2746,7 @@
     const detail = pick
       ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + (pick.kind === 'chain' ? plural(pick.hops.length, 'hop') + ': ' : pick.kind === 'stack' ? plural(pick.goods.length, 'good') + ': ' : esc(pick.hops[0].commodity) + ': ') + '+' + fmt(pick.profit) + ' aUEC</h2>' +
         '<span class="muted small push">' + scoring.formatMinutes(pick.minutes) + '</span>' +
-        (state.tradeRun ? '' : '<button class="btn small-btn toggle on" data-action="trade-start">Start this run</button>') + '</div>' +
+        (state.tradeRun ? '' : '<button class="btn small-btn" data-action="build-load">Plan it</button><button class="btn small-btn toggle on" data-action="trade-start">Start this run</button>') + '</div>' +
         '<div class="trade-detail"><div class="trade-steps">' + tradeSteps(pick, res.fromID, now) +
         (anyLawless ? '<div class="warn">Goes through lawless space with up to ' + fmt(atRisk) + ' aUEC of your own cargo on board.</div>' : '') +
         '</div><div class="trade-map">' + tradeMapTile(pick, res.fromID) + '</div></div></div>'
@@ -2593,8 +2760,8 @@
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
     const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
-    return '<div class="bento">' + tradeRunTile() + controls + shipNote +
-      '<div class="tile full trade-runs-tile">' + stockRow(fromLoc && !anywhere ? fromLoc : null) + head('Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + runsHTML +
+    return '<div class="bento">' + tradeRunTile() + controls + shipNote + builderTile() +
+      '<div class="tile full trade-runs-tile">' + head('Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + runsHTML +
       (stacksHTML ? head('Fill the hold', '') + stacksHTML : '') +
       head('Chains', '') + chainsHTML + '</div>' +
       detail + tradeLogTile() + overviewHTML + '</div>';
@@ -3182,6 +3349,29 @@
       Object.assign(x, { profit, sell: Object.assign({}, stop, { price: pick.price }) });
       ui.tradeAlt = ''; ui.moveExtra = null; save(); render();
     },
+    'build-add': () => { const at = tradeFromID(); if (!at) return; state.tradeBuild.lines.push(newLine(at)); save(); render(); },
+    'build-chain': () => { const ls = state.tradeBuild.lines; const last = ls[ls.length - 1]; const at = (last && last.sellLocID) || tradeFromID(); if (!at) return; ls.push(newLine(at)); save(); render(); },
+    'build-remove': (id) => { state.tradeBuild.lines = state.tradeBuild.lines.filter((l) => l.id !== Number(id)); save(); render(); },
+    'build-clear': () => { state.tradeBuild.lines = []; save(); render(); },
+    'build-suggest': (k) => {
+      const o = ui.buildSuggest && ui.buildSuggest[Number(k)]; const r = buildRoute(state.tradeBuild.lines); if (!o || !r.order[0]) return;
+      const line = newLine(r.order[0]); Object.assign(line, { commodity: o.name, buyPrice: o.buy, sellLocID: o.sell.loc.id, sellPrice: o.sell.price, units: o.units });
+      state.tradeBuild.lines.push(line); save(); render();
+    },
+    'build-load': () => {
+      const res = ui.tradeCache; const pick = res && res.items.find((x) => x.id === ui.tradePick); if (!pick) return;
+      const list = pick.goods || pick.hops;
+      state.tradeBuild.lines = list.map((h, i) => ({ id: i, commodity: h.commodity, buyLocID: h.buy.loc.id, units: h.units, buyPrice: h.buy.price, sellLocID: h.sell.loc.id, sellPrice: h.sell.price }));
+      save(); window.scrollTo(0, 0); render();
+    },
+    'build-start': () => {
+      if (state.tradeRun) return;
+      const run = buildToRun(); if (!run || !run.hops.length) return;
+      const skipped = run.skipped; delete run.skipped;
+      state.tradeRun = run; state.tradeBuild.lines = [];
+      if (skipped) setStatus(plural(skipped, 'line') + ' left out: bought at a place the route never reaches.');
+      save(); window.scrollTo(0, 0); render();
+    },
     'stock-add': () => {
       const what = document.getElementById('stock-what'), scu = document.getElementById('stock-scu');
       const fromID = tradeFromID(); const name = what && what.value.trim();
@@ -3443,6 +3633,23 @@
       save(); render();
       return;
     }
+    if (el.dataset.build) {
+      const [idText, field] = el.dataset.build.split('|');
+      const line = state.tradeBuild.lines.find((l) => l.id === Number(idText)); if (!line) return;
+      const v = el.value;
+      if (field === 'commodity') {
+        const goods = goodsSoldAt(line.buyLocID);
+        line.commodity = goods.find((n) => n.toLowerCase() === v.trim().toLowerCase()) || v.trim();
+        if (line.commodity) fillLine(line);
+      } else if (field === 'buy') {
+        const loc = findPlace(v); if (loc) { line.buyLocID = loc.id; const p = priceAt(line.commodity, loc.id, 'buy'); if (p) line.buyPrice = p.buy; }
+      } else if (field === 'sell') {
+        const loc = findPlace(v);
+        if (loc) { line.sellLocID = loc.id; const p = priceAt(line.commodity, loc.id, 'sell'); line.sellPrice = p ? p.sell : 0; }
+      } else line[field] = Math.max(0, Math.floor(Number(v) || 0));
+      save(); render();
+      return;
+    }
     if (el.dataset.moveExtra && ui.moveExtra) {
       if (el.dataset.moveExtra === 'loc') { ui.moveExtra.locID = el.value; render(); } else ui.moveExtra.price = Math.max(0, Number(el.value) || 0);
       return;
@@ -3684,7 +3891,19 @@
         const k = ui.tradeCache && ui.tradeCache.items.find((x) => x.kind === 'stack');
         if (k) { ui.tradePick = k.id; render(); const t = document.querySelector('.trade-pick'); if (t) window.scrollTo(0, t.offsetTop - 70); await shot('X-I-stock-fill');
           actions['trade-start'](); window.scrollTo(0, 0); await shot('X-I-stock-run'); state.tradeRun = null; }
-        state.tradeStock = {}; state.tradeBudget = 250000; window.scrollTo(0, 0); }
+        // The builder: a good added by hand, its SCU cut, a suggestion added, a chain stop, then started.
+        state.tradeStock = {}; ui.tradeCache = null; render();
+        actions['build-add'](); const l0 = state.tradeBuild.lines[0]; const g = goodsSoldAt(l0.buyLocID);
+        if (g.length) { l0.commodity = g[0]; fillLine(l0); l0.units = Math.min(l0.units, 103); }
+        render(); window.scrollTo(0, 0); await shot('X-J-build-0');
+        if (ui.buildSuggest && ui.buildSuggest.length) actions['build-suggest']('0');
+        actions['build-chain'](); const l2 = state.tradeBuild.lines[state.tradeBuild.lines.length - 1]; const g2 = goodsSoldAt(l2.buyLocID);
+        if (g2.length) { l2.commodity = g2[0]; fillLine(l2); }
+        render(); window.scrollTo(0, 0); await shot('X-J-build-1');
+        actions['build-start'](); window.scrollTo(0, 0); await shot('X-J-build-run'); state.tradeRun = null; state.tradeBuild.lines = [];
+        ui.tradePick = 'c0'; ui.tradeCache = null; render(); if (ui.tradeCache && ui.tradeCache.items.some((x) => x.id === 'c0')) { ui.tradePick = 'c0'; actions['build-load'](); await shot('X-J-build-loaded'); }
+        state.tradeBuild.lines = [];
+        state.tradeBudget = 250000; window.scrollTo(0, 0); }
       // A chain started, its first buy ticked, then ended into the log.
       state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; state.tradeScope = 'near'; state.tradeSystems = { stanton: true, nyx: true, pyro: true };
       ui.tradeCache = null; render(); ui.tradePick = 'c0'; render(); actions['trade-start']();
