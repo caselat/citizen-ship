@@ -919,7 +919,6 @@ input[type="number"] { appearance: textfield; }
 .desktop-pop .dl-big { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; background: var(--ink); color: var(--paper); border: 1px solid var(--ink); text-decoration: none; }
 .desktop-pop .dl-big b { font-size: 1.15em; }
 .desktop-pop .dl-big span { font-size: .85em; opacity: .75; }
-.desktop-pop .dl-big:hover { opacity: .88; }
-.desktop-pop .dl-big + .dl-big { background: transparent; color: var(--ink); }
+.desktop-pop .dl-big:hover { background: #333333; }
 @media (max-width: 560px) { .desktop-pop .dl-pair { grid-template-columns: 1fr; } }
 .desktop-pop a.btn { color: var(--ink); text-decoration: none; }
