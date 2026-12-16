@@ -1,6 +1,6 @@
 {
   "name": "citizen-ship",
-  "version": "0.9.9",
+  "version": "0.9.10",
   "description": "Citizen Ship: a Star Citizen companion. Hauling planner first. Runs on Mac and Windows, works offline.",
   "main": "main.js",
   "private": true,
@@ -11,7 +11,7 @@
     "postinstall": "node scripts/postinstall.js",
     "check-offline": "node scripts/check-offline.js",
     "fetch-reference": "node scripts/fetch-reference.js",
-    "dist": "electron-builder --win nsis --publish never"
+    "dist": "electron-builder --win nsis portable --publish never"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
@@ -43,7 +43,10 @@
       "!_before_*/**"
     ],
     "win": {
-      "target": "nsis",
+      "target": [
+        "nsis",
+        "portable"
+      ],
       "icon": "assets/icon.ico"
     },
     "nsis": {
@@ -53,6 +56,9 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Citizen Ship",
       "artifactName": "Citizen-Ship-Setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "Citizen-Ship.${ext}"
     }
   }
 }
