@@ -2231,41 +2231,6 @@
     return [...out.values()].sort((a, b) => b.v - a.v).slice(0, 3);
   }
 
-  function builderTile() {
-    if (state.tradeRun || !state.trade) return '';
-    const b = state.tradeBuild = state.tradeBuild || { lines: [] };
-    const fromID = tradeFromID();
-    if (!b.lines.length) return '<div class="tile full builder"><div class="row"><h2>Plan</h2><button class="btn small-btn push" data-action="build-add"' + (fromID ? '' : ' disabled title="Set where you are first"') + '>Add a good</button></div></div>';
-    const r = buildRoute(b.lines);
-    ui.buildSuggest = buildSuggestions(r);
-    const placeList = '<datalist id="build-places">' + state.locations.filter((l) => /manmade|outpost|landingzone/i.test(String(l.type || ''))).map((l) => '<option value="' + esc(l.name) + '"></option>').join('') + '</datalist>';
-    const rows = b.lines.map((l) => {
-      const goods = goodsSoldAt(l.buyLocID);
-      const buyers = l.commodity ? buyersFor(l.commodity).filter((x) => x.loc.id !== l.buyLocID) : [];
-      const sellLoc = state.locations.find((x) => x.id === l.sellLocID);
-      const f = (field) => 'data-build="' + l.id + '|' + field + '"';
-      return '<tr>' +
-        '<td><input type="text" list="build-goods-' + l.id + '" ' + f('commodity') + ' value="' + esc(l.commodity) + '" placeholder="Commodity"><datalist id="build-goods-' + l.id + '">' + goods.map((n) => '<option value="' + esc(n) + '"></option>').join('') + '</datalist></td>' +
-        '<td><span class="sysdot-wrap"><i class="sysdot ' + sysClass((state.locations.find((x) => x.id === l.buyLocID) || {}).system) + '"></i></span><input type="text" list="build-places" ' + f('buy') + ' value="' + esc(placeName(l.buyLocID)) + '"></td>' +
-        '<td class="num"><input type="number" min="0" ' + f('units') + ' value="' + esc(l.units) + '"></td>' +
-        '<td class="num"><input type="number" min="0" ' + f('buyPrice') + ' value="' + esc(l.buyPrice || '') + '"></td>' +
-        '<td><span class="sysdot-wrap"><i class="sysdot ' + sysClass(sellLoc && sellLoc.system) + '"></i></span><input type="text" list="build-buyers-' + l.id + '" ' + f('sell') + ' value="' + esc(sellLoc ? sellLoc.name : '') + '" placeholder="Sell at">' +
-          '<datalist id="build-buyers-' + l.id + '">' + buyers.map((x) => '<option value="' + esc(x.loc.name) + '">' + fmt(x.price) + '</option>').join('') + '</datalist></td>' +
-        '<td class="num"><input type="number" min="0" ' + f('sellPrice') + ' value="' + esc(l.sellPrice || '') + '"></td>' +
-        '<td class="num"><strong>' + (l.sellPrice > 0 ? (l.sellPrice >= l.buyPrice ? '+' : '') + fmt(l.units * (l.sellPrice - l.buyPrice)) : '') + '</strong></td>' +
-        '<td><button class="btn quiet small" data-action="build-remove" data-id="' + l.id + '" title="Remove">×</button></td></tr>';
-    }).join('');
-    const over = r.peak > r.cap, broke = r.low < 0;
-    const sug = ui.buildSuggest.length ? '<div class="build-sug">' + ui.buildSuggest.map((o, k) =>
-      '<button class="btn small-btn" data-action="build-suggest" data-id="' + k + '">+ ' + esc(o.name) + ' ' + fmt(o.units) + ' → ' + esc(o.sell.loc.name) + ' <strong>+' + fmt(o.profit) + '</strong>' + (o.onRoute ? '' : o.extra != null ? ' <span class="muted small">+' + scoring.formatMinutes(o.extra) + '</span>' : '') + '</button>').join('') + '</div>' : '';
-    return '<div class="tile full builder"><div class="row"><h2>Plan: ' + (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC</h2>' +
-      '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' aUEC spare</span> · ' + fmt(r.boxes) + ' boxes · ' + scoring.formatMinutes(r.minutes) + '</span>' +
-      '<button class="btn small-btn toggle on" data-action="build-start"' + (over || broke || !r.profit ? ' disabled' : '') + '>Start run</button></div>' +
-      '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList +
-      '<div class="row tight build-actions"><button class="btn small-btn" data-action="build-add">Add a good here</button><button class="btn small-btn" data-action="build-chain">Add a chain stop</button>' +
-      '<button class="btn small-btn push" data-action="build-clear">Clear</button></div>' + sug + '</div>';
-  }
-
   // Lines into a run: a chain of hops (each bought where the last sold), the rest as extras.
   function buildToRun() {
     const lines = state.tradeBuild.lines.filter((l) => l.commodity && l.units > 0 && l.buyLocID && l.sellLocID);
@@ -2695,6 +2660,81 @@
       '</tbody></table></div>';
   }
 
+
+  // ---- The plan: the picked run as editable lines, with its steps and map ----
+  const planSig = (item) => item ? (item.goods || item.hops).map((h) => h.commodity + '@' + h.buy.loc.id + '>' + h.sell.loc.id).join('|') : '';
+  const itemLines = (item) => (item.goods || item.hops).map((h, i) => ({ id: i, commodity: h.commodity, buyLocID: h.buy.loc.id, units: h.units, buyPrice: h.buy.price, sellLocID: h.sell.loc.id, sellPrice: h.sell.price }));
+  const planLines = () => (state.tradeBuild && state.tradeBuild.lines) || [];
+  const planEdited = () => !!(state.tradeBuild && state.tradeBuild.edited) && planLines().some((l) => l.commodity);
+  function markEdited() { state.tradeBuild.edited = true; }
+
+  // Until you change it, the plan follows the picked row.
+  function syncPlan(pick) {
+    const b = state.tradeBuild = state.tradeBuild || { lines: [] };
+    if (b.edited || !pick) return;
+    const sig = planSig(pick);
+    if (b.from !== sig) { b.lines = itemLines(pick); b.from = sig; }
+  }
+
+  function planSteps(lines, r, fromID) {
+    const L = (id) => state.locations.find((x) => x.id === id) || { id, name: '' };
+    const out = [];
+    if (fromID && r.order[0] && fromID !== r.order[0]) out.push('<li><span class="n start">Start</span><span>' + tradePlace(L(fromID)) + '</span></li>');
+    r.order.forEach((id, k) => {
+      const sells = lines.filter((l) => l.sellLocID === id && r.order.indexOf(l.buyLocID) < k && l.commodity);
+      const buys = lines.filter((l) => l.buyLocID === id && l.commodity && l.units > 0);
+      const cls = buys.length && sells.length ? 'both' : buys.length ? 'pick' : 'drop';
+      out.push('<li><span class="n ' + cls + '">' + (k + 1) + '</span><span>' + tradePlace(L(id)) + guideLine(L(id)) +
+        sells.map((l) => '<div>Sell ' + fmt(l.units) + ' SCU ' + esc(l.commodity) + ' <span class="muted small">' + fmt(l.sellPrice) + ' each</span></div>').join('') +
+        buys.map((l) => { const p = priceAt(l.commodity, l.buyLocID, 'buy'); const bx = trade.boxesFor(l.units, p && p.sizes, (tradeShip() || {}).maxContainerSCU);
+          return '<div>Buy ' + fmt(l.units) + ' SCU ' + esc(l.commodity) + ' (' + fmt(bx.count) + ' × ' + bx.size + ' SCU boxes) <span class="muted small">' + fmt(l.buyPrice) + ' each</span></div>'; }).join('') +
+        '</span></li>');
+    });
+    return '<ol class="map-key trade-key">' + out.join('') + '</ol>';
+  }
+
+  function planPanel(res, pick, now) {
+    if (state.tradeRun) return '';
+    syncPlan(pick);
+    const lines = planLines();
+    const fromID = res.fromID || tradeFromID();
+    const r = buildRoute(lines);
+    ui.buildSuggest = buildSuggestions(r);
+    const over = r.peak > r.cap, broke = r.low < 0;
+    const ready = lines.some((l) => l.commodity && l.units > 0 && l.sellLocID) && !over && !broke;
+    const confirm = ui.pendingPick ? '<div class="warn row">Replace your plan with this run? <button class="btn small-btn push" data-action="plan-keep">Keep mine</button><button class="btn small-btn toggle on" data-action="plan-replace">Replace</button></div>' : '';
+    const placeList = '<datalist id="build-places">' + state.locations.filter((l) => /manmade|outpost|landingzone/i.test(String(l.type || ''))).map((l) => '<option value="' + esc(l.name) + '"></option>').join('') + '</datalist>';
+    const rows = lines.map((l) => {
+      const goods = goodsSoldAt(l.buyLocID);
+      const buyers = l.commodity ? buyersFor(l.commodity).filter((x) => x.loc.id !== l.buyLocID) : [];
+      const sellLoc = state.locations.find((x) => x.id === l.sellLocID);
+      const f = (field) => 'data-build="' + l.id + '|' + field + '"';
+      return '<tr>' +
+        '<td><input type="text" list="build-goods-' + l.id + '" ' + f('commodity') + ' value="' + esc(l.commodity) + '" placeholder="Commodity"><datalist id="build-goods-' + l.id + '">' + goods.map((n) => '<option value="' + esc(n) + '"></option>').join('') + '</datalist></td>' +
+        '<td><input type="text" list="build-places" ' + f('buy') + ' value="' + esc(placeName(l.buyLocID)) + '"></td>' +
+        '<td class="num"><input type="number" min="0" ' + f('units') + ' value="' + esc(l.units) + '"></td>' +
+        '<td class="num"><input type="number" min="0" ' + f('buyPrice') + ' value="' + esc(l.buyPrice || '') + '"></td>' +
+        '<td><input type="text" list="build-buyers-' + l.id + '" ' + f('sell') + ' value="' + esc(sellLoc ? sellLoc.name : '') + '" placeholder="Sell at"><datalist id="build-buyers-' + l.id + '">' + buyers.map((x) => '<option value="' + esc(x.loc.name) + '">' + fmt(x.price) + '</option>').join('') + '</datalist></td>' +
+        '<td class="num"><input type="number" min="0" ' + f('sellPrice') + ' value="' + esc(l.sellPrice || '') + '"></td>' +
+        '<td class="num"><strong>' + (l.sellPrice > 0 ? (l.sellPrice >= l.buyPrice ? '+' : '') + fmt(l.units * (l.sellPrice - l.buyPrice)) : '') + '</strong></td>' +
+        '<td><button class="btn quiet small" data-action="build-remove" data-id="' + l.id + '" title="Remove">×</button></td></tr>';
+    }).join('');
+    const sug = ui.buildSuggest.length ? '<div class="build-sug">' + ui.buildSuggest.map((o, k) =>
+      '<button class="btn small-btn" data-action="build-suggest" data-id="' + k + '">+ ' + esc(o.name) + ' ' + fmt(o.units) + ' → ' + esc(o.sell.loc.name) + ' <strong>+' + fmt(o.profit) + '</strong>' + (o.onRoute ? '' : o.extra != null ? ' <span class="muted small">+' + scoring.formatMinutes(o.extra) + '</span>' : '') + '</button>').join('') + '</div>' : '';
+    const lawless = r.order.some((id) => { const l = state.locations.find((x) => x.id === id); return l && trade.LAWLESS.has(String(l.system || '').toLowerCase()); });
+    const L = (id) => state.locations.find((x) => x.id === id) || { id, name: '' };
+    const mapItem = r.order.length > 1 ? { hops: r.order.slice(1).map((id, k) => ({ buy: { loc: L(r.order[k]) }, sell: { loc: L(id) } })) } : null;
+    return '<div class="tile ink full trade-pick builder"><div class="row"><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
+      (lines.length ? '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
+      '<button class="btn quiet small" data-action="plan-scratch">Start from scratch</button>' +
+      '<button class="btn small-btn toggle on" data-action="build-start"' + (ready ? '' : ' disabled') + '>Start run</button></div>' + confirm +
+      (lines.length ? '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList : '') +
+      '<div class="row tight build-actions"><button class="btn small-btn" data-action="build-add"' + (fromID ? '' : ' disabled title="Set where you are first"') + '>+ Add a good</button>' + (lines.length ? '<button class="btn small-btn" data-action="build-chain">+ Add a chain stop</button>' : '') + '</div>' + sug +
+      (mapItem ? '<div class="trade-detail"><div class="trade-steps">' + planSteps(lines, r, fromID) +
+        (lawless ? '<div class="warn">Goes through lawless space with your own cargo on board.</div>' : '') +
+        '</div><div class="trade-map">' + tradeMapTile(mapItem, fromID) + '</div></div>' : '') + '</div>';
+  }
+
   function viewTrade() {
     const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
     const res = tradeResults();
@@ -2704,7 +2744,6 @@
     const fromID = tradeFromID();
     const hereID = hereLocationID();
     const on = tradeSystemsOn();
-    const lawlessOff = !on.has('pyro') && !on.has('nyx');
     const fromList = '<datalist id="trade-places">' + state.locations.filter((l) => /station|outpost|landingzone|city|settlement|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, ''))).map((l) => '<option value="' + esc(tradePlaceLabel(l)) + '"></option>').join('') + '</datalist>';
     const fromLoc = fromID ? state.locations.find((l) => l.id === fromID) : null;
     const anywhere = state.tradeScope === 'anywhere';
@@ -2716,14 +2755,14 @@
       // Where you start: where the game says you are, or a place you type.
       '<div class="field"><span class="muted small">I am at</span><div class="row tight">' +
         '<span class="from-dot"><i class="sysdot ' + sysClass(fromLoc && fromLoc.system) + '"></i></span>' +
-        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList +
-        '<button class="btn small-btn toggle' + (useHere ? ' on' : '') + '" data-action="trade-use-here"' + (hereID ? ' title="Use where the game says you are"' : ' disabled title="Where you are is not known yet"') + '>Game</button></div></div>' +
-      '<div class="field"><span class="muted small">Runs starting</span><div class="seg">' +
-        [['here', 'Here'], ['near', 'Near me'], ['anywhere', 'Anywhere']].map(([id, label]) => '<button class="btn small-btn toggle' + ((state.tradeScope || 'near') === id ? ' on' : '') + '" data-action="trade-scope" data-id="' + id + '">' + label + '</button>').join('') + '</div></div>' +
+        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList + '</div></div>' +
+      '<label class="field"><span class="muted small">Runs starting</span><select data-bind="tradeScope">' + [['here', 'Here'], ['near', 'Near me'], ['anywhere', 'Anywhere']].map(([v, t]) => '<option value="' + v + '"' + ((state.tradeScope || 'near') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
-        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') +
-        '<button class="btn small-btn toggle' + (lawlessOff ? ' on' : '') + '" data-action="trade-lawless">Avoid lawless</button></div></div>' +
-      '<label class="field"><span class="muted small">Stops</span><select data-bind="tradeStops">' + [['any', 'Any place'], ['stations', 'Stations only'], ['landing', 'Stations and cities']].map(([v, t]) => '<option value="' + v + '"' + ((state.tradeStops || 'any') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
+        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') + '</div></div>' +
+      // A ship that cannot land with cargo trades only at loading docks, so there is no choice to make.
+      (ship && shipExternalOnly(ship)
+        ? '<div class="field"><span class="muted small">Stops</span><span class="fixed-stops">Loading docks only</span></div>'
+        : '<label class="field"><span class="muted small">Stops</span><select data-bind="tradeStops">' + [['any', 'Any place'], ['stations', 'Stations only'], ['landing', 'Stations and cities']].map(([v, t]) => '<option value="' + v + '"' + ((state.tradeStops || 'any') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>') +
       '<label class="field"><span class="muted small">Best by</span><select data-bind="tradeSort"><option value="rate"' + (state.tradeSort === 'rate' ? ' selected' : '') + '>Profit per minute</option><option value="profit"' + (state.tradeSort === 'profit' ? ' selected' : '') + '>Total profit</option><option value="boxes"' + (state.tradeSort === 'boxes' ? ' selected' : '') + '>Fewest boxes</option></select></label>' +
       '<div class="field push"><span class="muted small">' + (state.trade ? 'Prices ' + esc(trade.ageText(Math.floor(state.trade.fetchedAt / 1000), now)) : 'No prices yet') + '</span><button class="btn small-btn" data-action="trade-sync" title="' + esc(age) + '"' + (ui.tradeBusy ? ' disabled' : '') + '>' + (ui.tradeBusy ? 'Fetching' : 'Refresh') + '</button></div>' +
       '</div>' + (ui.tradeError ? '<div class="warn">' + esc(ui.tradeError) + '</div>' : '') + '</div>';
@@ -2759,16 +2798,7 @@
           '<td class="num' + (x.boxes > 60 ? ' many' : '') + '">' + fmt(x.boxes) + '</td><td class="num"><strong>+' + fmt(x.profit) + '</strong></td><td class="num">' + scoring.formatMinutes(x.minutes) + '</td><td class="num">' + fmt(x.rate) + '</td>' + getThere(x) + '</tr>').join('') +
         '</tbody></table>'
       : '<div class="muted small">No chain beats a single run with these settings.</div>';
-    const anyLawless = pick && pick.hops.some((h) => trade.LAWLESS.has(h.buy.system) || trade.LAWLESS.has(h.sell.system));
-    const atRisk = pick ? Math.max(...pick.hops.map((h) => h.cost)) : 0;
-    const detail = pick
-      ? '<div class="tile ink full trade-pick"><div class="row"><h2>' + (pick.kind === 'chain' ? plural(pick.hops.length, 'hop') + ': ' : pick.kind === 'stack' ? plural(pick.goods.length, 'good') + ': ' : esc(pick.hops[0].commodity) + ': ') + '+' + fmt(pick.profit) + ' aUEC</h2>' +
-        '<span class="muted small push">' + scoring.formatMinutes(pick.minutes) + '</span>' +
-        (state.tradeRun ? '' : '<button class="btn small-btn" data-action="build-load">Plan it</button><button class="btn small-btn toggle on" data-action="trade-start">Start this run</button>') + '</div>' +
-        '<div class="trade-detail"><div class="trade-steps">' + tradeSteps(pick, res.fromID, now) +
-        (anyLawless ? '<div class="warn">Goes through lawless space with up to ' + fmt(atRisk) + ' aUEC of your own cargo on board.</div>' : '') +
-        '</div><div class="trade-map">' + tradeMapTile(pick, res.fromID) + '</div></div></div>'
-      : '';
+    const detail = planPanel(res, pick, now);
     const list = res.overview.filter((o) => o.buy || o.sell).slice(0, ui.tradeAll ? 400 : 25);
     const overviewHTML = '<div class="tile full"><div class="row"><h2>Commodities</h2><span class="muted small push">Cheapest buy and best sell in the systems ticked, biggest gap first</span></div>' +
       '<table class="sheet trade-runs"><colgroup><col class="c-what"><col class="c-at2"><col class="c-at2"><col class="c-n"></colgroup><thead><tr><th>Commodity</th><th>Cheapest to buy</th><th>Best place to sell</th><th class="num">Gap per SCU</th></tr></thead><tbody>' +
@@ -2778,7 +2808,7 @@
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
     const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
-    return '<div class="bento">' + tradeRunTile() + controls + shipNote + builderTile() +
+    return '<div class="bento">' + tradeRunTile() + controls + shipNote +
       '<div class="tile full trade-runs-tile">' + head('Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + runsHTML +
       (stacksHTML ? head('Fill the hold', '') + stacksHTML : '') +
       head('Chains', '') + chainsHTML + '</div>' +
@@ -3367,14 +3397,14 @@
       Object.assign(x, { profit, sell: Object.assign({}, stop, { price: pick.price }) });
       ui.tradeAlt = ''; ui.moveExtra = null; save(); render();
     },
-    'build-add': () => { const at = tradeFromID(); if (!at) return; state.tradeBuild.lines.push(newLine(at)); save(); render(); },
-    'build-chain': () => { const ls = state.tradeBuild.lines; const last = ls[ls.length - 1]; const at = (last && last.sellLocID) || tradeFromID(); if (!at) return; ls.push(newLine(at)); save(); render(); },
-    'build-remove': (id) => { state.tradeBuild.lines = state.tradeBuild.lines.filter((l) => l.id !== Number(id)); save(); render(); },
+    'build-add': () => { const at = tradeFromID(); if (!at) return; state.tradeBuild.lines.push(newLine(at)); markEdited(); save(); render(); },
+    'build-chain': () => { const ls = state.tradeBuild.lines; const last = ls[ls.length - 1]; const at = (last && last.sellLocID) || tradeFromID(); if (!at) return; ls.push(newLine(at)); markEdited(); save(); render(); },
+    'build-remove': (id) => { state.tradeBuild.lines = state.tradeBuild.lines.filter((l) => l.id !== Number(id)); markEdited(); save(); render(); },
     'build-clear': () => { state.tradeBuild.lines = []; save(); render(); },
     'build-suggest': (k) => {
       const o = ui.buildSuggest && ui.buildSuggest[Number(k)]; const r = buildRoute(state.tradeBuild.lines); if (!o || !r.order[0]) return;
       const line = newLine(r.order[0]); Object.assign(line, { commodity: o.name, buyPrice: o.buy, sellLocID: o.sell.loc.id, sellPrice: o.sell.price, units: o.units });
-      state.tradeBuild.lines.push(line); save(); render();
+      state.tradeBuild.lines.push(line); markEdited(); save(); render();
     },
     'build-load': () => {
       const res = ui.tradeCache; const pick = res && res.items.find((x) => x.id === ui.tradePick); if (!pick) return;
@@ -3386,7 +3416,7 @@
       if (state.tradeRun) return;
       const run = buildToRun(); if (!run || !run.hops.length) return;
       const skipped = run.skipped; delete run.skipped;
-      state.tradeRun = run; state.tradeBuild.lines = [];
+      state.tradeRun = run; state.tradeBuild = { lines: [], edited: false, from: '' };
       if (skipped) setStatus(plural(skipped, 'line') + ' left out: bought at a place the route never reaches.');
       save(); window.scrollTo(0, 0); render();
     },
@@ -3422,7 +3452,15 @@
     },
     'trade-scope': (id) => { state.tradeScope = ['here', 'anywhere'].includes(id) ? id : 'near'; save(); render(); },
     'trade-all': () => { ui.tradeAll = true; render(); },
-    'trade-pick': (id) => { ui.tradePick = ui.tradePick === id ? '' : id; ui.motion = ''; render(); },
+    // Picking another row replaces the plan, after asking if you have changed it.
+    'trade-pick': (id) => {
+      if (id === ui.tradePick) return;
+      if (planEdited()) { ui.pendingPick = id; render(); return; }
+      ui.tradePick = id; ui.motion = ''; render();
+    },
+    'plan-replace': () => { const id = ui.pendingPick; ui.pendingPick = ''; state.tradeBuild.edited = false; state.tradeBuild.from = ''; ui.tradePick = id || ui.tradePick; save(); render(); },
+    'plan-keep': () => { ui.pendingPick = ''; render(); },
+    'plan-scratch': () => { const at = tradeFromID(); state.tradeBuild = { lines: at ? [newLine(at)] : [], edited: true, from: 'scratch' }; ui.pendingPick = ''; save(); render(); },
     paste: () => readContract('clipboard'),
     'open-image': () => readContract('file'),
     'capture-screen': () => readContract('capture'),
@@ -3665,7 +3703,7 @@
         const loc = findPlace(v);
         if (loc) { line.sellLocID = loc.id; const p = priceAt(line.commodity, loc.id, 'sell'); line.sellPrice = p ? p.sell : 0; }
       } else line[field] = Math.max(0, Math.floor(Number(v) || 0));
-      save(); render();
+      markEdited(); save(); render();
       return;
     }
     if (el.dataset.moveExtra && ui.moveExtra) {
@@ -3911,18 +3949,20 @@
         const k = ui.tradeCache && ui.tradeCache.items.find((x) => x.kind === 'stack');
         if (k) { ui.tradePick = k.id; render(); const t = document.querySelector('.trade-pick'); if (t) window.scrollTo(0, t.offsetTop - 70); await shot('X-I-stock-fill');
           actions['trade-start'](); window.scrollTo(0, 0); await shot('X-I-stock-run'); state.tradeRun = null; }
-        // The builder: a good added by hand, its SCU cut, a suggestion added, a chain stop, then started.
-        state.tradeStock = {}; ui.tradeCache = null; render();
-        actions['build-add'](); const l0 = state.tradeBuild.lines[0]; const g = goodsSoldAt(l0.buyLocID);
+        // The plan: the picked run shown as editable lines; then from scratch, a good added by hand,
+        // its SCU cut, a suggestion and a chain stop added; another row asks first; then started.
+        state.tradeStock = {}; state.tradeBuild = { lines: [] }; ui.tradeCache = null; ui.tradePick = ''; render();
+        const scrollToPlan = () => { const t = document.querySelector('.trade-pick'); if (t) window.scrollTo(0, t.offsetTop - 70); };
+        scrollToPlan(); await shot('X-J-plan-picked');
+        actions['plan-scratch'](); const l0 = state.tradeBuild.lines[0]; const g = l0 ? goodsSoldAt(l0.buyLocID) : [];
         if (g.length) { l0.commodity = g[0]; fillLine(l0); l0.units = Math.min(l0.units, 103); }
-        render(); window.scrollTo(0, 0); await shot('X-J-build-0');
+        render(); scrollToPlan(); await shot('X-J-build-0');
         if (ui.buildSuggest && ui.buildSuggest.length) actions['build-suggest']('0');
         actions['build-chain'](); const l2 = state.tradeBuild.lines[state.tradeBuild.lines.length - 1]; const g2 = goodsSoldAt(l2.buyLocID);
         if (g2.length) { l2.commodity = g2[0]; fillLine(l2); }
-        render(); window.scrollTo(0, 0); await shot('X-J-build-1');
-        actions['build-start'](); window.scrollTo(0, 0); await shot('X-J-build-run'); state.tradeRun = null; state.tradeBuild.lines = [];
-        ui.tradePick = 'c0'; ui.tradeCache = null; render(); if (ui.tradeCache && ui.tradeCache.items.some((x) => x.id === 'c0')) { ui.tradePick = 'c0'; actions['build-load'](); await shot('X-J-build-loaded'); }
-        state.tradeBuild.lines = [];
+        render(); scrollToPlan(); await shot('X-J-build-1');
+        const other = ui.tradeCache && ui.tradeCache.items.find((x) => x.id !== ui.tradePick); if (other) { actions['trade-pick'](other.id); scrollToPlan(); await shot('X-J-ask'); actions['plan-keep'](); }
+        actions['build-start'](); window.scrollTo(0, 0); await shot('X-J-build-run'); state.tradeRun = null; state.tradeBuild = { lines: [] };
         state.tradeBudget = 250000; window.scrollTo(0, 0); }
       // A chain started, its first buy ticked, then ended into the log.
       state.ground = 'dark'; document.documentElement.dataset.ground = 'dark'; state.tradeScope = 'near'; state.tradeSystems = { stanton: true, nyx: true, pyro: true };

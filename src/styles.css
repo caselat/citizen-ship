@@ -787,3 +787,10 @@ input[type="number"] { appearance: textfield; }
 .builder .build-actions { margin-top: 8px; }
 .builder .build-sug { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .builder .bad { color: #e5484d; font-weight: 600; }
+
+.trade-controls .fixed-stops { display: inline-flex; align-items: center; height: 40px; font-size: 14px; }
+.trade-pick.builder .build-table { margin-top: 10px; }
+.trade-pick.builder .build-table th:nth-child(1) { width: 22%; } .trade-pick.builder .build-table th:nth-child(2), .trade-pick.builder .build-table th:nth-child(5) { width: 17%; }
+.trade-pick.builder > .row:first-child { flex-wrap: nowrap; white-space: nowrap; }
+.trade-pick.builder .build-table input { height: 30px; font-size: 13px; padding: 0 6px; }
+.trade-pick.builder .warn.row { align-items: center; gap: 8px; margin-top: 8px; }
