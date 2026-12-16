@@ -1091,7 +1091,7 @@
     let lastPlace = null;
     for (const event of message.events || []) {
       if (event.type === 'location') lastPlace = event;
-      else if (event.type === 'contractInfo') log.missions.set(event.missionId, Object.assign(log.missions.get(event.missionId) || {}, { company: event.company, contract: event.contract }));
+      else if (event.type === 'contractInfo') log.missions.set(event.missionId, Object.assign(log.missions.get(event.missionId) || {}, { company: event.company, generator: event.generator, contract: event.contract }));
       else if (event.type === 'accepted') changed = logAccepted(event) || changed;
       else if (event.type === 'ended') changed = logEnded(event) || changed;
     }

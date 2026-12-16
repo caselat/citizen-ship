@@ -140,7 +140,8 @@
     const contract = String(info.contract || '');
     const kind = String(info.generator || '').split('_').slice(1).join('_');
     const contractKind = contract.split('_')[1] || '';
-    return /^HaulCargo_/i.test(contract) || /^(Delivery|Courier)/i.test(contract) || DELIVERY_KIND.test(kind) || DELIVERY_KIND.test(contractKind);
+    // Pyro contracts name the kind at the end: RedWind_Pyro_..._Carbon_CargoHauling_AtoB.
+    return /^HaulCargo_/i.test(contract) || /^(Delivery|Courier)/i.test(contract) || /_CargoHauling(_|$)/i.test(contract) || DELIVERY_KIND.test(kind) || DELIVERY_KIND.test(contractKind);
   }
 
   // True when a title read from a screenshot is the title the log gave. Small misreads are allowed

@@ -2220,4 +2220,11 @@ test('Trade: fill the hold stacks goods from here to one stop, within money and 
   assert.ok(toB.cost <= 1000000 && toB.units <= 640);
 });
 
+test('Game.log: a Pyro cargo hauling contract counts as delivery work, with or without its generator', () => {
+  const gl = require('../src/core/gamelog.js');
+  const contract = 'RedWind_Pyro_SupplyGrade_RegionB_HH_StationToTradepost_Carbon_CargoHauling_AtoB';
+  assert.strictEqual(gl.isDeliveryJob({ contract }), true);
+  assert.strictEqual(gl.isDeliveryJob({ contract, generator: 'RedWind_Hauling' }), true);
+});
+
 console.log('\n' + passed + ' passed');
