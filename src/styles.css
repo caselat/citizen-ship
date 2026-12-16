@@ -794,3 +794,9 @@ input[type="number"] { appearance: textfield; }
 .trade-pick.builder > .row:first-child { flex-wrap: nowrap; white-space: nowrap; }
 .trade-pick.builder .build-table input { height: 30px; font-size: 13px; padding: 0 6px; }
 .trade-pick.builder .warn.row { align-items: center; gap: 8px; margin-top: 8px; }
+
+/* For sale here, folded at the top of the plan */
+.forsale { margin-bottom: 8px; }
+.forsale .fold { padding-left: 0; font-size: 14px; }
+.forsale-table { width: 100%; margin: 6px 0 4px; }
+.forsale-table input { width: 6em; height: 28px; box-sizing: border-box; padding: 0 6px; font-size: 13px; text-align: right; }

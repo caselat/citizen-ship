@@ -2096,10 +2096,20 @@
   // Worked out once per change of inputs: matching UEX terminals to places and timing every leg is slow.
   // Stock you typed in at a place: { commodity: SCU }, kept for 6 hours.
   const STOCK_HOURS = 6;
-  function stockHere(locID) {
+  // What you typed at a kiosk, per place and good: { scu, price, at }. Older saves held plain numbers.
+  function typedAt(locID) {
     const s = locID && state.tradeStock && state.tradeStock[locID];
-    if (!s || Date.now() - s.at > STOCK_HOURS * 3600e3 || !Object.keys(s.goods || {}).length) return null;
-    return s.goods;
+    if (!s || !s.goods) return {};
+    const out = {};
+    for (const [name, v] of Object.entries(s.goods)) out[name] = typeof v === 'number' ? { scu: v, price: null, at: s.at || 0 } : v;
+    return out;
+  }
+  // The typed numbers used for planning: those from the last few hours.
+  function stockHere(locID) {
+    const all = typedAt(locID);
+    const fresh = {};
+    for (const [name, v] of Object.entries(all)) if (Date.now() - (v.at || 0) < STOCK_HOURS * 3600e3) fresh[name] = v;
+    return Object.keys(fresh).length ? fresh : null;
   }
 
   // Commodities sold where you are, by the latest prices, for the stock box.
@@ -2284,8 +2294,11 @@
     const places = ui.tradePlaces.places;
     // Stock you typed in for where you are replaces what UEX reported there (0: none left to buy).
     const prices = stock ? state.trade.prices.map((p) => {
-      const loc = p.buy > 0 && stock[p.name] != null ? places.get(p.t) : null;
-      return loc && loc.id === fromID ? Object.assign({}, p, stock[p.name] > 0 ? { stock: stock[p.name], at: Math.floor(Date.now() / 1000) } : { buy: 0 }) : p;
+      const t = p.buy > 0 ? stock[p.name] : null;
+      const loc = t ? places.get(p.t) : null;
+      if (!loc || loc.id !== fromID) return p;
+      if (t.scu === 0) return Object.assign({}, p, { buy: 0 });
+      return Object.assign({}, p, { at: Math.floor(Date.now() / 1000) }, t.scu > 0 ? { stock: t.scu } : {}, t.price > 0 ? { buy: t.price } : {});
     }) : state.trade.prices;
     const offers = trade.offers(prices, state.trade.terminals, places, { systems: systems.size ? systems : new Set(['none']), maxAgeDays: 7 });
     // Stations only, or stations and cities: outposts and places on a surface are left out.
@@ -2304,7 +2317,7 @@
     const runs = ship ? trade.bestRuns(Object.assign({}, input, { limit: 12 })) : [];
     const chains = ship ? trade.bestChains(Object.assign({}, input, { fromID, hops: 3, limit: 6 })) : [];
     // Fill the hold: goods bought where you are, all sold at one stop.
-    const stacks = ship && fromID && !anywhere ? trade.stackRuns(Object.assign({}, input, { startAt: fromID, limit: 5 })) : [];
+    const stacks = ship && fromID ? trade.stackRuns(Object.assign({}, input, { startAt: fromID, limit: 5 })) : [];
     // Each pick as a list of hops, and how far its first stop is from you.
     const toStart = (locID) => (fromID ? minutes(fromID, locID) : null);
     const items = runs.map((r, i) => ({ id: 'r' + i, kind: 'run', hops: [r], profit: r.profit, minutes: r.minutes, rate: r.rate, boxes: r.boxes.count, toStart: toStart(r.buy.loc.id) }))
@@ -2703,6 +2716,28 @@
     return '<ol class="map-key trade-key">' + out.join('') + '</ol>';
   }
 
+  // What is for sale where you are: type in what the kiosk shows, so the plans use it. Folded.
+  function forSaleTile(locID) {
+    if (!locID || !state.trade) return '';
+    const names = goodsSoldAt(locID);
+    if (!names.length) return '';
+    const typed = typedAt(locID), fresh = stockHere(locID) || {};
+    const now = Date.now();
+    const ago = (at) => { const m = Math.round((now - at) / 60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+    const count = Object.keys(fresh).length;
+    const head = '<button class="btn quiet small fold" data-action="forsale-toggle">' + (ui.forSaleOpen ? '▾' : '▸') + ' For sale at ' + esc(placeName(locID)) + (count ? ' <span class="muted small">(' + plural(count, 'typed in') + ')</span>' : '') + '</button>';
+    if (!ui.forSaleOpen) return '<div class="forsale">' + head + '</div>';
+    const rows = names.map((n) => {
+      const p = priceAt(n, locID, 'buy'), t = typed[n], f = fresh[n];
+      const k = (field) => 'data-forsale="' + esc(n) + '|' + field + '"';
+      return '<tr><td>' + esc(n) + '</td><td class="num muted">' + (p ? fmt(p.buy) : '') + '</td>' +
+        '<td class="num"><input type="number" min="0" ' + k('price') + ' value="' + esc(f && f.price > 0 ? f.price : '') + '" placeholder="' + esc(p ? p.buy : '') + '"></td>' +
+        '<td class="num"><input type="number" min="0" ' + k('scu') + ' value="' + esc(f && f.scu != null ? f.scu : '') + '" placeholder="?"></td>' +
+        '<td class="muted small">' + (t && !f ? 'Last ' + (t.scu != null ? fmt(t.scu) + ' SCU' : '') + (t.price > 0 ? ' at ' + fmt(t.price) : '') + ', ' + ago(t.at) : '') + '</td></tr>';
+    }).join('');
+    return '<div class="forsale">' + head + '<table class="sheet forsale-table"><thead><tr><th>Commodity</th><th class="num">UEX</th><th class="num">Price here</th><th class="num">SCU for sale</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
   function planPanel(res, pick, now) {
     syncPlan(pick);
     const lines = planLines();
@@ -2733,7 +2768,8 @@
     const lawless = r.order.some((id) => { const l = state.locations.find((x) => x.id === id); return l && trade.LAWLESS.has(String(l.system || '').toLowerCase()); });
     const L = (id) => state.locations.find((x) => x.id === id) || { id, name: '' };
     const mapItem = r.order.length > 1 ? { hops: r.order.slice(1).map((id, k) => ({ buy: { loc: L(r.order[k]) }, sell: { loc: L(id) } })) } : null;
-    return '<div class="tile ink full trade-pick builder"><div class="row"><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
+    const forSale = forSaleTile(planStartID());
+    return '<div class="tile ink full trade-pick builder">' + forSale + '<div class="row"><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
       (lines.length ? '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
       '<button class="btn small-btn toggle on" data-action="build-start"' + (ready ? '' : ' disabled') + '>+ Add</button></div>' + confirm +
       (lines.length ? '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList : '') +
@@ -3476,6 +3512,7 @@
       ui.tradePick = id; ui.motion = ''; render();
     },
     'plan-replace': () => { const id = ui.pendingPick; ui.pendingPick = ''; state.tradeBuild.edited = false; state.tradeBuild.from = ''; ui.tradePick = id || ui.tradePick; save(); render(); },
+    'forsale-toggle': () => { ui.forSaleOpen = !ui.forSaleOpen; render(); },
     'plan-keep': () => { ui.pendingPick = ''; render(); },
 
     paste: () => readContract('clipboard'),
@@ -3704,6 +3741,20 @@
       const run = state.tradeRun; const key = el.dataset.tradeTick;
       run.done = el.checked ? [...new Set(run.done.concat(key))] : run.done.filter((k) => k !== key);
       save(); render();
+      return;
+    }
+    // A number typed from the kiosk: kept for the place, logged, and used in the plans.
+    if (el.dataset.forsale) {
+      const [name, field] = el.dataset.forsale.split('|');
+      const locID = planStartID(); if (!locID) return;
+      state.tradeStock = state.tradeStock || {};
+      const place = state.tradeStock[locID] = { goods: typedAt(locID) };
+      const was = stockHere(locID) && stockHere(locID)[name] ? place.goods[name] : { scu: null, price: null };
+      const v = el.value === '' ? null : Math.max(0, Math.floor(Number(el.value) || 0));
+      const entry = Object.assign({}, was, { [field]: v, at: Date.now() });
+      if (entry.scu == null && entry.price == null) delete place.goods[name]; else place.goods[name] = entry;
+      if (v != null) state.tradeStockLog = (state.tradeStockLog || []).concat([{ at: Date.now(), locID, place: placeName(locID), name, [field]: v }]).slice(-1000);
+      ui.tradeCache = null; save(); render();
       return;
     }
     if (el.dataset.build) {
@@ -3971,6 +4022,10 @@
         state.tradeStock = {}; state.tradeBuild = { lines: [] }; ui.tradeCache = null; ui.tradePick = ''; render();
         const scrollToPlan = () => { const t = document.querySelector('.trade-pick'); if (t) window.scrollTo(0, t.offsetTop - 70); };
         scrollToPlan(); await shot('X-J-plan-picked');
+        // For sale here: opened, one good typed in as short stock; the plan and Fill the hold follow it.
+        { const at = planStartID(); const n = goodsSoldAt(at); ui.forSaleOpen = true;
+          if (n.length) { const el = { dataset: { forsale: n[0] + '|scu' }, value: '40' }; state.tradeStock = { [at]: { goods: { [n[0]]: { scu: 40, price: null, at: Date.now() } } } }; }
+          ui.tradeCache = null; render(); scrollToPlan(); await shot('X-K-forsale'); ui.forSaleOpen = false; state.tradeStock = {}; ui.tradeCache = null; render(); }
         state.tradeBuild = { lines: [], edited: false, from: 'test' }; actions['build-add'](); const l0 = state.tradeBuild.lines[0]; const g = l0 ? goodsSoldAt(l0.buyLocID) : [];
         if (g.length) { l0.commodity = g[0]; fillLine(l0); l0.units = Math.min(l0.units, 103); }
         render(); scrollToPlan(); await shot('X-J-build-0');
