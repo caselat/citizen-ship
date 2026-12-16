@@ -2679,7 +2679,9 @@
   // Until you change it, the plan follows the picked row.
   function syncPlan(pick) {
     const b = state.tradeBuild = state.tradeBuild || { lines: [] };
-    if (b.edited || !pick) return;
+    // A plan with no goods in it is not yours to keep: it follows the pick again.
+    if ((b.edited && planEdited()) || !pick) return;
+    b.edited = false;
     const sig = planSig(pick);
     if (b.from !== sig) { b.lines = itemLines(pick); b.from = sig; }
   }
@@ -2735,7 +2737,7 @@
       (lines.length ? '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
       '<button class="btn small-btn toggle on" data-action="build-start"' + (ready ? '' : ' disabled') + '>+ Add</button></div>' + confirm +
       (lines.length ? '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList : '') +
-      '<div class="row tight build-actions"><button class="btn small-btn" data-action="build-add"' + (fromID ? '' : ' disabled title="Set where you are first"') + '>+ Add a good</button>' + (lines.length ? '<button class="btn small-btn" data-action="build-chain">+ Add a chain stop</button>' : '') + '</div>' + sug +
+      (lines.length ? '<div class="row tight build-actions"><button class="btn small-btn" data-action="build-chain">+ Add a chain stop</button></div>' : '') + sug +
       (mapItem ? '<div class="trade-detail"><div class="trade-steps">' + planSteps(lines, r, fromID) +
         (lawless ? '<div class="warn">Goes through lawless space with your own cargo on board.</div>' : '') +
         '</div><div class="trade-map">' + tradeMapTile(mapItem, fromID) + '</div></div>' : '') + '</div>';
