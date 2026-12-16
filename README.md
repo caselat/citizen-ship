@@ -12,6 +12,16 @@ A vibecoded fan project, built for fun with a lot of help from AI. It's a hobby,
 
 Unofficial. Not affiliated with Cloud Imperium Games. Ship data from [api.star-citizen.wiki](https://api.star-citizen.wiki), prices from [UEX](https://uexcorp.space).
 
+## Privacy and the game
+
+- **It never touches the game.** It doesn't inject into StarCitizen.exe, read game memory, or send keys or clicks to the game.
+- **Game.log is only read**, never changed, to see which contracts you accept and where you are.
+- **Screen capture uses Windows' own capture**, the same kind OBS uses, and only when you press Capture or have auto capture or Live view on.
+- **Text is read on your PC.** Screenshots are deleted after reading, unless you turn on Debug mode, which keeps the last few.
+- **It only connects to** the Star Citizen wiki (ships, places) and UEX (prices). No analytics, no accounts, nothing sent about you.
+
+The web version does none of the reading above: it only fetches the same wiki and price data.
+
 ## Use it in your browser
 
 **[caselat.github.io/citizen-ship](https://caselat.github.io/citizen-ship/)**: nothing to install. Trading, planning and loadouts all work. Prices refresh every hour. Your data stays in your browser (use Export in Settings to keep a copy). Reading contracts off the screen and following Game.log need the desktop app.
