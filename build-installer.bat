@@ -1,13 +1,13 @@
 @echo off
-rem Builds the Citizen Ship installer for sending to friends.
-rem Double-click it. When it finishes, the dist folder opens with Citizen-Ship-Setup-<version>.exe in it.
+rem Builds Citizen Ship for sharing: Citizen-Ship.exe (runs on its own) and Citizen-Ship-Setup.exe (installer).
+rem Double-click it. When it finishes, the dist folder opens with both in it.
 cd /d "%~dp0"
-echo Building the Citizen Ship installer. The first time takes a few minutes.
+echo Building Citizen Ship. The first time takes a few minutes.
 echo.
 call npm install --no-audit --no-fund || goto failed
 call npm run dist || goto failed
 echo.
-echo Done. The installer is in the dist folder.
+echo Done. Citizen-Ship.exe and Citizen-Ship-Setup.exe are in the dist folder.
 start "" "%~dp0dist"
 pause
 exit /b 0

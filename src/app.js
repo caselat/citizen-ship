@@ -1127,7 +1127,8 @@
   }
 
   // On the web: the section shown greyed, with what it does and where to get the app.
-  const DESKTOP_URL = 'https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship-Setup.exe';
+  const DESKTOP_URL = 'https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship.exe';
+  const INSTALLER_URL = 'https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship-Setup.exe';
   function desktopOnlyTile(title, what) {
     return '<div class="tile span-4 desktop-only"><div class="row"><h2>' + title + '</h2><span class="badge-desktop">Desktop app only</span></div>' +
       '<p class="muted">' + what + '</p>' +
@@ -2925,7 +2926,7 @@
     const d = document.getElementById('draft-dialog');
     d.innerHTML = '<div class="desktop-pop"><h2>Needs the desktop app</h2>' +
       '<p>Reading contracts off the game screen and following Game.log only work in the Citizen Ship desktop app for Windows. A browser is not allowed to read the game\'s files or screen.</p>' +
-      '<p class="muted small">The installer is unsigned, so Windows may warn about an unknown publisher: choose More info, then Run anyway. The code is public on GitHub.</p>' +
+      '<p class="muted small">One file, nothing to install. Prefer a Start menu shortcut? Get the <a href="' + INSTALLER_URL + '">installer</a>. Windows may warn about an unknown publisher: choose More info, then Run anyway.</p>' +
       '<div class="row"><a class="btn solid" href="' + DESKTOP_URL + '">Download for Windows</a><a class="btn" href="https://github.com/caselat/citizen-ship" target="_blank" rel="noopener">See it on GitHub</a><button class="btn quiet" data-action="desktop-close">Close</button></div></div>';
     d.showModal();
   }
