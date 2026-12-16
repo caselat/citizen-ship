@@ -1,26 +1,33 @@
 # Citizen Ship
 
-Hauling is the first role. Mining, salvage and combat are planned as further roles.
+A Star Citizen companion for hauling, trading and loadouts.
 
-An unofficial fan project. Not affiliated with Cloud Imperium Games.
+- **Deliveries**: plan hauling contracts. Which ones to take together, the stop order, and which ship. The desktop app can also read contracts off the game screen and add the ones you accept.
+- **Trade**: the best commodity runs from current prices, sized to your ship and budget. Plan a run, log what you actually bought, and fill leftover space at each stop.
+- **Loadout**: each ship's weapons as sold, damage figures, and where to buy parts.
+
+## About this project
+
+A vibecoded fan project, built for fun with a lot of help from AI. It's a hobby, not what I do for a living, so there's no support: please don't @ or message me for help. Use it as it is.
+
+Unofficial. Not affiliated with Cloud Imperium Games. Ship data from [api.star-citizen.wiki](https://api.star-citizen.wiki), prices from [UEX](https://uexcorp.space).
 
 ## Use it in your browser
 
-**[caselat.github.io/citizen-ship](https://caselat.github.io/citizen-ship/)**: nothing to install. Trading, planning and loadouts work the same; prices refresh every hour. Your data stays in your browser (Export in Settings to keep a copy). Following Game.log and reading contracts off the screen need the desktop app.
+**[caselat.github.io/citizen-ship](https://caselat.github.io/citizen-ship/)**: nothing to install. Trading, planning and loadouts all work. Prices refresh every hour. Your data stays in your browser (use Export in Settings to keep a copy). Reading contracts off the screen and following Game.log need the desktop app.
 
 ## Download (Windows)
 
-- **[Citizen-Ship.exe](https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship.exe)**: one file, nothing to install. Double-click to run; delete it to remove. It takes a few seconds to open.
-- **[Citizen-Ship-Setup.exe](https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship-Setup.exe)**: installs with a desktop and Start menu shortcut, and opens faster.
+- **[Citizen-Ship.exe](https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship.exe)**: one file, nothing to install. Double-click to run. It takes a few seconds to open.
+- **[Citizen-Ship-Setup.exe](https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship-Setup.exe)**: installs with desktop and Start menu shortcuts, and opens faster.
 
-Both are the same app and share your saved data. See [all releases](https://github.com/caselat/citizen-ship/releases) for older versions.
+Both are the same app and share your saved data. Older versions are under [releases](https://github.com/caselat/citizen-ship/releases).
 
-Windows may warn about an unknown publisher, because the files are not signed: choose **More info**, then **Run anyway**.
+The files aren't signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
 
-Each file is about 145 MB, too big to keep in the repository (GitHub's limit is 100 MB), so they are attached to each release.
+# Run from source
 
-Star Citizen hauling contract planner. One codebase for Mac and Windows.
-Plain HTML, CSS and JavaScript inside Electron. No framework, no build step.
+Plain HTML, CSS and JavaScript inside Electron. No framework, no build step. Runs on Mac and Windows.
 
 ## Set up once, while you have internet
 
@@ -32,9 +39,9 @@ Plain HTML, CSS and JavaScript inside Electron. No framework, no build step.
        npm start
 
    `npm install` downloads everything, including the app runtime, and on a Mac
-   builds the Apple Vision text reader (needs Xcode, which you have).
+   builds the Apple Vision text reader (needs Xcode).
    `check-offline` must end with "Ready to work offline."
-3. In the app, open the Fleet tab and let the ship sync finish. Tick your ships.
+3. In the app, open Settings and let the sync finish. Tick your ships under Fleet.
 
 After that, nothing needs a connection except the Sync Ships button.
 
