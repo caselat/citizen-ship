@@ -1,6 +1,6 @@
 {
   "name": "citizen-ship",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "Citizen Ship: a Star Citizen companion. Hauling planner first. Runs on Mac and Windows, works offline.",
   "main": "main.js",
   "private": true,
@@ -52,7 +52,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Citizen Ship",
-      "artifactName": "Citizen-Ship-Setup-${version}.${ext}"
+      "artifactName": "Citizen-Ship-Setup.${ext}"
     }
   }
 }
