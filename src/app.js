@@ -2850,7 +2850,7 @@
       '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
       // Where you start: where the game says you are, or a place you type.
       '<div class="field"><span class="muted small">I am at</span><div class="row tight">' +
-        '<span class="from-dot"><i class="sysdot ' + sysClass(fromLoc && fromLoc.system) + '"></i></span>' +
+        (fromLoc ? '<span class="from-dot"><i class="sysdot ' + sysClass(fromLoc.system) + '"></i></span>' : '') +
         '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList + '</div></div>' +
       '<label class="field"><span class="muted small">Runs starting</span><select data-bind="tradeScope">' + [['here', 'Here'], ['near', 'Near me'], ['anywhere', 'Anywhere']].map(([v, t]) => '<option value="' + v + '"' + ((state.tradeScope || 'near') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
