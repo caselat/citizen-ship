@@ -3402,15 +3402,16 @@
     if (cargoResult.ok && cargoResult.names.length) { state.commodities = cargoResult.names; save(); }
 
     ui.syncing = false;
+    // Short: the details are in Settings.
     if (messages.length === 3) {
-      setStatus('Synced ' + messages.join(', '));
+      setStatus('Synced');
     } else {
       const failed = [];
       if (!shipResult.ok || !shipResult.vehicles.length) failed.push('ships: ' + (shipResult.offline ? 'offline' : shipResult.error || 'none returned'));
       if (!locationResult.ok || !locationResult.locations.length) failed.push('locations: ' + (locationResult.offline ? 'offline' : locationResult.error || 'none returned'));
       if (!missionResult.ok || !missionResult.missions.length) failed.push('missions: ' + (missionResult.offline ? 'offline' : missionResult.error || 'none returned'));
       const kept = '';
-      setStatus((messages.length ? 'Synced ' + messages.join(', ') + '. ' : '') + (quiet && !messages.length && !state.ships.length ? 'No connection and no saved data yet. Sync once while online.' : 'Could not sync ' + failed.map((f) => f.split(':')[0]).join(', ') + kept));
+      setStatus((messages.length ? 'Synced. ' : '') + (quiet && !messages.length && !state.ships.length ? 'No connection and no saved data yet. Sync once while online.' : 'Could not sync ' + failed.map((f) => f.split(':')[0]).join(', ') + kept));
     }
     render();
   }

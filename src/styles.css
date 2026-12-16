@@ -813,3 +813,69 @@ input[type="number"] { appearance: textfield; }
 .run-fill h3 { margin: 0 10px 0 0; font-size: 16px; }
 .run-fill .fill-row input { width: 5.5em; height: 28px; box-sizing: border-box; padding: 0 6px; font-size: 13px; text-align: right; }
 .fill.run-fill { margin: 16px 0 0; }
+
+
+/* ===== Trade tab, one visual system =====
+   Fields: one style everywhere (height 34, hairline border, field fill, normal weight).
+   Numbers: right aligned, tabular. Secondary actions: quiet text links. */
+.trade-controls .btn { justify-content: center; }
+.trade-controls .field.push .btn { min-width: 120px; }
+.trade-controls .fixed-stops { padding: 0 2px; }
+
+.trade-job.edit input[type="number"], .build-table input, .forsale-table input, .run-fill input, .fill input.pct, .box-secs input {
+  height: 34px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: 14px; font-weight: 400;
+  background: var(--field); border: 1px solid var(--rule); color: var(--text); border-radius: 0;
+}
+.tile.ink .trade-job.edit input[type="number"], .tile.ink .build-table input, .tile.ink .forsale-table input, .tile.ink .run-fill input, .tile.ink .fill input.pct {
+  background: var(--field); border-color: var(--ink-rule); color: var(--ink-fg);
+}
+.trade-job.edit input[type="number"], .build-table input[type="number"], .forsale-table input, .run-fill input, .fill input.pct, .box-secs input { text-align: right; font-variant-numeric: tabular-nums; }
+.trade-job.edit input[type="number"]:focus, .build-table input:focus, .forsale-table input:focus, .run-fill input:focus { outline: none; border-color: currentColor; }
+
+/* Run lines: plain text, the commodity in bold, boxes inline */
+.trade-job.edit { gap: 8px; margin: 6px 0; font-weight: 400; line-height: 34px; }
+.trade-job.edit > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-weight: 400; }
+.trade-job.edit strong { font-weight: 700; }
+.trade-job.edit input[type="number"] { width: 84px; }
+.trade-job.edit input.wide { width: 92px; }
+.trade-job.edit .muted { margin-left: 4px; }
+.trade-job.is-done.edit { text-decoration: none; }
+.trade-job.is-done.edit > span { text-decoration: line-through; }
+
+/* Sell elsewhere: a quiet link under its line, not a block button */
+.btn.alt-btn { border: none; background: none; padding: 0; margin: 0 0 6px 26px; font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; opacity: .7; }
+.btn.alt-btn:hover, .btn.alt-btn.toggle.on { opacity: 1; background: none; color: inherit; border: none; }
+
+/* Fill the hold under the run: a panel, not a dashed box */
+.fill.run-fill { margin: 18px 0 0; padding: 14px 16px; border: 1px solid var(--ink-line); display: grid; gap: 8px; }
+.run-fill > .row { align-items: center; gap: 12px; }
+.run-fill h3 { margin: 0; font-size: 16px; font-weight: 700; }
+.run-fill .fill-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px; padding: 6px 0; border-top: 1px solid var(--ink-line); }
+.run-fill .fill-row > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.run-fill .fill-row input { width: 84px; }
+.fill input.pct { width: 56px; margin: 0 6px; }
+
+/* + Add: solid, pulses lightly so it never reads as disabled */
+.btn.add-cta { height: 46px; padding: 0 28px; font-size: 18px; justify-content: center; }
+@keyframes add-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .72; } }
+.btn.add-cta:disabled { opacity: .3; }
+
+/* The plan editor */
+.trade-pick.builder .build-table { table-layout: fixed; width: 100%; border-collapse: separate; border-spacing: 6px 6px; margin: 4px -6px 0; width: calc(100% + 12px); }
+.trade-pick.builder .build-table th { font-size: 12px; font-weight: 500; padding: 0 2px; white-space: nowrap; }
+.trade-pick.builder .build-table th:nth-child(1) { width: 20%; }
+.trade-pick.builder .build-table th:nth-child(2), .trade-pick.builder .build-table th:nth-child(5) { width: 17%; }
+.trade-pick.builder .build-table th:nth-child(3) { width: 8%; }
+.trade-pick.builder .build-table th:nth-child(4), .trade-pick.builder .build-table th:nth-child(6) { width: 10%; }
+.trade-pick.builder .build-table input[type="number"] { padding: 0 6px; }
+.trade-pick.builder .build-table th:nth-child(7) { width: 13%; }
+.trade-pick.builder .build-table th:nth-child(8) { width: 30px; }
+.trade-pick.builder .build-table td { padding: 0; vertical-align: middle; }
+.trade-pick.builder .build-table input { width: 100%; height: 34px; padding: 0 8px; font-size: 14px; }
+.trade-pick.builder .build-table td.num strong { display: block; text-align: right; font-variant-numeric: tabular-nums; }
+.build-table .btn.quiet.small { width: 30px; height: 34px; padding: 0; justify-content: center; font-size: 18px; line-height: 1; }
+
+/* Result tables: room for the numbers */
+.trade-runs col.c-route { width: 61%; }
+.trade-runs col.c-n { width: 8%; }
+.trade-runs td.num { white-space: nowrap; }
