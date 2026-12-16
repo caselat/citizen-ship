@@ -1640,7 +1640,7 @@ test('Game.log: location codes become names the location list can match', () => 
     Stanton1a_HurdynMining_HDMSLathan: { text: 'HDMS Lathan', system: 'Stanton' },
     Nyx_TSG_QVExtractionStation_013: { text: 'QV Extraction Station', system: 'Nyx' },
   };
-  for (const [code, want] of Object.entries(cases)) assert.deepStrictEqual(gamelog.placeFromCode(code), want, code);
+  for (const [code, want] of Object.entries(cases)) { const got = gamelog.placeFromCode(code); if (got) delete got.hint; assert.deepStrictEqual(got, want, code); }
 });
 
 test('Game.log: a place is matched only when it is certain, in its own system first', () => {
@@ -2092,6 +2092,139 @@ test('A short code misread by one look-alike letter still finds the place: HOMS-
   assert.strictEqual(name('Freight elevator at HOMS-Thedus on Hurston'), 'HDMS-Thedus');
   assert.strictEqual(name('HOMS-Thedus'), 'HDMS-Thedus');
   assert.strictEqual(name('HUMS-Thedus on Hurston') === 'HDMS-Edmond', false);
+});
+
+test('A spaceport named alone is its city: Teasa Spaceport is Lorville', () => {
+  const L = require('../src/core/locations.js');
+  const places = [
+    { id: 'hu', name: 'Hurston', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'lv', name: 'Lorville', type: 'LandingZone', system: 'Stanton', parentID: 'hu' },
+    { id: 'cr', name: 'Crusader', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'or', name: 'Orison', type: 'LandingZone', system: 'Stanton', parentID: 'cr' },
+    { id: 'ar', name: 'ArcCorp', type: 'Planet', system: 'Stanton', parentID: null },
+    { id: 'a18', name: 'Area18', type: 'LandingZone', system: 'Stanton', parentID: 'ar' },
+  ];
+  const name = (t) => { const m = L.matchLocation(t, places); return m ? m.location.name : null; };
+  assert.strictEqual(name('Teasa Spaceport'), 'Lorville');
+  assert.strictEqual(name('Collect from Teasa Spaceport'), 'Lorville');
+  assert.strictEqual(name('August Dunlow Spaceport'), 'Orison');
+  assert.strictEqual(name('Riker Memorial Spaceport'), 'Area18');
+});
+
+test('Trade: the best run fits the budget, the hold and the stock, one per commodity', () => {
+  const T = require('../src/core/trade.js');
+  const now = 1800000000;
+  const prices = T.trimPrices([
+    { id_commodity: 1, id_terminal: 10, commodity_name: 'Agricium', price_buy: 2500, scu_buy: 40, container_sizes: '1,2,4', date_modified: now - 600 },
+    { id_commodity: 1, id_terminal: 20, commodity_name: 'Agricium', price_sell: 2800, scu_sell: 500, date_modified: now - 600 },
+    { id_commodity: 1, id_terminal: 30, commodity_name: 'Agricium', price_sell: 2900, scu_sell: 500, date_modified: now - 600 },
+    { id_commodity: 2, id_terminal: 10, commodity_name: 'Waste', price_buy: 10, scu_buy: 1000, container_sizes: '32', date_modified: now - 600 },
+    { id_commodity: 2, id_terminal: 20, commodity_name: 'Waste', price_sell: 15, scu_sell: 1000, date_modified: now - 600 },
+  ]);
+  const terminals = T.trimTerminals([
+    { id: 10, name: 'TDD A', type: 'commodity', star_system_name: 'Stanton', space_station_name: 'Station A', is_available: 1, is_available_live: 1 },
+    { id: 20, name: 'TDD B', type: 'commodity', star_system_name: 'Stanton', space_station_name: 'Station B', is_available: 1, is_available_live: 1 },
+    { id: 30, name: 'TDD C', type: 'commodity', star_system_name: 'Pyro', space_station_name: 'Station C', is_available: 1, is_available_live: 1 },
+  ]);
+  const locs = { 'Station A': { id: 'A', system: 'stanton' }, 'Station B': { id: 'B', system: 'stanton' }, 'Station C': { id: 'C', system: 'pyro' } };
+  const places = T.placeTerminals(terminals, (text) => locs[Object.keys(locs).find((k) => text.startsWith(k))] || null);
+  assert.strictEqual(places.size, 3);
+  const minutes = (a, b) => (a === b ? 0 : 10);
+  const run = (opts, extra) => T.bestRuns(Object.assign({ offers: T.offers(prices, terminals, places, Object.assign({ now }, opts)), budget: 50000, cargo: 32, fromID: 'A', minutes, stopMinutes: 5, sortBy: 'profit' }, extra));
+  // Budget 50,000 buys 20 SCU of Agricium; Pyro pays 100 more a unit.
+  let best = run({})[0];
+  assert.deepStrictEqual([best.commodity, best.units, best.sell.loc.id, best.profit], ['Agricium', 20, 'C', 8000]);
+  // Avoiding lawless systems, the sale goes to Station B.
+  best = run({ avoidLawless: true })[0];
+  assert.deepStrictEqual([best.sell.loc.id, best.profit], ['B', 6000]);
+  // A ship whose largest box is 4 SCU cannot take Waste sold only in 32 SCU boxes.
+  assert.ok(!run({}, { maxBox: 4 }).some((r) => r.commodity === 'Waste'));
+  assert.ok(run({}, { maxBox: 32 }).some((r) => r.commodity === 'Waste'));
+  // Stock limits it: only 40 SCU of Agricium for sale.
+  assert.strictEqual(run({}, { budget: 1e9, cargo: 100 })[0].units, 40);
+  assert.strictEqual(T.ageText(now - 7200, now), '2 h ago');
+});
+
+test('Trade chains: each hop buys where the last sold, and the money grows', () => {
+  const T = require('../src/core/trade.js');
+  const now = 1800000000;
+  const row = (c, t, buy, sell) => ({ id_commodity: c.length, id_terminal: t, commodity_name: c, price_buy: buy || 0, price_sell: sell || 0, scu_buy: 1000, scu_sell: 1000, date_modified: now });
+  const prices = T.trimPrices([row('Gold', 1, 100), row('Gold', 2, 0, 150), row('Ice', 2, 50), row('Ice', 3, 0, 90), row('Gold', 3, 0, 120)]);
+  const terminals = T.trimTerminals([1, 2, 3].map((id) => ({ id, name: 'T' + id, type: 'commodity', star_system_name: 'Stanton', space_station_name: 'S' + id, is_available: 1, is_available_live: 1 })));
+  const places = T.placeTerminals(terminals, (text) => ({ id: text.slice(0, 2), system: 'stanton' }));
+  const offers = T.offers(prices, terminals, places, { now });
+  const chains = T.bestChains({ offers, budget: 10000, cargo: 1000, fromID: 'S1', minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 5, sortBy: 'profit' });
+  const best = chains[0];
+  // 10,000 buys 100 Gold at S1, sold at S2 for 15,000; that 15,000 buys 300 Ice at S2, sold at S3.
+  assert.deepStrictEqual(best.hops.map((h) => [h.commodity, h.buy.loc.id, h.sell.loc.id, h.units]), [['Gold', 'S1', 'S2', 100], ['Ice', 'S2', 'S3', 300]]);
+  assert.strictEqual(best.profit, 5000 + 12000);
+  // From S1: 0 to reach, then each hop a 10 minute leg and a stop at every place = 5 + 10 + 5 + 10 + 5.
+  assert.strictEqual(best.minutes, 35);
+});
+
+test('Trade "Here": only runs and chains that buy where you are', () => {
+  const T = require('../src/core/trade.js');
+  const now = 1800000000;
+  const row = (c, t, buy, sell) => ({ id_commodity: c.length, id_terminal: t, commodity_name: c, price_buy: buy || 0, price_sell: sell || 0, scu_buy: 1000, scu_sell: 1000, date_modified: now });
+  const prices = T.trimPrices([row('Gold', 1, 100), row('Gold', 2, 0, 500), row('Ice', 3, 50), row('Ice', 2, 0, 90)]);
+  const terminals = T.trimTerminals([1, 2, 3].map((id) => ({ id, name: 'T' + id, type: 'commodity', star_system_name: 'Stanton', space_station_name: 'S' + id, is_available: 1, is_available_live: 1 })));
+  const places = T.placeTerminals(terminals, (text) => ({ id: text.slice(0, 2), system: 'stanton' }));
+  const input = { offers: T.offers(prices, terminals, places, { now }), budget: 1000, cargo: 100, fromID: 'S3', minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 5, sortBy: 'profit' };
+  assert.strictEqual(T.bestRuns(input)[0].commodity, 'Gold'); // Gold pays more, but is sold at S1
+  const here = T.bestRuns(Object.assign({}, input, { startAt: 'S3' }));
+  assert.deepStrictEqual(here.map((r) => r.buy.loc.id), ['S3']);
+});
+
+test('Trade boxes: biggest size the ship takes, and loading time counts', () => {
+  const T = require('../src/core/trade.js');
+  assert.deepStrictEqual(T.boxesFor(100, [1, 2, 4, 8, 16, 32], 16), { size: 16, count: 7 });
+  assert.deepStrictEqual(T.boxesFor(100, [1, 2], 32), { size: 2, count: 50 });
+  assert.deepStrictEqual(T.boxesFor(64, [], 32), { size: 32, count: 2 });
+  const now = 1800000000;
+  const row = (c, t, buy, sell, sizes) => ({ id_commodity: c.length, id_terminal: t, commodity_name: c, price_buy: buy || 0, price_sell: sell || 0, scu_buy: 1000, scu_sell: 1000, container_sizes: sizes || '', date_modified: now });
+  const prices = T.trimPrices([row('Tiny', 1, 10, 0, '1'), row('Tiny', 2, 0, 21), row('Big', 1, 10, 0, '32'), row('Big', 2, 0, 20)]);
+  const terminals = T.trimTerminals([1, 2].map((id) => ({ id, name: 'T' + id, type: 'commodity', star_system_name: 'Stanton', space_station_name: 'S' + id, is_available: 1, is_available_live: 1 })));
+  const places = T.placeTerminals(terminals, (text) => ({ id: text.slice(0, 2), system: 'stanton' }));
+  const base = { offers: T.offers(prices, terminals, places, { now }), budget: 1e6, cargo: 320, maxBox: 32, fromID: 'S1', minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 5, sortBy: 'rate' };
+  // Without handling time Tiny pays a little more; 320 one-SCU boxes at 12 s each sinks it.
+  assert.strictEqual(T.bestRuns(base)[0].commodity, 'Tiny');
+  assert.strictEqual(T.bestRuns(Object.assign({}, base, { boxSeconds: 12 }))[0].commodity, 'Big');
+  assert.strictEqual(T.bestRuns(Object.assign({}, base, { sortBy: 'boxes' }))[0].commodity, 'Big');
+});
+
+test('Game.log: an outpost code finds its full name (Cantwell, Kaltag)', () => {
+  const gl = require('../src/core/gamelog.js'); const lc = require('../src/core/locations.js');
+  const list = [
+    { id: 'a', name: 'Rayari Cantwell Research Outpost', type: 'Outpost', system: 'stanton' },
+    { id: 'b', name: 'Rayari Kaltag Research Outpost', type: 'Outpost', system: 'stanton' },
+    { id: 'c', name: 'Port Tressler', type: 'Manmade', system: 'stanton' },
+  ];
+  assert.strictEqual(gl.matchPlace(gl.placeFromCode('Stanton4b_RayariHydro_Cantwell'), list, lc).id, 'a');
+  assert.strictEqual(gl.matchPlace(gl.placeFromCode('Stanton4a_RayariHydro_Kaltag'), list, lc).id, 'b');
+});
+
+test('Trade: fill the hold stacks goods from here to one stop, within money and space', () => {
+  const tr = require('../src/core/trade.js');
+  const A = { id: 'A' }, B = { id: 'B' }, C = { id: 'C' };
+  const e = (loc, price, scu) => ({ loc, price, scu, sizes: [1, 8, 16, 32], system: 'stanton' });
+  const offers = new Map([
+    ['Quartz', { name: 'Quartz', buys: [e(A, 1000, 103)], sells: [e(B, 1500, 0)] }],
+    ['Iron', { name: 'Iron', buys: [e(A, 200, 0)], sells: [e(B, 300, 0), e(C, 350, 0)] }],
+    ['Gold', { name: 'Gold', buys: [e(A, 5000, 0)], sells: [e(C, 5200, 0)] }],
+  ]);
+  const got = tr.stackRuns({ offers, budget: 1000000, cargo: 640, maxBox: 32, startAt: 'A', minutes: () => 5, stopMinutes: 8, boxSeconds: 0, sortBy: 'profit' });
+  assert.strictEqual(got.length, 1); // at C one good fills the money or the hold alone, so no stack
+  const toB = got.find((g) => g.sell.loc.id === 'B');
+  assert.deepStrictEqual(toB.goods.map((g) => [g.commodity, g.units]), [['Quartz', 103], ['Iron', 537]]);
+  assert.strictEqual(toB.profit, 103 * 500 + 537 * 100);
+  assert.ok(toB.cost <= 1000000 && toB.units <= 640);
+});
+
+test('Game.log: a Pyro cargo hauling contract counts as delivery work, with or without its generator', () => {
+  const gl = require('../src/core/gamelog.js');
+  const contract = 'RedWind_Pyro_SupplyGrade_RegionB_HH_StationToTradepost_Carbon_CargoHauling_AtoB';
+  assert.strictEqual(gl.isDeliveryJob({ contract }), true);
+  assert.strictEqual(gl.isDeliveryJob({ contract, generator: 'RedWind_Hauling' }), true);
 });
 
 console.log('\n' + passed + ' passed');

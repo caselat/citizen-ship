@@ -37,6 +37,17 @@
   }
 
   // Edit distance, capped: returns true when a and b differ by at most one edit.
+  // City spaceports by the names contracts use, and the city each belongs to.
+  const SPACEPORTS = [
+    [['teasa'], 'lorville'],
+    [['riker', 'memorial'], 'area18'],
+    [['riker'], 'area18'],
+    [['august', 'dunlow'], 'orison'],
+    [['dunlow'], 'orison'],
+    [['new', 'babbage', 'interstellar'], 'new babbage'],
+    [['nb', 'int'], 'new babbage'],
+  ];
+
   // Short words get no free misread letter ("hdms" would take "hums"), only a letter the reader is
   // known to mistake for another: "HOMS-Thedus" for HDMS-Thedus (6 Dec 2026).
   const LOOK_ALIKE = new Set(['do', 'od', 'o0', '0o', 'd0', '0d', 'il', 'li', 'i1', '1i', 'l1', '1l', 's5', '5s', 'b8', '8b', 'g6', '6g', 'z2', '2z', 'uv', 'vu', 'mn', 'nm']);
@@ -132,6 +143,14 @@
     //    the Glaciem Ring". The spot is random, so a known place inside the region stands in for it.
     const region = regionStandIn(words, prepared);
     if (region) return region;
+
+    // 1a2. A city spaceport by its own name, with no planet after it ("Collect from Teasa Spaceport",
+    //     11 Dec 2026). The location list has only the cities.
+    for (const [port, city] of words.includes('spaceport') ? SPACEPORTS : []) {
+      if (indexOfRun(words, port) < 0) continue;
+      const found = prepared.find((p) => p.words.join('') === tokens(city).join('') && String(p.location.type || '').toLowerCase().replace(/[^a-z]/g, '') === 'landingzone');
+      if (found) return { location: found.location, how: 'spaceport' };
+    }
 
     // 1b. A city spaceport. Contracts name it ("NB Int. Spaceport on microTech"), but the location list has
     //     only the city ("New Babbage"). Read as: the one landing zone on the planet or moon the text names.
@@ -347,6 +366,38 @@
 
   // Where a location sits in the picker: { system, bodyID }. bodyID is set
   // when the place is listed under a planet or moon.
+  // How to get to a place, in words: what it is, what it is on or near, and what to set course to.
+  // { what: 'Outpost on Calliope, a moon of microTech', course: 'Set course to Calliope, then to the outpost', body (the planet or moon), planet }
+  const LAGRANGE = { HUR: 'Hurston', CRU: 'Crusader', ARC: 'ArcCorp', MIC: 'microTech' };
+  function placeGuide(loc, locations) {
+    if (!loc) return null;
+    const byID = new Map((locations || []).map((l) => [l.id, l]));
+    const type = String(loc.type || '').toLowerCase().replace(/[^a-z]/g, '');
+    const parent = byID.get(loc.parentID) || null;
+    const ptype = parent ? String(parent.type || '').toLowerCase() : '';
+    const planetOf = (body) => { let b = body; while (b && !/^planet$/i.test(b.type || '')) b = byID.get(b.parentID); return b || null; };
+    if (type === 'planet' || type === 'moon') {
+      return { what: 'Somewhere on ' + loc.name, course: '', body: loc, planet: planetOf(loc) };
+    }
+    const surface = /^outpost|^landingzone|^pointofinterest/.test(type);
+    if (surface && parent && (ptype === 'moon' || ptype === 'planet')) {
+      const planet = planetOf(parent);
+      const on = ptype === 'moon' ? parent.name + ' (' + (planet ? planet.name : '?') + ')' : parent.name;
+      const kind = type === 'landingzone' ? 'City' : 'Outpost';
+      return { what: kind + ' on ' + on, course: type === 'landingzone' ? '' : 'Set course to ' + parent.name + ' first', body: parent, planet };
+    }
+    if (parent && (ptype === 'moon' || ptype === 'planet')) {
+      return { what: 'Orbiting ' + parent.name, course: '', body: parent, planet: planetOf(parent) };
+    }
+    const l = /^([A-Z]{3})-L(\d)\b/.exec(loc.name || '');
+    if (l && LAGRANGE[l[1]]) {
+      const planet = (locations || []).find((x) => x.name === LAGRANGE[l[1]]) || null;
+      return { what: LAGRANGE[l[1]] + ' L' + l[2] + ', open space', course: '', body: null, planet };
+    }
+    if (/gateway|jump ?point/i.test(loc.name || '')) return { what: 'At the jump point', course: '', body: null, planet: null };
+    return { what: 'Open space', course: '', body: null, planet: null };
+  }
+
   function pickerPath(locationID, locations) {
     const location = (locations || []).find((l) => l.id === locationID);
     if (!location) return null;
@@ -382,7 +433,7 @@
     return list;
   }
 
-  const api = { tokens, cleanName, matchLocation, sameNameChoice, distanceBetween, systemsOf, placesIn, outpostsOf, pickerPath, stopNames, withKnownJumps };
+  const api = { tokens, cleanName, matchLocation, sameNameChoice, distanceBetween, systemsOf, placesIn, outpostsOf, pickerPath, placeGuide, stopNames, withKnownJumps };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.locations = api;
