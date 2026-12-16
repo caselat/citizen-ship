@@ -2930,10 +2930,12 @@
       viewGameLog() +
       '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label>' +
         '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big, for a touch screen']], state.size) + '</select></label></div>' +
+      // Keep game focused and Debug mode need the desktop app.
+      (api.platform === 'web' ? '' :
       '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.keepGameFocus ? ' solid' : '') + '" data-action="toggle-game-focus">' + (state.keepGameFocus ? 'Keep game focused: on' : 'Keep game focused: off') + '</button>' +
       '</div>' +
       '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.debug ? ' solid' : '') + '" data-action="toggle-debug">' + (state.debug ? 'Debug mode: on' : 'Debug mode: off') + '</button>' +
-      '</div>' +
+      '</div>') +
       '<h3 class="group on-plain">Colours</h3><div class="colours">' + COLOUR_ROLES.map((role) => {
         const mine = isHex(state.colours[role.id]);
         // The Reset button sits outside the label: inside it, a click would also reopen the picker and save the old colour back.

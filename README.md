@@ -4,6 +4,10 @@ Hauling is the first role. Mining, salvage and combat are planned as further rol
 
 An unofficial fan project. Not affiliated with Cloud Imperium Games.
 
+## Use it in your browser
+
+**[caselat.github.io/citizen-ship](https://caselat.github.io/citizen-ship/)**: nothing to install. Trading, planning and loadouts work the same; prices refresh every hour. Your data stays in your browser (Export in Settings to keep a copy). Reading Game.log needs Chrome or Edge, and contracts are not read off the screen there: for that, use the desktop app.
+
 ## Download (Windows)
 
 **[Download Citizen-Ship-Setup.exe](https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship-Setup.exe)** (the latest version), or see [all releases](https://github.com/caselat/citizen-ship/releases).
