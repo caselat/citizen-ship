@@ -8,7 +8,7 @@ A Star Citizen companion for hauling, trading and loadouts.
 
 ## About this project
 
-A vibecoded fan project, built for fun with a lot of help from AI. It's a hobby, not what I do for a living, so there's no support: please don't @ or message me for help. Use it as it is.
+A vibecoded fan project, built for fun with a lot of AI help. Not what I do for a living, so there is no support. I made this for me and other people might have a use too.
 
 Unofficial. Not affiliated with Cloud Imperium Games. Ship data from [api.star-citizen.wiki](https://api.star-citizen.wiki), prices from [UEX](https://uexcorp.space).
 
