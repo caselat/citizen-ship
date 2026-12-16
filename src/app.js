@@ -736,6 +736,13 @@
     return changed;
   }
 
+  // Every accept the app sees this session, and what it did with it (for the debug report).
+  function noteAccept(event, what) {
+    const lagMs = event.time ? Date.now() - new Date(event.time).getTime() : null;
+    ui.acceptLog = (ui.acceptLog || []).concat([{ at: new Date().toISOString(), logTime: event.time || null, lagMs, title: event.title, missionId: event.missionId || null, what }]).slice(-40);
+    if (state.debug && lagMs != null && lagMs < 60000) setStatus('Accept seen ' + Math.round(lagMs / 1000) + ' s after the game logged it: ' + what);
+  }
+
   function logAccepted(event) {
     const info = ui.log.missions.get(event.missionId) || {};
     info.title = event.title;
@@ -748,17 +755,19 @@
     // ui.log.unmatched holds every delivery contract open in the game this session. The note shows
     // the ones no job is linked to, worked out when it is drawn, so a job removed later shows up again.
     if (delivery && !ui.log.unmatched.some((u) => u.missionId === event.missionId)) ui.log.unmatched.push({ missionId: event.missionId, title: event.title });
-    if (state.contracts.some((c) => c.missionId === event.missionId)) return false;
+    if (state.contracts.some((c) => c.missionId === event.missionId)) { noteAccept(event, 'already a job'); return false; }
     const key = titleKey(event.title);
     const same = state.contracts.filter((c) => !c.missionId && !FINISHED.has(c.status) && titleKey(c.title) === key);
     const job = same.find((c) => c.status === 'available') || same[0];
     if (!job) {
-      if (!delivery) return false;
+      if (!delivery) { noteAccept(event, 'not a delivery job'); return false; }
       // Accepted just now (not a replay of the log when the app opens): read the contract off the screen.
       const fresh = event.time && Date.now() - new Date(event.time).getTime() < 15000;
-      if (fresh && state.autoCapture && info.contract && api.captureSource) queueCapture(event, info);
+      if (fresh && state.autoCapture && info.contract && api.captureSource) { noteAccept(event, 'capturing'); queueCapture(event, info); }
+      else noteAccept(event, !fresh ? 'too late to capture (over 15 s)' : !state.autoCapture ? 'auto capture off' : !info.contract ? 'contract type not in the log yet' : 'capture not available');
       return false;
     }
+    noteAccept(event, 'linked to the job "' + job.title + '"');
     job.missionId = event.missionId;
     if (job.status === 'available') job.status = 'accepted';
     return true;
@@ -961,6 +970,8 @@
     }
     // A frame taken after the next accept shows that contract: dropped.
     const kept = frames.filter((frame) => !(newestAccept > acceptedAt && acceptedAt + frame.afterMs >= newestAccept));
+    const note = (ui.acceptLog || []).find((a) => a.missionId === event.missionId && a.what === 'capturing');
+    if (note) Object.assign(note, { frames: frames.length, kept: kept.length, feed: feed && feed.video ? { live: feedLive(), width: feed.video.videoWidth, from: feed.source ? feed.source.from : '' } : null });
     // Sound as soon as the frames are kept: the screen is no longer needed.
     ping(kept.length ? 'captured' : 'failed');
     if (kept.length) setStatus('Contract screen kept: you can move on. Reading it now.');
@@ -3819,6 +3830,7 @@
         savedAt: new Date().toISOString(),
         note: 'Citizen Ship debug report. Holds your real jobs. Stays in this folder.',
         window: { width: window.innerWidth, height: window.innerHeight, status: ui.status },
+        gameLog: { status: ui.log && ui.log.status, path: ui.log && ui.log.path, autoCapture: !!state.autoCapture, liveView: !!state.liveView, accepts: ui.acceptLog || [] },
         settings: { priority: state.priority, planStyle: state.planStyle, selectedShip: state.selectedShipID, considerAllShips: state.considerAllShips, whereIAm: state.currentLocationID === 'auto' ? null : place(state.currentLocationID),
           systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground, size: state.size, keepGameFocus: !!state.keepGameFocus,
           loadoutShip: ui.loadoutShipID ? (state.ships.find((x) => x.id === ui.loadoutShipID) || {}).name || ui.loadoutShipID : null, tabWhenSaved: wasTab },
