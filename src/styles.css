@@ -910,8 +910,16 @@ input[type="number"] { appearance: textfield; }
 .desktop-only .muted { max-width: 70ch; margin: 8px 0 14px; }
 .badge-desktop { display: inline-block; padding: 3px 10px; font-size: 13px; font-weight: 700; border: 2px solid currentColor; margin-left: 12px; letter-spacing: .02em; }
 .btn.is-desktop { opacity: .45; }
-.desktop-pop { max-width: 520px; padding: 6px 4px; }
+.desktop-pop { padding: 6px 4px; }
 .desktop-pop h2 { margin: 0 0 10px; }
 .desktop-pop p { margin: 0 0 12px; line-height: 1.45; }
 .desktop-pop .row { gap: 10px; margin-top: 16px; }
 #draft-dialog:has(.desktop-pop) { width: auto; max-width: 600px; }
+.desktop-pop .dl-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0 12px; }
+.desktop-pop .dl-big { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; background: var(--ink); color: var(--paper); border: 1px solid var(--ink); text-decoration: none; }
+.desktop-pop .dl-big b { font-size: 1.15em; }
+.desktop-pop .dl-big span { font-size: .85em; opacity: .75; }
+.desktop-pop .dl-big:hover { opacity: .88; }
+.desktop-pop .dl-big + .dl-big { background: transparent; color: var(--ink); }
+@media (max-width: 560px) { .desktop-pop .dl-pair { grid-template-columns: 1fr; } }
+.desktop-pop a.btn { color: var(--ink); text-decoration: none; }
