@@ -879,3 +879,23 @@ input[type="number"] { appearance: textfield; }
 .trade-runs col.c-route { width: 61%; }
 .trade-runs col.c-n { width: 8%; }
 .trade-runs td.num { white-space: nowrap; }
+
+
+/* ===== Trade tab at any window width =====
+   The control row always wraps instead of squeezing; labels stay on one line; dropdowns
+   keep their full text. Below 1100 wide the tables scroll sideways instead of cutting. */
+.trade-controls .row { flex-wrap: wrap; row-gap: 14px; }
+.trade-controls .field { flex: 0 0 auto; min-width: auto; }
+.trade-controls .field > .muted { white-space: nowrap; }
+.trade-controls select { width: auto; max-width: none; }
+.trade-controls .field.push { margin-left: auto; }
+.trade-controls .row.tight { flex-wrap: nowrap; }
+@media (max-width: 1100px) {
+  .trade-runs-tile, .trade-pick.builder, .trade-active .trade-steps { overflow-x: auto; }
+  .trade-runs { min-width: 820px; }
+  .trade-pick.builder .build-table { min-width: 660px; }
+}
+@media (max-width: 700px) {
+  .trade-controls input.trade-from { width: 13em; }
+  .trade-controls .field.push { margin-left: 0; }
+}
