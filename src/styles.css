@@ -800,3 +800,16 @@ input[type="number"] { appearance: textfield; }
 .forsale .fold { padding-left: 0; font-size: 14px; }
 .forsale-table { width: 100%; margin: 6px 0 4px; }
 .forsale-table input { width: 6em; height: 28px; box-sizing: border-box; padding: 0 6px; font-size: 13px; text-align: right; }
+
+/* + Add: the one step to take, gently pulsing */
+.btn.add-cta { background: var(--text); color: var(--ground); font-size: 18px; font-weight: 600; padding: 0 26px; height: 46px; animation: add-pulse 1.6s ease-in-out infinite; }
+.btn.add-cta:disabled { animation: none; opacity: .35; }
+@keyframes add-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+/* Run lines with their numbers editable in place */
+.trade-job.edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.trade-job.edit input[type="number"] { width: 5.5em; height: 30px; box-sizing: border-box; padding: 0 6px; font-size: 14px; text-align: right; }
+.trade-job.edit input.wide { width: 6.5em; }
+.run-fill { margin: 14px 0 0; }
+.run-fill h3 { margin: 0 10px 0 0; font-size: 16px; }
+.run-fill .fill-row input { width: 5.5em; height: 28px; box-sizing: border-box; padding: 0 6px; font-size: 13px; text-align: right; }
+.fill.run-fill { margin: 16px 0 0; }

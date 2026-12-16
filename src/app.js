@@ -2428,9 +2428,9 @@
   function hopActual(run, h, buyKey, sellKey) {
     const got = (run.actual || {})[buyKey] || {};
     const units = got.units >= 0 && got.units !== '' && got.units != null ? Number(got.units) : h.units;
-    const cost = got.amount > 0 ? Number(got.amount) : units === h.units ? h.cost : units * h.buy.price;
+    const cost = got.amount > 0 ? Number(got.amount) : got.price > 0 ? units * Number(got.price) : units === h.units ? h.cost : units * h.buy.price;
     const sold = (run.actual || {})[sellKey] || {};
-    const income = sold.amount > 0 ? Number(sold.amount) : units * h.sell.price;
+    const income = sold.amount > 0 ? Number(sold.amount) : sold.price > 0 ? units * Number(sold.price) : units * h.sell.price;
     return { units, cost, income, profit: income - cost };
   }
   // What the run should make now: each buy and sale as you entered it, else as planned.
@@ -2441,8 +2441,8 @@
 
   function runStops(run) {
     const boxText = (h) => (h.boxes ? ', ' + fmt(h.boxes.count) + ' × ' + h.boxes.size + ' SCU boxes' : '');
-    const buyJob = (h, key) => { const a = hopActual(run, h, key, ''); return { key, buy: true, text: 'Buy ' + fmt(a.units) + ' SCU ' + h.commodity, note: fmt(h.buy.price) + ' each, ' + fmt(a.cost) + ' total' + boxText(h.boxes && a.units !== h.units ? { boxes: { size: h.boxes.size, count: Math.ceil(a.units / h.boxes.size) } } : h) }; };
-    const sellJob = (h, key, buyKey) => ({ key, sell: true, buyKey, text: 'Sell ' + fmt(hopActual(run, h, buyKey, key).units) + ' SCU ' + h.commodity, note: fmt(h.sell.price) + ' each' });
+    const buyJob = (h, key) => { const a = hopActual(run, h, key, ''); return { key, h, buy: true, text: 'Buy ' + fmt(a.units) + ' SCU ' + h.commodity, note: fmt(h.buy.price) + ' each, ' + fmt(a.cost) + ' total' + boxText(h.boxes && a.units !== h.units ? { boxes: { size: h.boxes.size, count: Math.ceil(a.units / h.boxes.size) } } : h) }; };
+    const sellJob = (h, key, buyKey) => ({ key, h, sell: true, buyKey, text: 'Sell ' + fmt(hopActual(run, h, buyKey, key).units) + ' SCU ' + h.commodity, note: fmt(h.sell.price) + ' each' });
     const stops = [{ loc: run.hops[0].buy, jobs: [buyJob(run.hops[0], 'b0')] }];
     run.hops.forEach((h, i) => {
       const jobs = [sellJob(h, 's' + i, 'b' + i)];
@@ -2571,16 +2571,31 @@
     const mine = (run.extras || []).filter((x) => x.from === i);
     const got = hopActual(run, h, 'b' + i, 's' + i);
     const room = (ship.cargoCapacity || 0) - got.units - mine.reduce((n, x) => n + hopActual(run, x, 'xb' + x.id, 'xs' + x.id).units, 0);
-    const money = h.cost - got.cost - mine.reduce((n, x) => n + hopActual(run, x, 'xb' + x.id, 'xs' + x.id).cost, 0);
+    // Money on hand at that stop: your budget, less what was bought and plus what was sold so far.
+    let wallet = Number(state.tradeBudget) || 0;
+    for (const st of runStops(run)) {
+      for (const j of st.jobs) {
+        const isX = j.key[0] === 'x', id = isX ? j.key.slice(2) : j.key.slice(1);
+        const hop = isX ? (run.extras || []).find((x) => String(x.id) === id) : run.hops[Number(id)];
+        if (!hop) continue;
+        const a = isX ? hopActual(run, hop, 'xb' + hop.id, 'xs' + hop.id) : hopActual(run, hop, 'b' + id, 's' + id);
+        if (j.sell) wallet += a.income; else if (j.buy) wallet -= a.cost;
+      }
+      if (st.jobs.some((j) => j.key === 'b' + i)) break;
+    }
+    const money = Math.max(h.cost - got.cost - mine.reduce((n, x) => n + hopActual(run, x, 'xb' + x.id, 'xs' + x.id).cost, 0), wallet);
     if (room < 1 || money < 1) return { room, money, list: [] };
     const on = tradeSystemsOn();
     const route = new Set(run.hops.slice(i).map((hp) => hp.sell.locID));
     const taken = new Set([h.commodity].concat(mine.map((x) => x.commodity)));
     const list = [];
-    for (const p of state.trade.prices) {
+    for (let p of state.trade.prices) {
       if (!(p.buy > 0) || taken.has(p.name)) continue;
       const loc = ui.tradePlaces.places.get(p.t);
       if (!loc || loc.id !== h.buy.locID) continue;
+      const t = (stockHere(loc.id) || {})[p.name];
+      if (t && t.scu === 0) continue;
+      if (t) p = Object.assign({}, p, t.price > 0 ? { buy: t.price } : {}, t.scu > 0 ? { stock: t.scu } : {});
       for (const s of sellPlacesFor(p.name)) {
         if (s.price <= p.buy || !on.has(s.system) || !tradeStopOK(s.loc, ship)) continue;
         // The cargo rides along until it is sold, so the room is the least left over every hop until then.
@@ -2642,6 +2657,44 @@
       ' <button class="btn small-btn" data-action="trade-move-extra" data-id="' + x.id + '"' + (pick.price > 0 ? '' : ' disabled') + '>Move</button></div>';
   }
 
+  // A buy or sale in the run, with its SCU and price editable in place.
+  function jobLine(run, j) {
+    const done = run.done.includes(j.key);
+    const a = (run.actual || {})[j.key] || {};
+    const h = j.h;
+    const tick = '<input type="checkbox" data-trade-tick="' + j.key + '"' + (done ? ' checked' : '') + '>';
+    if (!h) return '<div class="trade-job' + (done ? ' is-done' : '') + '">' + tick + esc(j.text) + '</div>';
+    const num = (field, value, cls) => '<input type="number" min="0" class="' + (cls || '') + '" data-got="' + j.key + '|' + field + '" value="' + esc(value) + '">';
+    if (j.buy) {
+      const act = hopActual(run, h, j.key, '');
+      const size = h.boxes && h.boxes.size;
+      return '<div class="trade-job edit' + (done ? ' is-done' : '') + '">' + tick + '<span>Buy ' + num('units', act.units) + ' SCU <strong>' + esc(h.commodity) + '</strong> at ' + num('price', a.price > 0 ? a.price : h.buy.price, 'wide') + ' each' +
+        ' <span class="muted small">' + fmt(act.cost) + ' total' + (size ? ', ' + fmt(Math.ceil(act.units / size)) + ' × ' + size + ' SCU boxes' : '') + '</span></span></div>';
+    }
+    const act = hopActual(run, h, j.buyKey, j.key);
+    return '<div class="trade-job edit' + (done ? ' is-done' : '') + '">' + tick + '<span>Sell ' + fmt(act.units) + ' SCU <strong>' + esc(h.commodity) + '</strong> at ' + num('price', a.price > 0 ? a.price : h.sell.price, 'wide') + ' each' +
+      ' <span class="muted small">' + (act.profit >= 0 ? '+' : '') + fmt(act.profit) + '</span></span></div>';
+  }
+
+  // Fill the hold, under the run: goods from the stop you are buying at, going to the next location.
+  function runFillTile(run, stop) {
+    // The hop bought at your next stop; none when nothing is bought there.
+    const job = stop && stop.jobs.find((j) => /^b\d+$/.test(j.key));
+    if (!job) return '';
+    const i = Number(job.key.slice(1));
+    const f = fillOptions(run, i);
+    if (!f || f.room < 1 || f.money < 1) return '';
+    ui.fill = ui.fill || {}; ui.fill[i] = f.list;
+    const h = run.hops[i];
+    return '<div class="fill run-fill"><div class="row"><h3>Fill the hold</h3><span class="muted small">at ' + esc(h.buy.name) + ' · room for ' + fmt(f.room) + ' SCU, ' + fmt(f.money) + ' aUEC spare</span>' +
+      '<label class="push muted small">Extra stop if over <input type="number" min="0" max="100" class="pct" data-bind="tradeExtraPct" value="' + esc(state.tradeExtraPct == null ? 10 : state.tradeExtraPct) + '">% of run</label></div>' +
+      (f.list.length ? f.list.map((o, k) => { const key = i + '|' + k; const u = (ui.fillUnits || {})[key] != null ? ui.fillUnits[key] : o.units;
+        return '<div class="fill-row"><span><strong>' + esc(o.commodity) + '</strong> <input type="number" min="0" data-fill-units="' + key + '" value="' + esc(u) + '"> SCU <span class="muted small">' + fmt(o.buy.price) + ' → ' + fmt(o.sell.price) + '</span> → ' + tradePlace(o.sell.loc) +
+          ' <span class="muted small">' + (o.onRoute ? 'on your route' : o.extra != null ? '+' + scoring.formatMinutes(o.extra) : '') + '</span> <strong>+' + fmt(u * (o.sell.price - o.buy.price)) + '</strong></span>' +
+          '<button class="btn small-btn" data-action="trade-fill" data-id="' + key + '">Add</button></div>'; }).join('')
+        : '<div class="muted small">Nothing here worth adding' + (f.hidden ? ': ' + plural(f.hidden, 'extra stop') + ' under ' + esc(state.tradeExtraPct == null ? 10 : state.tradeExtraPct) + '%' : '') + '.</div>') + '</div>';
+  }
+
   function tradeRunTile() {
     const run = state.tradeRun;
     if (!run) return '';
@@ -2654,8 +2707,7 @@
     const item = { hops: liveHops(run) };
     const rows = stops.map((st, i) => '<li class="' + (i === nextStop ? 'next' : '') + '"><span class="n ' + (i === 0 ? 'pick' : i === stops.length - 1 ? 'drop' : 'both') + '">' + (i + 1) + '</span><span>' +
       tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') + guideLine(runLoc(st.loc)) +
-      st.jobs.map((j) => '<label class="trade-job' + (run.done.includes(j.key) ? ' is-done' : '') + '"><input type="checkbox" data-trade-tick="' + j.key + '"' + (run.done.includes(j.key) ? ' checked' : '') + '>' + esc(j.text) + ' <span class="muted small">' + esc(j.note) + '</span></label>' + gotInputs(run, j) +
-        (/^b\d+$/.test(j.key) && run.done.includes(j.key) && !run.done.includes('s' + j.key.slice(1)) ? fillTile(run, Number(j.key.slice(1))) : '') +
+      st.jobs.map((j) => jobLine(run, j) +
         (/^xs\d+$/.test(j.key) && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Sell elsewhere</button>' +
           (ui.tradeAlt === j.key ? moveExtraTile(run, (run.extras || []).find((x) => 'xs' + x.id === j.key)) : '') : '') +
         (/^s\d+$/.test(j.key) && !run.done.includes(j.key) ? '<button class="btn small-btn alt-btn' + (ui.tradeAlt === j.key ? ' toggle on' : '') + '" data-action="trade-alt" data-id="' + j.key + '">Sell elsewhere</button>' +
@@ -2663,7 +2715,7 @@
     return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(runExpected(run)) + ' aUEC</h2>' +
       '<span class="muted small push">' + run.done.length + ' of ' + all.length + '</span>' +
       (finished ? '<button class="btn small-btn toggle on" data-action="trade-finish">Finish run</button>' : '<button class="btn small-btn" data-action="trade-end">End run</button>') + '</div>' +
-      '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' +
+      '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' + runFillTile(run, stops[nextStop]) +
       '</div>' +
       (nextStop >= 0 ? '<div class="trade-local">' + localMapSVG(runLoc(stops[nextStop].loc)) + '</div>' : '') +
       '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
@@ -2771,9 +2823,9 @@
     const forSale = forSaleTile(planStartID());
     return '<div class="tile ink full trade-pick builder">' + forSale + '<div class="row"><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
       (lines.length ? '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
-      '<button class="btn small-btn toggle on" data-action="build-start"' + (ready ? '' : ' disabled') + '>+ Add</button></div>' + confirm +
+      '<button class="btn add-cta" data-action="build-start"' + (ready ? '' : ' disabled') + '>+ Add</button></div>' + confirm +
       (lines.length ? '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList : '') +
-      (lines.length ? '<div class="row tight build-actions"><button class="btn small-btn" data-action="build-chain">+ Add a chain stop</button></div>' : '') + sug +
+      
       (mapItem ? '<div class="trade-detail"><div class="trade-steps">' + planSteps(lines, r, fromID) +
         (lawless ? '<div class="warn">Goes through lawless space with your own cargo on board.</div>' : '') +
         '</div><div class="trade-map">' + tradeMapTile(mapItem, fromID) + '</div></div>' : '') + '</div>';
@@ -2790,7 +2842,7 @@
     const on = tradeSystemsOn();
     const fromList = '<datalist id="trade-places">' + state.locations.filter((l) => /station|outpost|landingzone|city|settlement|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, ''))).map((l) => '<option value="' + esc(tradePlaceLabel(l)) + '"></option>').join('') + '</datalist>';
     const fromLoc = fromID ? state.locations.find((l) => l.id === fromID) : null;
-    const anywhere = state.tradeScope === 'anywhere';
+    const anywhere = !runEndID() && state.tradeScope === 'anywhere';
     const useHere = state.tradeUseHere !== false && !!hereID;
     const controls =
       '<div class="tile full trade-controls"><div class="row">' +
@@ -2852,7 +2904,7 @@
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
     const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
-    return '<div class="bento">' + tradeRunTile() + controls + shipNote +
+    return '<div class="bento">' + controls + tradeRunTile() + shipNote +
       '<div class="tile full trade-runs-tile">' + head(runEndID() ? 'Next from ' + esc(placeName(runEndID())) : 'Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + runsHTML +
       (stacksHTML ? head('Fill the hold', '') + stacksHTML : '') +
       head('Chains', '') + chainsHTML + '</div>' +
@@ -3494,8 +3546,13 @@
     // Add a filler to the run: bought here alongside hop i.
     'trade-fill': (id) => {
       const run = state.tradeRun; const [iText, kText] = String(id).split('|'); const i = Number(iText);
-      const o = ui.fill && ui.fill[i] && ui.fill[i][Number(kText)];
-      if (!run || !o) return;
+      const base = ui.fill && ui.fill[i] && ui.fill[i][Number(kText)];
+      if (!run || !base) return;
+      const typed = (ui.fillUnits || {})[id];
+      const units = typed != null ? Math.max(0, Math.floor(typed)) : base.units;
+      if (!units) return;
+      const o = Object.assign({}, base, { units, cost: units * base.buy.price, profit: units * (base.sell.price - base.buy.price), boxes: trade.boxesFor(units, base.buy.sizes, (state.ships.find((sh) => sh.name === run.shipName) || {}).maxContainerSCU) });
+      ui.fillUnits = {};
       run.extras = run.extras || [];
       const xid = run.extras.reduce((n, x) => Math.max(n, x.id + 1), 0);
       run.extras.push({ id: xid, from: i, commodity: o.commodity, units: o.units, cost: o.cost, profit: o.profit, boxes: o.boxes,
@@ -3774,6 +3831,7 @@
       markEdited(); save(); render();
       return;
     }
+    if (el.dataset.fillUnits) { ui.fillUnits = ui.fillUnits || {}; ui.fillUnits[el.dataset.fillUnits] = el.value === '' ? null : Math.max(0, Number(el.value) || 0); return; }
     if (el.dataset.moveExtra && ui.moveExtra) {
       if (el.dataset.moveExtra === 'loc') { ui.moveExtra.locID = el.value; render(); } else ui.moveExtra.price = Math.max(0, Number(el.value) || 0);
       return;
@@ -3866,6 +3924,11 @@
 
   document.addEventListener('input', (event) => {
     if (event.target.dataset && event.target.dataset.field && ui.draft) return draftRowEdited(event.target, false);
+    // A fill quantity is kept as you type, without redrawing (a redraw would eat the Add click).
+    if (event.target.dataset && event.target.dataset.fillUnits) {
+      ui.fillUnits = ui.fillUnits || {}; ui.fillUnits[event.target.dataset.fillUnits] = event.target.value === '' ? null : Math.max(0, Number(event.target.value) || 0);
+      return;
+    }
     // The Move button turns on as you type a price, without redrawing (a redraw would eat the click).
     if (event.target.dataset && event.target.dataset.moveExtra === 'price' && ui.moveExtra) {
       ui.moveExtra.price = Math.max(0, Number(event.target.value) || 0);
@@ -4047,6 +4110,7 @@
       state.tradeRun.done = ['b0']; render(); window.scrollTo(0, 0); await shot('X-H-run-0');
       // A short buy: half the stock, so the room left gets fillers; add the first one.
       { const h0 = state.tradeRun.hops[0]; state.tradeRun.actual = { b0: { units: Math.floor(h0.units / 2), amount: Math.round(h0.cost / 2) } }; render(); await shot('X-H-run-short');
+        { const was = state.tradeBudget; state.tradeBudget = 2000000; state.tradeRun.done = ['b0', 's0']; render(); await shot('X-H-run-fill-next'); state.tradeBudget = was; state.tradeRun.done = ['b0']; render(); }
         const add = document.querySelector('[data-action="trade-fill"]'); if (add) { add.click(); await shot('X-H-run-filled');
           const x = state.tradeRun.extras[0]; const other = state.tradeRun.hops.find((h) => h.sell.locID !== x.sell.locID);
           if (other) { actions['trade-alt']('xs' + x.id); ui.moveExtra = { id: x.id, locID: other.sell.locID, price: x.buy.price + 50 }; render(); await shot('X-H-run-move');
