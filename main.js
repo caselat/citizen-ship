@@ -765,7 +765,7 @@ ipcMain.handle('selftest:info', () => {
   const loadoutOnly = fs.existsSync(path.join(SELFTEST_DIR, 'loadout-only'));
   const tradePath = path.join(SELFTEST_DIR, 'trade.json'); // { prices, terminals } as UEX sends them: pictures of the Trade tab only
   const tradeData = fs.existsSync(tradePath) ? JSON.parse(fs.readFileSync(tradePath, 'utf8')) : null;
-  const tradeOnly = tradeData ? { prices: trade.trimPrices(tradeData.prices), terminals: trade.trimTerminals(tradeData.terminals), fetchedAt: Date.now() - 20 * 60 * 1000, ships: tradeData.ships || null, owned: tradeData.owned || null } : null;
+  const tradeOnly = tradeData ? { prices: trade.trimPrices(tradeData.prices), terminals: trade.trimTerminals(tradeData.terminals), fetchedAt: Date.now() - 20 * 60 * 1000, ships: tradeData.ships || null, owned: tradeData.owned || null, amenities: tradeData.amenities || null } : null;
   return { image: fs.existsSync(imagePath), vehicles, locations, loadouts, weapons, planOnly, loadoutOnly, tradeOnly };
 });
 ipcMain.handle('selftest:ocr', () => readContractImage(nativeImage.createFromPath(path.join(SELFTEST_DIR, 'input.png'))));

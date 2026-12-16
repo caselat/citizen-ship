@@ -2137,10 +2137,19 @@
     if (!t) return null;
     return state.locations.find((l) => tradePlaceLabel(l) === t) || state.locations.find((l) => l.name === t) || (locations.matchLocation(t, state.locations) || {}).location || null;
   }
-  function buyersFor(commodity) {
-    const on = tradeSystemsOn();
+  // Whether a place can be a trade stop: the Stops setting, and for a ship that cannot land with
+  // cargo (Hull C, D, E) only places with a loading dock in the synced facility data.
+  function tradeStopOK(loc, ship) {
+    if (!loc) return false;
     const kinds = state.tradeStops === 'stations' ? /^manmade/i : state.tradeStops === 'landing' ? /^(manmade|landingzone)/i : null;
-    return sellPlacesFor(commodity).filter((x) => on.has(x.system) && (!kinds || kinds.test(String(x.loc.type || '')))).sort((a, b) => b.price - a.price);
+    if (kinds && !kinds.test(String(loc.type || ''))) return false;
+    if (ship && shipExternalOnly(ship)) return ((state.amenities || {})['Loading Dock'] || []).some((l) => l.id === loc.id);
+    return true;
+  }
+
+  function buyersFor(commodity) {
+    const on = tradeSystemsOn(); const ship = tradeShip();
+    return sellPlacesFor(commodity).filter((x) => on.has(x.system) && tradeStopOK(x.loc, ship)).sort((a, b) => b.price - a.price);
   }
 
   // Stops in order, with the hold and the wallet worked out along the way.
@@ -2309,8 +2318,7 @@
     }) : state.trade.prices;
     const offers = trade.offers(prices, state.trade.terminals, places, { systems: systems.size ? systems : new Set(['none']), maxAgeDays: 7 });
     // Stations only, or stations and cities: outposts and places on a surface are left out.
-    const kinds = state.tradeStops === 'stations' ? /^manmade/i : state.tradeStops === 'landing' ? /^(manmade|landingzone)/i : null;
-    if (kinds) for (const o of offers.values()) { const ok = (e) => kinds.test(String((e.loc && e.loc.type) || '')); o.buys = o.buys.filter(ok); o.sells = o.sells.filter(ok); }
+    for (const o of offers.values()) { const ok = (e) => tradeStopOK(e.loc, ship); o.buys = o.buys.filter(ok); o.sells = o.sells.filter(ok); }
     const speed = (ship && ship.quantumSpeed > 0) ? ship.quantumSpeed : 2e8;
     const legs = new Map();
     // Quantum time is seconds for short hops, so each leg also gets FLIGHT_MINUTES for leaving, spooling and arriving.
@@ -2580,7 +2588,6 @@
     const money = h.cost - got.cost - mine.reduce((n, x) => n + hopActual(run, x, 'xb' + x.id, 'xs' + x.id).cost, 0);
     if (room < 1 || money < 1) return { room, money, list: [] };
     const on = tradeSystemsOn();
-    const kinds = state.tradeStops === 'stations' ? /^manmade/i : state.tradeStops === 'landing' ? /^(manmade|landingzone)/i : null;
     const route = new Set(run.hops.slice(i).map((hp) => hp.sell.locID));
     const taken = new Set([h.commodity].concat(mine.map((x) => x.commodity)));
     const list = [];
@@ -2589,7 +2596,7 @@
       const loc = ui.tradePlaces.places.get(p.t);
       if (!loc || loc.id !== h.buy.locID) continue;
       for (const s of sellPlacesFor(p.name)) {
-        if (s.price <= p.buy || !on.has(s.system) || (kinds && !kinds.test(String(s.loc.type || '')))) continue;
+        if (s.price <= p.buy || !on.has(s.system) || !tradeStopOK(s.loc, ship)) continue;
         // The cargo rides along until it is sold, so the room is the least left over every hop until then.
         const k = run.hops.findIndex((hp, n) => n >= i && hp.sell.locID === s.loc.id);
         const until = k >= 0 ? k : Math.min(i + 1, run.hops.length - 1);
@@ -3885,6 +3892,7 @@
       if (info.locations) { state.locations = info.locations.locations; state.jumps = info.locations.jumps; }
       if (info.vehicles) applyVehicles(info.vehicles);
       if (info.tradeOnly.ships) { state.ships = info.tradeOnly.ships; state.ownedShipIDs = info.tradeOnly.owned || []; }
+      if (info.tradeOnly.amenities) state.amenities = info.tradeOnly.amenities;
       state.trade = info.tradeOnly; ui.tab = 'trade';
       for (const [name, set] of [['A-default', {}], ['B-from-ruin', { from: 'Ruin Station' }], ['C-avoid-lawless', { from: 'Ruin Station', avoid: true }], ['D-small-budget', { budget: 8000 }], ['E-anywhere', { anywhere: true }], ['F-dark', { dark: true }], ['G-here', { from: 'Ruin Station', here: true }]]) {
         state.tradeSystems = { stanton: true, nyx: !set.avoid, pyro: !set.avoid }; state.ground = set.dark ? 'dark' : 'light'; document.documentElement.dataset.ground = state.ground; state.tradeScope = set.anywhere ? 'anywhere' : set.here ? 'here' : 'near'; state.tradeBudget = set.budget || 250000;
