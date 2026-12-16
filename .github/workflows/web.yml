@@ -1,0 +1,48 @@
+# Builds the web version and publishes it on GitHub Pages:
+# https://caselat.github.io/citizen-ship/
+#  - every hour: fresh UEX prices; the rest is reused from the live site
+#  - once a day, on every push to main, and when run by hand: everything fetched fresh
+name: Web version
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'   # prices
+    - cron: '41 9 * * *'   # everything, once a day
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build the page and fetch game data
+        run: node scripts/build-web.js site
+        env:
+          FULL: ${{ github.event_name != 'schedule' || github.event.schedule == '41 9 * * *' }}
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -4,6 +4,18 @@ Hauling is the first role. Mining, salvage and combat are planned as further rol
 
 An unofficial fan project. Not affiliated with Cloud Imperium Games.
 
+## Use it in your browser
+
+**[caselat.github.io/citizen-ship](https://caselat.github.io/citizen-ship/)**: nothing to install. Trading, planning and loadouts work the same; prices refresh every hour. Your data stays in your browser (Export in Settings to keep a copy). Reading Game.log needs Chrome or Edge, and contracts are not read off the screen there: for that, use the desktop app.
+
+## Download (Windows)
+
+**[Download Citizen-Ship-Setup.exe](https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship-Setup.exe)** (the latest version), or see [all releases](https://github.com/caselat/citizen-ship/releases).
+
+Run the file and the app installs itself, with a desktop shortcut. Windows may warn that it is from an unknown publisher, because the installer is not signed: choose **More info**, then **Run anyway**.
+
+The installer is about 145 MB. It is not stored in this repository (GitHub limits files to 100 MB); each version is attached to a release.
+
 Star Citizen hauling contract planner. One codebase for Mac and Windows.
 Plain HTML, CSS and JavaScript inside Electron. No framework, no build step.
 
