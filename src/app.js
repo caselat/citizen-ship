@@ -1126,7 +1126,16 @@
         '<button class="btn quiet small" data-action="dismiss-unmatched">Dismiss</button></p>' : '') + '</div>';
   }
 
+  // On the web: the section shown greyed, with what it does and where to get the app.
+  const DESKTOP_URL = 'https://github.com/caselat/citizen-ship/releases/latest/download/Citizen-Ship-Setup.exe';
+  function desktopOnlyTile(title, what) {
+    return '<div class="tile span-4 desktop-only"><div class="row"><h2>' + title + '</h2><span class="badge-desktop">Desktop app only</span></div>' +
+      '<p class="muted">' + what + '</p>' +
+      '<div class="row"><button class="btn solid" data-action="get-desktop">Get the desktop app</button></div></div>';
+  }
+
   function viewGameLog() {
+    if (api.platform === 'web') return desktopOnlyTile('Game log and capture', 'Follows where you are and the contracts you accept, and reads contracts off the game screen as you accept them. A browser is not allowed to read the game\'s files or screen.');
     const log = ui.log || { status: state.gameLogOn ? 'looking' : 'off' };
     const time = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
     const lines = {
@@ -1150,12 +1159,11 @@
       (state.gameLogOn ? '<button class="btn" data-action="gamelog-pick">Choose file</button>' : '') +
       (state.gameLogOn && state.gameLogPath ? '<button class="btn" data-action="gamelog-default">Use the usual place</button>' : '') +
       '<button class="btn" data-action="gamelog-toggle">' + (state.gameLogOn ? 'Turn off' : 'Turn on') + '</button></div>' +
-      (state.gameLogOn ? '<label class="inline small" style="margin-top:14px"><input type="checkbox" data-action="autocapture-toggle"' + (state.autoCapture ? ' checked' : '') + '> ' +
-        'Add contracts as you accept them</label>' : '') +
-      (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="liveview-toggle"' + (state.liveView ? ' checked' : '') + '> ' +
-        'Live view (faster capture, 1 to 3% CPU)</label>' : '') +
-      (state.gameLogOn && state.autoCapture ? '<label class="inline small" style="margin-top:8px"><input type="checkbox" data-action="capturesound-toggle"' + (state.captureSound ? ' checked' : '') + '> ' +
-        'Capture sounds <button class="btn quiet small" data-action="capturesound-test">Play</button></label>' : '') + '</div>';
+      (state.gameLogOn ? '<div class="checks">' +
+        '<label class="check-line"><input type="checkbox" data-action="autocapture-toggle"' + (state.autoCapture ? ' checked' : '') + '><span>Add contracts as you accept them</span></label>' +
+        (state.autoCapture ? '<label class="check-line"><input type="checkbox" data-action="liveview-toggle"' + (state.liveView ? ' checked' : '') + '><span>Live view (faster capture, 1 to 3% CPU)</span></label>' +
+          '<div class="check-line"><label><input type="checkbox" data-action="capturesound-toggle"' + (state.captureSound ? ' checked' : '') + '><span>Capture sounds</span></label><button class="btn quiet small" data-action="capturesound-test">Play</button></div>' : '') +
+        '</div>' : '') + '</div>';
   }
 
   // ---- Plan: what to take, in which ship, in what order --------------------------------
@@ -1462,10 +1470,12 @@
   function viewJobs(scored, parts) {
     const together = (top, body) => (parts ? { bar: top, body } : top + body);
     const bar =
-      '<div class="row jobs-bar" style="margin-top:14px"><button class="btn" data-action="capture-screen" title="Read the contract on the game screen now">Capture</button><button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Manual</button>' +
+      '<div class="row jobs-bar" style="margin-top:14px">' + (api.platform === 'web'
+        ? '<button class="btn is-desktop" data-action="get-desktop">Capture</button><button class="btn is-desktop" data-action="get-desktop">Open images</button><button class="btn" data-action="new-contract">Manual</button>'
+        : '<button class="btn" data-action="capture-screen" title="Read the contract on the game screen now">Capture</button><button class="btn" data-action="open-image">Open images</button><button class="btn" data-action="new-contract">Manual</button>') +
       (scored.length ? '<button class="btn quiet push" data-action="clear-contracts">Clear all</button>' : '') + '</div>';
     if (!scored.length) {
-      return together(bar, unmatchedNote() + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>Open a contract in the game, copy a screenshot of it and press Ctrl+V here, or choose Open images below. Several saved images can be opened at once.</div></div>');
+      return together(bar, unmatchedNote() + '<div class="tile outline"><div class="empty"><strong>No jobs yet</strong>' + (api.platform === 'web' ? 'Add a contract with Manual below.' : 'Open a contract in the game, copy a screenshot of it and press Ctrl+V here, or choose Open images below. Several saved images can be opened at once.') + '</div></div>');
     }
 
     const cards = scored
@@ -2911,6 +2921,15 @@
       detail + tradeLogTile() + overviewHTML + '</div>';
   }
 
+  function showDesktopPopup() {
+    const d = document.getElementById('draft-dialog');
+    d.innerHTML = '<div class="desktop-pop"><h2>Needs the desktop app</h2>' +
+      '<p>Reading contracts off the game screen and following Game.log only work in the Citizen Ship desktop app for Windows. A browser is not allowed to read the game\'s files or screen.</p>' +
+      '<p class="muted small">The installer is unsigned, so Windows may warn about an unknown publisher: choose More info, then Run anyway. The code is public on GitHub.</p>' +
+      '<div class="row"><a class="btn solid" href="' + DESKTOP_URL + '">Download for Windows</a><a class="btn" href="https://github.com/caselat/citizen-ship" target="_blank" rel="noopener">See it on GitHub</a><button class="btn quiet" data-action="desktop-close">Close</button></div></div>';
+    d.showModal();
+  }
+
   function viewSettings() {
     const when = state.lastSync ? new Date(state.lastSync).toLocaleString() : 'never';
     return (
@@ -2926,10 +2945,10 @@
       '<div class="tile"><h2>Backup</h2>' +
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
       '<div class="tile"><h2>Start over</h2>' +
-      '<div class="row"><button class="btn" data-action="clear-contracts">Clear jobs</button><button class="btn" data-action="clear-all">Clear jobs and stations</button></div></div>' +
+      '<div class="row"><button class="btn" data-action="clear-all">Clear job data</button><button class="btn" data-action="clear-trade">Clear trade data</button><button class="btn" data-action="clear-ships">Clear ship data</button></div></div>' +
       viewGameLog() +
       '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label>' +
-        '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big, for a touch screen']], state.size) + '</select></label></div>' +
+        '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big']], state.size) + '</select></label></div>' +
       // Keep game focused and Debug mode need the desktop app.
       (api.platform === 'web' ? '' :
       '<div class="row" style="margin-top:14px;gap:12px;align-items:center"><button class="btn' + (state.keepGameFocus ? ' solid' : '') + '" data-action="toggle-game-focus">' + (state.keepGameFocus ? 'Keep game focused: on' : 'Keep game focused: off') + '</button>' +
@@ -2943,13 +2962,12 @@
           (mine ? '<button class="btn quiet" data-action="colour-reset" data-id="' + role.id + '">Reset</button>' : '') + '</div>';
       }).join('') + '</div>' +
       (Object.keys(state.colours).length ? '<div class="row" style="margin-top:12px"><button class="btn small-btn" data-action="colour-reset">Reset all colours</button></div>' : '') + '</div>' +
-      '<div class="tile span-4"><h2>Demo job</h2>' +
-      '<div class="row"><button class="btn" data-action="demo-add">Add the demo job</button><button class="btn" data-action="demo-remove">Remove it</button></div></div>' +
       (ui.debugAvailable ? '<div class="tile span-4"><h2>Debug report</h2>' +
         '<div class="row"><button class="btn" data-action="debug-report"' + (ui.debugBusy ? ' disabled' : '') + '>' + (ui.debugBusy ? 'Saving' : 'Save debug report') + '</button></div></div>' : '') +
       '</div>' +
       '<h2 class="part-title">Fleet</h2>' + viewFleet() +
-      '<div class="tile outline" style="margin-top:3px"><p class="muted small" style="margin:0">Data from api.star-citizen.wiki and UEX. Fan project, not affiliated with Cloud Imperium Games.</p></div>'
+      '<div class="tile outline" style="margin-top:3px"><p class="muted small" style="margin:0">Data from api.star-citizen.wiki and UEX. Fan project, not affiliated with Cloud Imperium Games.' +
+        (api.platform === 'web' ? ' <a href="' + DESKTOP_URL + '">Download the desktop app</a> · <a href="https://github.com/caselat/citizen-ship" target="_blank" rel="noopener">GitHub</a>' : '') + '</p></div>'
     );
   }
 
@@ -3603,9 +3621,23 @@
     // Moved: where you are is cleared (the system is kept), so the plan waits for the new place.
     'here-no': () => { state.currentLocationID = 'auto'; state.hereFrom = ''; ui.here = { system: (ui.here && ui.here.system) || '', bodyID: null }; save(); setStatus('Choose where you are now'); render(); },
     'dismiss-unmatched': () => { dismissOpenGameContracts(); save(); render(); },
+    'clear-trade': () => {
+      if (!confirm('Clear your trade run, plan, trade log and the stock you typed in?')) return;
+      state.tradeRun = null; state.tradeLog = []; state.tradeBuild = { lines: [] }; state.tradeStock = {}; state.tradeStockLog = [];
+      ui.tradePick = ''; ui.tradeCache = null; save(); setStatus('Trade data cleared'); render();
+    },
+    'clear-ships': () => {
+      if (!confirm('Clear your owned ships, saved loadouts and ship changes? Ship data synced from the wiki stays.')) return;
+      state.ownedShipIDs = []; state.externalOverrides = {}; state.loadouts = {}; state.newShipIDs = []; state.selectedShipID = 'auto'; state.tradeShipID = '';
+      save(); setStatus('Ship data cleared'); render();
+    },
+    // The desktop app, for what a browser cannot do.
+    'get-desktop': () => showDesktopPopup(),
+    'desktop-close': () => document.getElementById('draft-dialog').close(),
     'clear-contracts': () => { dismissOpenGameContracts(); state.contracts = []; state.run = null; pruneStations(); ui.open.clear(); save(); setStatus('Jobs cleared'); render(); },
     // Where you are is not a job or a station you added, so it stays.
     'clear-all': () => {
+      if (!confirm('Clear all jobs and the stations you added?')) return;
       dismissOpenGameContracts();
       state.contracts = []; state.run = null; state.routeLegs = [];
       state.stations = state.stations.filter((s) => s.id === state.currentLocationID);

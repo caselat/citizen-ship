@@ -899,3 +899,19 @@ input[type="number"] { appearance: textfield; }
   .trade-controls input.trade-from { width: 13em; }
   .trade-controls .field.push { margin-left: 0; }
 }
+
+/* Checkbox lists: one line each, even spacing, box and text centred together */
+.checks { display: grid; gap: 10px; margin-top: 16px; }
+.check-line, .check-line > label { display: flex; align-items: center; gap: 10px; font-size: 15px; line-height: 1.3; color: var(--text); cursor: pointer; }
+.check-line input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; }
+.check-line .btn.quiet.small { padding: 0 6px; margin-left: 4px; }
+/* Desktop-only parts on the web: greyed, with a clear badge */
+.desktop-only > *:not(.row):not(.muted) { opacity: .45; }
+.desktop-only .muted { max-width: 70ch; margin: 8px 0 14px; }
+.badge-desktop { display: inline-block; padding: 3px 10px; font-size: 13px; font-weight: 700; border: 2px solid currentColor; margin-left: 12px; letter-spacing: .02em; }
+.btn.is-desktop { opacity: .45; }
+.desktop-pop { max-width: 520px; padding: 6px 4px; }
+.desktop-pop h2 { margin: 0 0 10px; }
+.desktop-pop p { margin: 0 0 12px; line-height: 1.45; }
+.desktop-pop .row { gap: 10px; margin-top: 16px; }
+#draft-dialog:has(.desktop-pop) { width: auto; max-width: 600px; }
