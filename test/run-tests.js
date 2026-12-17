@@ -2227,4 +2227,16 @@ test('Game.log: a Pyro cargo hauling contract counts as delivery work, with or w
   assert.strictEqual(gl.isDeliveryJob({ contract, generator: 'RedWind_Hauling' }), true);
 });
 
+test('commodities list keeps the three cheapest buys and three best sells, one per place', () => {
+  const tr = require('../src/core/trade.js');
+  const L = (id) => ({ id, name: id });
+  const offers = new Map([['q', { name: 'Quartz',
+    buys: [{ loc: L('a'), price: 5 }, { loc: L('b'), price: 3 }, { loc: L('b'), price: 4 }, { loc: L('c'), price: 9 }, { loc: L('d'), price: 7 }],
+    sells: [{ loc: L('x'), price: 10 }, { loc: L('y'), price: 14 }, { loc: L('z'), price: 12 }, { loc: L('w'), price: 11 }] }]]);
+  const o = tr.overview(offers)[0];
+  assert.deepStrictEqual(o.buys.map((e) => e.loc.id + e.price), ['b3', 'a5', 'd7']);
+  assert.deepStrictEqual(o.sells.map((e) => e.loc.id + e.price), ['y14', 'z12', 'w11']);
+  assert.strictEqual(o.margin, 11);
+});
+
 console.log('\n' + passed + ' passed');

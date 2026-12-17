@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld('hc', {
   platform: process.platform,
   setGround: (dark) => ipcRenderer.invoke('window:ground', !!dark),
   setFocusable: (on) => ipcRenderer.invoke('window:focusable', !!on),
+  // The tray icon shows the Keep game focused setting and can flip it.
+  reportGameFocus: (on) => ipcRenderer.invoke('tray:focus', !!on),
+  onTrayFocusToggle: (callback) => ipcRenderer.on('tray:toggle-focus', () => callback()),
   // Big mode: the whole page scaled up. A wide screen stays wide (2560 / 1.35 is still past the wide layout's 1800).
   setZoom: (factor) => { const f = Number(factor); if (f >= 0.5 && f <= 2) webFrame.setZoomFactor(f); },
   saveState: (state) => ipcRenderer.invoke('state:save', state),
