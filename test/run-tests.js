@@ -2239,4 +2239,20 @@ test('commodities list keeps the three cheapest buys and three best sells, one p
   assert.strictEqual(o.margin, 11);
 });
 
+test('Pyro rest stops in the log: orbit stations by planet number, L points by the station parked there', () => {
+  const gl = require('../src/core/gamelog.js');
+  const locs = require('../src/core/locations.js');
+  const list = [
+    { id: 'ruin', name: 'Ruin Station', type: 'Manmade', system: 'pyro', x: 0, y: 0, z: 0 },
+    { id: 'l4', name: 'PYR6 L4', type: 'Asteroid', system: 'pyro', x: 5e10, y: 0, z: 0 },
+    { id: 'dd', name: 'Dudley & Daughters', type: 'Manmade_VisibleOnInteraction', system: 'pyro', x: 5e10 + 3e7, y: 0, z: 0 },
+    { id: 'l1', name: 'PYR6 L1', type: 'Asteroid', system: 'pyro', x: 3e9, y: 0, z: 0 },
+  ];
+  const at = (code) => { const m = gl.matchPlace(gl.placeFromCode(code), list, locs); return m ? m.id : null; };
+  assert.strictEqual(at('RR_P6_LEO'), 'ruin');
+  assert.strictEqual(at('RR_P6_L4'), 'dd');
+  assert.strictEqual(at('RR_P6_L1'), null); // no station there
+  assert.strictEqual(at('RR_P6_L2'), null); // point not in the list
+});
+
 console.log('\n' + passed + ' passed');

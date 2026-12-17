@@ -2840,8 +2840,13 @@
     const L = (id) => state.locations.find((x) => x.id === id) || { id, name: '' };
     const mapItem = r.order.length > 1 ? { hops: r.order.slice(1).map((id, k) => ({ buy: { loc: L(r.order[k]) }, sell: { loc: L(id) } })) } : null;
     const forSale = forSaleTile(planStartID());
-    return '<div class="tile ink full trade-pick builder">' + forSale + '<div class="row"><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
-      (lines.length ? '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
+    const shown = ui.tradePicked || planEdited() || ui.pendingPick;
+    const names = r.order.map((id) => placeName(id)).filter(Boolean);
+    const goods = [...new Set(lines.map((l) => l.commodity).filter(Boolean))];
+    const dockSum = (goods.length ? esc(goods.join(', ')) + ' · ' : '') + esc(names.join(' → '));
+    return '<div class="tile ink full trade-pick builder dock' + (ui.planDockOpen ? '' : ' slim') + (shown ? '' : ' unpicked') + '">' + forSale + '<div class="row dock-row"><button class="btn quiet small plan-twirl" data-action="plan-dock" title="' + (ui.planDockOpen ? 'Hide' : 'Show the plan') + '">' + (ui.planDockOpen ? '▾' : '▸') + '</button><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
+      '<span class="dock-sum" data-action="plan-dock">' + dockSum + '</span>' +
+      (lines.length ? '<span class="muted small push dock-stats"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
       '<button class="btn add-cta" data-action="build-start"' + (ready ? '' : ' disabled') + '>+ Add</button></div>' + confirm +
       (lines.length ? '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList : '') +
       
@@ -2873,7 +2878,7 @@
         '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList + '</div></div>' +
       '<label class="field"><span class="muted small">Runs starting</span><select data-bind="tradeScope">' + [['here', 'Here'], ['near', 'Near me'], ['anywhere', 'Anywhere']].map(([v, t]) => '<option value="' + v + '"' + ((state.tradeScope || 'near') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
-        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') + '</div></div>' +
+        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle sys' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') + '</div></div>' +
       // A ship that cannot land with cargo trades only at loading docks, so there is no choice to make.
       (ship && shipExternalOnly(ship)
         ? '<div class="field"><span class="muted small">Stops</span><span class="fixed-stops">Loading docks only</span></div>'
@@ -3021,6 +3026,7 @@
     view.dataset.scene = scene;
     ui.motion = '';
     applyHiddenCols();
+    dockAway();
     showStatus();
   }
 
@@ -3038,6 +3044,14 @@
       table.querySelectorAll('tbody tr').forEach((tr) => { if (tr.children.length === ths.length) idx.forEach((i) => { tr.children[i].style.display = 'none'; }); });
     });
   }
+  // The plan bar steps aside once you scroll down to Commodities.
+  function dockAway() {
+    const dock = document.querySelector('.trade-pick.dock');
+    const comm = document.querySelector('[data-action="trade-fold"][data-id="comm"]');
+    if (!dock) return;
+    dock.classList.toggle('away', !!comm && window.scrollY > 0 && comm.getBoundingClientRect().top < window.innerHeight - 24);
+  }
+  window.addEventListener('scroll', dockAway, { passive: true });
   function closeColMenu() { const m = document.getElementById('col-menu'); if (m) m.remove(); }
   function openColMenu(th, x, y) {
     closeColMenu();
@@ -3604,7 +3618,7 @@
         cur.extras = (cur.extras || []).concat((run.extras || []).map((x, k) => Object.assign(x, { id: xid + k, from: x.from + n })));
         cur.profit += run.profit; cur.minutes = (cur.minutes || 0) + (run.minutes || 0);
       } else state.tradeRun = run;
-      state.tradeBuild = { lines: [], edited: false, from: '' }; ui.tradePick = '';
+      state.tradeBuild = { lines: [], edited: false, from: '' }; ui.tradePick = ''; ui.tradePicked = false; ui.planDockOpen = false;
       if (skipped) setStatus(plural(skipped, 'line') + ' left out: bought at a place the route never reaches.');
       save(); window.scrollTo(0, 0); render();
     },
@@ -3649,11 +3663,14 @@
     'col-toggle': (name) => { const h = new Set(state.tradeHiddenCols || []); if (h.has(name)) h.delete(name); else h.add(name); state.tradeHiddenCols = [...h]; save(); render(); },
     // Picking another row replaces the plan, after asking if you have changed it.
     'trade-pick': (id) => {
-      if (id === ui.tradePick) return;
+      // A narrow window keeps the plan in a bar at the bottom, shown once a run is picked.
+      if (id === ui.tradePick) { if (!ui.tradePicked) { ui.tradePicked = true; render(); } return; }
+      ui.tradePicked = true;
       if (planEdited()) { ui.pendingPick = id; render(); return; }
       ui.tradePick = id; ui.motion = ''; render();
     },
     'plan-replace': () => { const id = ui.pendingPick; ui.pendingPick = ''; state.tradeBuild.edited = false; state.tradeBuild.from = ''; ui.tradePick = id || ui.tradePick; save(); render(); },
+    'plan-dock': () => { ui.planDockOpen = !ui.planDockOpen; render(); },
     'forsale-toggle': () => { ui.forSaleOpen = !ui.forSaleOpen; render(); },
     'plan-keep': () => { ui.pendingPick = ''; render(); },
 
