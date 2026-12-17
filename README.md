@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/banner.png" alt="Citizen-Ship. Rights: none. Valid until: 30k." width="720"></p>
+<p align="center"><img src="assets/banner.png" alt="Citizen-Ship. Rights: none. Valid until: 30k. Citizenship pending since 2012." width="720"></p>
 
 # Citizen Ship
 
