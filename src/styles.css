@@ -959,13 +959,14 @@ input[type="number"] { appearance: textfield; }
 @media (min-width: 1800px) { .bento > .trade-runs-tile { grid-column: 1 / -1; } }
 /* Open, with room: fields and stops on the left, the map on the right. */
 @media (min-width: 1200px) {
-  .trade-pick.dock:not(.slim) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 40%); column-gap: 28px; align-items: start; align-content: start; }
+  .trade-pick.dock:not(.slim) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 28px; align-items: start; align-content: start; }
   .trade-pick.dock:not(.slim) > .dock-row { grid-column: 1 / -1; grid-row: 1; }
   .trade-pick.dock:not(.slim) > * { grid-column: 1; }
   .trade-pick.dock:not(.slim) > .trade-detail { display: contents; }
   .trade-pick.dock:not(.slim) .trade-steps { grid-column: 1; }
-  .trade-pick.dock:not(.slim) .trade-map { grid-column: 2; grid-row: 2 / span 8; }
-  .trade-pick.dock:not(.slim) .trade-map svg { max-height: calc(80vh - 130px); }
+  /* The map box is the map's own shape, as tall as the panel allows; the fields take the rest. */
+  .trade-pick.dock:not(.slim) .trade-map { grid-column: 2; grid-row: 2 / span 8; width: min(36vw, calc((80vh - 150px) * 1.13)); }
+  .trade-pick.dock:not(.slim) .trade-map svg { width: 100%; height: auto; max-height: none; }
 }
 @media (max-width: 820px) { .trade-pick.dock.slim .dock-stats { display: none; } }
 /* System buttons: on is a soft grey fill with a full-strength outline, not a solid block. */

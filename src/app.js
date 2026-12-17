@@ -2348,7 +2348,7 @@
     if (fromID && fromID !== first.id) { const loc = state.locations.find((l) => l.id === fromID); stops.push({ label: 'Start', name: loc ? loc.name : '', loc, key: fromID }); }
     stops.push({ label: '1', name: first.name, loc: first, key: first.id, pick: true });
     item.hops.forEach((h, i) => stops.push({ label: String(i + 2), name: h.sell.loc.name, loc: h.sell.loc, key: h.sell.loc.id + '#' + i, drop: true, pick: i < item.hops.length - 1 }));
-    const maps = routeMap.routeMaps(stops, state.locations, allJumps(), { width: 640, height: 460, numbersOnly: true, scenery: true });
+    const maps = routeMap.routeMaps(stops, state.locations, allJumps(), { width: 520, height: 460, numbersOnly: true, scenery: true });
     if (!maps.svg.length) return '<div class="warn">These places have no map position.</div>';
     const routeKey = 'trade>' + stops.map((x) => x.key).join('>');
     if (!ui.mapPick || ui.mapPick.key !== routeKey) ui.mapPick = { key: routeKey, focus: null, index: 0 };
