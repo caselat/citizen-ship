@@ -75,6 +75,7 @@
     hereFrom: '', // 'log' when "where I am" was last set from the game log, 'you' when you chose it
     ground: 'light', // 'light' | 'dark'
     debug: false, // debug mode: keeps every read and its screenshot, and shows the Debug report button
+    tradeFolded: {}, // Trade sections twirled shut, by key. Commodities starts shut.
     tradeHiddenCols: [], // Trade table columns hidden with a right-click, by heading
     tradeCommSort: 'gap', // commodities list: 'gap' | 'name'
     keepGameFocus: false, // clicks on the app leave the game focused (sound keeps playing); typing into the app is off
@@ -2734,11 +2735,16 @@
       '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
   }
 
+  // Trade sections twirl shut from their heading. Kept between visits.
+  const tradeShut = (key) => { const f = state.tradeFolded || {}; return key === 'comm' ? f.comm !== false : !!f[key]; };
+  const foldHead = (key, title, extra) => '<div class="row sec-head' + (tradeShut(key) ? ' shut' : '') + '"><h2 class="twirl" data-action="trade-fold" data-id="' + key + '"><i>' + (tradeShut(key) ? '▸' : '▾') + '</i>' + title + '</h2>' + (extra ? '<span class="muted small push">' + extra + '</span>' : '') + '</div>';
+
   function tradeLogTile() {
     const log = state.tradeLog || [];
     if (!log.length) return '';
     const total = log.reduce((sum, r) => sum + (r.made || 0), 0);
-    return '<div class="tile full"><div class="row"><h2>Trade log</h2><span class="muted small push">+' + fmt(total) + ' aUEC over ' + plural(log.length, 'run') + '</span></div>' +
+    if (tradeShut('log')) return '<div class="tile full">' + foldHead('log', 'Trade log', '+' + fmt(total) + ' aUEC over ' + plural(log.length, 'run')) + '</div>';
+    return '<div class="tile full">' + foldHead('log', 'Trade log', '+' + fmt(total) + ' aUEC over ' + plural(log.length, 'run')) +
       '<table class="sheet trade-runs"><colgroup><col style="width:14%"><col style="width:50%"><col class="c-n"><col class="c-n"><col class="c-n"></colgroup><thead><tr><th>When</th><th>Route</th><th class="num">Made</th><th class="num">Expected</th><th class="num">Took</th></tr></thead><tbody>' +
       log.slice(0, 8).map((r) => '<tr><td>' + esc(new Date(r.endedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</td><td>' +
         esc(r.route.map((name, i) => (i ? (r.goods[i - 1] ? ' (' + r.goods[i - 1] + ') → ' : ' → ') : '') + name).join('')) + (r.ended ? ' <span class="muted small">ended early</span>' : '') + '</td>' +
@@ -2925,14 +2931,14 @@
             '<td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
-    const overviewHTML = '<div class="tile full"><details class="fold comm"' + (ui.tradeCommOpen ? ' open' : '') + ' data-fold="tradeCommOpen"><summary>Commodities</summary>' + (ui.tradeCommOpen ? commRows() : '') + '</details></div>';
+    const overviewHTML = '<div class="tile full">' + foldHead('comm', 'Commodities', '') + (tradeShut('comm') ? '' : commRows()) + '</div>';
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
     const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
     return '<div class="bento">' + controls + tradeRunTile() + shipNote +
-      '<div class="tile full trade-runs-tile">' + head(runEndID() ? 'Next from ' + esc(placeName(runEndID())) : 'Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + runsHTML +
-      (stacksHTML ? head('Fill the hold', '') + stacksHTML : '') +
-      head('Chains', '') + chainsHTML + '</div>' +
+      '<div class="tile full trade-runs-tile">' + foldHead('runs', runEndID() ? 'Next from ' + esc(placeName(runEndID())) : 'Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + (tradeShut('runs') ? '' : runsHTML) +
+      (stacksHTML ? foldHead('stacks', 'Fill the hold', '') + (tradeShut('stacks') ? '' : stacksHTML) : '') +
+      foldHead('chains', 'Chains', '') + (tradeShut('chains') ? '' : chainsHTML) + '</div>' +
       detail + tradeLogTile() + overviewHTML + '</div>';
   }
 
@@ -3638,6 +3644,7 @@
       save(); render();
     },
     'trade-scope': (id) => { state.tradeScope = ['here', 'anywhere'].includes(id) ? id : 'near'; save(); render(); },
+    'trade-fold': (key) => { const f = Object.assign({}, state.tradeFolded); f[key] = !tradeShut(key); state.tradeFolded = f; save(); render(); },
     'comm-sort': (id) => { state.tradeCommSort = id === 'name' ? 'name' : 'gap'; save(); render(); },
     'col-toggle': (name) => { const h = new Set(state.tradeHiddenCols || []); if (h.has(name)) h.delete(name); else h.add(name); state.tradeHiddenCols = [...h]; save(); render(); },
     // Picking another row replaces the plan, after asking if you have changed it.
@@ -4020,7 +4027,6 @@
   document.addEventListener('toggle', (event) => {
     const key = event.target && event.target.dataset && event.target.dataset.fold;
     if (key) { ui[key] = event.target.open; if (event.target.open) event.target.classList.add('enter'); }
-    if (key === 'tradeCommOpen') render(); // the list is only built while open
   }, true);
 
   document.addEventListener('input', (event) => {

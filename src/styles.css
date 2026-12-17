@@ -923,7 +923,6 @@ input[type="number"] { appearance: textfield; }
 @media (max-width: 560px) { .desktop-pop .dl-pair { grid-template-columns: 1fr; } }
 .desktop-pop a.btn { color: var(--ink); text-decoration: none; }
 /* Commodities list: folded, each line twirls down to three buys and three sells. */
-details.comm > summary { font-size: inherit; color: inherit; font-weight: 600; padding: 0; }
 .comm-find { display: block; width: 260px; max-width: 100%; margin: 12px 0 8px; }
 .comm-table th.sortable { cursor: pointer; }
 .comm-table .sort-on { opacity: .6; }
@@ -938,3 +937,7 @@ details.comm > summary { font-size: inherit; color: inherit; font-weight: 600; p
 #col-menu button:hover { background: rgba(127, 127, 127, .2); }
 #col-menu button i { width: 14px; font-style: normal; }
 #col-menu hr { border: 0; border-top: 1px solid var(--rule); margin: 4px 0; }
+.sec-head h2.twirl { cursor: pointer; user-select: none; }
+.sec-head h2.twirl i { display: inline-block; width: 1.1em; font-style: normal; font-size: .8em; opacity: .6; }
+.trade-runs-tile .sec-head.shut { margin-bottom: 10px; }
+.trade-runs-tile .sec-head.shut:last-child { margin-bottom: 0; }
