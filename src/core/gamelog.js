@@ -97,6 +97,7 @@
 
   // The station in low orbit over each planet. These are the stations' in-game names.
   const ORBIT_STATIONS = { HUR: 'Everus Harbor', CRU: 'Seraphim Station', ARC: 'Baijini Point', MIC: 'Port Tressler' };
+  const PYRO_ORBIT = { 3: 'Orbituary', 6: 'Ruin Station' };
   const SYSTEM_WORD = /^(Stanton|Nyx|Pyro)/;
 
   // A location code from the log to words the location list can be searched with.
@@ -110,6 +111,9 @@
     let m;
     if ((m = /^RR_(HUR|CRU|ARC|MIC)_(L\d)$/.exec(raw))) return { text: m[1] + '-' + m[2], system: 'Stanton' };
     if ((m = /^RR_(HUR|CRU|ARC|MIC)_LEO$/.exec(raw))) return { text: ORBIT_STATIONS[m[1]], system: 'Stanton' };
+    // Pyro rest stops: "RR_P6_LEO" orbits the sixth planet, "RR_P6_L4" is the station at its L4 point.
+    if ((m = /^RR_P(\d)_LEO$/.exec(raw)) && PYRO_ORBIT[m[1]]) return { text: PYRO_ORBIT[m[1]], system: 'Pyro' };
+    if ((m = /^RR_P(\d)_(L\d)$/.exec(raw))) return { text: 'PYR' + m[1] + ' ' + m[2], system: 'Pyro', near: true };
     if ((m = /^RR_JP_(Stanton|Nyx|Pyro)([A-Za-z]+)$/.exec(raw))) return { text: m[2] + ' Gateway', system: m[1] };
     // A trailing number ("_013") only counts copies, so it is dropped.
     const parts = raw.split('_').filter((part, i, all) => !(i === all.length - 1 && /^\d+$/.test(part)));
@@ -252,6 +256,18 @@
     if (!words) return null;
     const named = pool.filter((l) => l && l.name);
     const exact = named.filter((l) => locationsApi.tokens(l.name).join(' ') === words);
+    // A Lagrange point in the code means the station parked at it: the closest one, if it is close.
+    if (place.near) {
+      const point = exact[0];
+      if (!point) return null;
+      let best = null, bestD = 2e8;
+      for (const l of named) {
+        if (!/manmade/i.test(String(l.type || ''))) continue;
+        const d = Math.hypot(l.x - point.x, l.y - point.y, l.z - point.z);
+        if (d < bestD) { best = l; bestD = d; }
+      }
+      return best;
+    }
     if (exact.length === 1) return exact[0];
     if (exact.length > 1) return null;
     const starts = named.filter((l) => (locationsApi.tokens(l.name).join(' ') + ' ').startsWith(words + ' '));

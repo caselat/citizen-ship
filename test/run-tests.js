@@ -2227,4 +2227,32 @@ test('Game.log: a Pyro cargo hauling contract counts as delivery work, with or w
   assert.strictEqual(gl.isDeliveryJob({ contract, generator: 'RedWind_Hauling' }), true);
 });
 
+test('commodities list keeps the three cheapest buys and three best sells, one per place', () => {
+  const tr = require('../src/core/trade.js');
+  const L = (id) => ({ id, name: id });
+  const offers = new Map([['q', { name: 'Quartz',
+    buys: [{ loc: L('a'), price: 5 }, { loc: L('b'), price: 3 }, { loc: L('b'), price: 4 }, { loc: L('c'), price: 9 }, { loc: L('d'), price: 7 }],
+    sells: [{ loc: L('x'), price: 10 }, { loc: L('y'), price: 14 }, { loc: L('z'), price: 12 }, { loc: L('w'), price: 11 }] }]]);
+  const o = tr.overview(offers)[0];
+  assert.deepStrictEqual(o.buys.map((e) => e.loc.id + e.price), ['b3', 'a5', 'd7']);
+  assert.deepStrictEqual(o.sells.map((e) => e.loc.id + e.price), ['y14', 'z12', 'w11']);
+  assert.strictEqual(o.margin, 11);
+});
+
+test('Pyro rest stops in the log: orbit stations by planet number, L points by the station parked there', () => {
+  const gl = require('../src/core/gamelog.js');
+  const locs = require('../src/core/locations.js');
+  const list = [
+    { id: 'ruin', name: 'Ruin Station', type: 'Manmade', system: 'pyro', x: 0, y: 0, z: 0 },
+    { id: 'l4', name: 'PYR6 L4', type: 'Asteroid', system: 'pyro', x: 5e10, y: 0, z: 0 },
+    { id: 'dd', name: 'Dudley & Daughters', type: 'Manmade_VisibleOnInteraction', system: 'pyro', x: 5e10 + 3e7, y: 0, z: 0 },
+    { id: 'l1', name: 'PYR6 L1', type: 'Asteroid', system: 'pyro', x: 3e9, y: 0, z: 0 },
+  ];
+  const at = (code) => { const m = gl.matchPlace(gl.placeFromCode(code), list, locs); return m ? m.id : null; };
+  assert.strictEqual(at('RR_P6_LEO'), 'ruin');
+  assert.strictEqual(at('RR_P6_L4'), 'dd');
+  assert.strictEqual(at('RR_P6_L1'), null); // no station there
+  assert.strictEqual(at('RR_P6_L2'), null); // point not in the list
+});
+
 console.log('\n' + passed + ' passed');

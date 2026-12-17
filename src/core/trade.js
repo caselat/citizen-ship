@@ -202,11 +202,17 @@
   // The commodities list: for each, the cheapest place to buy and the best place to sell.
   // near(locID) -> minutes from you, or null; used to prefer a near buy when prices tie.
   function overview(offersByCommodity) {
+    // One line per place, best price first.
+    const top = (list, better) => {
+      const seen = new Set();
+      return list.slice().sort(better).filter((e) => (seen.has(e.loc.id) ? false : seen.add(e.loc.id))).slice(0, 3);
+    };
     const rows = [];
     for (const c of offersByCommodity.values()) {
-      const buy = c.buys.slice().sort((a, b) => a.price - b.price)[0] || null;
-      const sell = c.sells.slice().sort((a, b) => b.price - a.price)[0] || null;
-      rows.push({ commodity: c.name, buy, sell, margin: buy && sell ? sell.price - buy.price : null });
+      const buys = top(c.buys, (a, b) => a.price - b.price);
+      const sells = top(c.sells, (a, b) => b.price - a.price);
+      const buy = buys[0] || null, sell = sells[0] || null;
+      rows.push({ commodity: c.name, buy, sell, buys, sells, margin: buy && sell ? sell.price - buy.price : null });
     }
     rows.sort((a, b) => (b.margin == null ? -Infinity : b.margin) - (a.margin == null ? -Infinity : a.margin) || a.commodity.localeCompare(b.commodity));
     return rows;

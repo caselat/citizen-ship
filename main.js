@@ -1,6 +1,6 @@
 // Main process: owns the window, files, network and text recognition.
 // The interface lives in src/ and talks to this file through preload.js.
-const { app, BrowserWindow, ipcMain, clipboard, dialog, nativeImage, desktopCapturer, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, dialog, nativeImage, desktopCapturer, screen, Tray, Menu } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -108,6 +108,36 @@ ipcMain.handle('window:focusable', (_event, focusable) => {
   win.setFocusable(!!focusable);
   if (focusable) win.focus(); // pressed into a text box: take the keyboard now
 });
+
+// Tray icon by the clock: a way back to the window that always works, even while
+// "Keep game focused" stops the window being clicked into or shown on the taskbar.
+let tray = null;
+let trayFocusOn = false;
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.moveTop();
+}
+function trayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Show Citizen Ship', click: showWindow },
+    { label: 'Keep game focused', type: 'checkbox', checked: trayFocusOn, click: () => { if (win && !win.isDestroyed()) win.webContents.send('tray:toggle-focus'); } },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
+  ]));
+}
+function createTray() {
+  if (SELFTEST_DIR || tray) return;
+  try {
+    tray = new Tray(path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'));
+    tray.setToolTip('Citizen Ship');
+    tray.on('click', showWindow);
+    trayMenu();
+  } catch (_) { tray = null; /* no tray on this system: the app works without it */ }
+}
+ipcMain.handle('tray:focus', (_event, on) => { trayFocusOn = !!on; trayMenu(); });
 
 // The window buttons follow the app's light or dark ground.
 ipcMain.handle('window:ground', (_event, dark) => {
@@ -474,6 +504,7 @@ app.whenReady().then(() => {
     if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
   }
   createWindow();
+  createTray();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

@@ -75,6 +75,9 @@
     hereFrom: '', // 'log' when "where I am" was last set from the game log, 'you' when you chose it
     ground: 'light', // 'light' | 'dark'
     debug: false, // debug mode: keeps every read and its screenshot, and shows the Debug report button
+    tradeFolded: {}, // Trade sections twirled shut, by key. Commodities starts shut.
+    tradeHiddenCols: [], // Trade table columns hidden with a right-click, by heading
+    tradeCommSort: 'gap', // commodities list: 'gap' | 'name'
     keepGameFocus: false, // clicks on the app leave the game focused (sound keeps playing); typing into the app is off
     size: 'normal', // 'normal' | 'big': big zooms the whole app, for a small touch screen like a Xeneon Edge
     colours: {}, // your own colours, by what they mean: { money: '#f7b41b', ... }. Empty means the built-in palette.
@@ -2067,7 +2070,7 @@
     document.documentElement.dataset.ground = state.ground === 'dark' ? 'dark' : 'light';
     if (window.hc && window.hc.setGround) window.hc.setGround(state.ground === 'dark');
     if (window.hc && window.hc.setZoom) window.hc.setZoom(state.size === 'big' ? 1.35 : 1);
-    if (window.hc && window.hc.setFocusable && ui.focusApplied !== !!state.keepGameFocus) { ui.focusApplied = !!state.keepGameFocus; window.hc.setFocusable(!state.keepGameFocus); }
+    if (window.hc && window.hc.setFocusable && ui.focusApplied !== !!state.keepGameFocus) { ui.focusApplied = !!state.keepGameFocus; window.hc.setFocusable(!state.keepGameFocus); if (window.hc.reportGameFocus) window.hc.reportGameFocus(!!state.keepGameFocus); }
     if (window.hc && window.hc.setDebug && ui.debugApplied !== !!state.debug) { ui.debugApplied = !!state.debug; window.hc.setDebug(state.debug); }
     ui.debugAvailable = !!state.debug;
     applyColours(state.colours);
@@ -2345,7 +2348,7 @@
     if (fromID && fromID !== first.id) { const loc = state.locations.find((l) => l.id === fromID); stops.push({ label: 'Start', name: loc ? loc.name : '', loc, key: fromID }); }
     stops.push({ label: '1', name: first.name, loc: first, key: first.id, pick: true });
     item.hops.forEach((h, i) => stops.push({ label: String(i + 2), name: h.sell.loc.name, loc: h.sell.loc, key: h.sell.loc.id + '#' + i, drop: true, pick: i < item.hops.length - 1 }));
-    const maps = routeMap.routeMaps(stops, state.locations, allJumps(), { width: 640, height: 460, numbersOnly: true, scenery: true });
+    const maps = routeMap.routeMaps(stops, state.locations, allJumps(), { width: 520, height: 460, numbersOnly: true, scenery: true });
     if (!maps.svg.length) return '<div class="warn">These places have no map position.</div>';
     const routeKey = 'trade>' + stops.map((x) => x.key).join('>');
     if (!ui.mapPick || ui.mapPick.key !== routeKey) ui.mapPick = { key: routeKey, focus: null, index: 0 };
@@ -2732,11 +2735,16 @@
       '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
   }
 
+  // Trade sections twirl shut from their heading. Kept between visits.
+  const tradeShut = (key) => { const f = state.tradeFolded || {}; return key === 'comm' ? f.comm !== false : !!f[key]; };
+  const foldHead = (key, title, extra) => '<div class="row sec-head' + (tradeShut(key) ? ' shut' : '') + '"><h2 class="twirl" data-action="trade-fold" data-id="' + key + '"><i>' + (tradeShut(key) ? '▸' : '▾') + '</i>' + title + '</h2>' + (extra ? '<span class="muted small push">' + extra + '</span>' : '') + '</div>';
+
   function tradeLogTile() {
     const log = state.tradeLog || [];
     if (!log.length) return '';
     const total = log.reduce((sum, r) => sum + (r.made || 0), 0);
-    return '<div class="tile full"><div class="row"><h2>Trade log</h2><span class="muted small push">+' + fmt(total) + ' aUEC over ' + plural(log.length, 'run') + '</span></div>' +
+    if (tradeShut('log')) return '<div class="tile full">' + foldHead('log', 'Trade log', '+' + fmt(total) + ' aUEC over ' + plural(log.length, 'run')) + '</div>';
+    return '<div class="tile full">' + foldHead('log', 'Trade log', '+' + fmt(total) + ' aUEC over ' + plural(log.length, 'run')) +
       '<table class="sheet trade-runs"><colgroup><col style="width:14%"><col style="width:50%"><col class="c-n"><col class="c-n"><col class="c-n"></colgroup><thead><tr><th>When</th><th>Route</th><th class="num">Made</th><th class="num">Expected</th><th class="num">Took</th></tr></thead><tbody>' +
       log.slice(0, 8).map((r) => '<tr><td>' + esc(new Date(r.endedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })) + '</td><td>' +
         esc(r.route.map((name, i) => (i ? (r.goods[i - 1] ? ' (' + r.goods[i - 1] + ') → ' : ' → ') : '') + name).join('')) + (r.ended ? ' <span class="muted small">ended early</span>' : '') + '</td>' +
@@ -2832,8 +2840,14 @@
     const L = (id) => state.locations.find((x) => x.id === id) || { id, name: '' };
     const mapItem = r.order.length > 1 ? { hops: r.order.slice(1).map((id, k) => ({ buy: { loc: L(r.order[k]) }, sell: { loc: L(id) } })) } : null;
     const forSale = forSaleTile(planStartID());
-    return '<div class="tile ink full trade-pick builder">' + forSale + '<div class="row"><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
-      (lines.length ? '<span class="muted small push"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
+    const shown = ui.tradePicked || planEdited() || ui.pendingPick;
+    const names = r.order.map((id) => placeName(id)).filter(Boolean);
+    const goods = [...new Set(lines.map((l) => l.commodity).filter(Boolean))];
+    const dockSum = (goods.length ? esc(goods.join(', ')) + ' · ' : '') + esc(names.join(' → '));
+    const blink = ui.dockBlink && shown ? ' blink' : ''; ui.dockBlink = false;
+    return '<div class="tile ink full trade-pick builder dock' + (ui.planDockOpen ? '' : ' slim') + (shown ? '' : ' unpicked') + blink + '">' + forSale + '<div class="row dock-row"><button class="btn quiet small plan-twirl" data-action="plan-dock" title="' + (ui.planDockOpen ? 'Hide' : 'Show the plan') + '">' + (ui.planDockOpen ? '▾' : '▸') + '</button><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
+      '<span class="dock-sum" data-action="plan-dock">' + dockSum + '</span>' +
+      (lines.length ? '<span class="muted small push dock-stats"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
       '<button class="btn add-cta" data-action="build-start"' + (ready ? '' : ' disabled') + '>+ Add</button></div>' + confirm +
       (lines.length ? '<table class="sheet build-table"><thead><tr><th>Commodity</th><th>Buy at</th><th class="num">SCU</th><th class="num">Buy</th><th>Sell at</th><th class="num">Sell</th><th class="num">Profit</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' + placeList : '') +
       
@@ -2865,7 +2879,7 @@
         '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '"' + (useHere ? ' title="From the game. Type a place to change it."' : '') + '>' + fromList + '</div></div>' +
       '<label class="field"><span class="muted small">Runs starting</span><select data-bind="tradeScope">' + [['here', 'Here'], ['near', 'Near me'], ['anywhere', 'Anywhere']].map(([v, t]) => '<option value="' + v + '"' + ((state.tradeScope || 'near') === v ? ' selected' : '') + '>' + t + '</option>').join('') + '</select></label>' +
       '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
-        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') + '</div></div>' +
+        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle sys' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') + '</div></div>' +
       // A ship that cannot land with cargo trades only at loading docks, so there is no choice to make.
       (ship && shipExternalOnly(ship)
         ? '<div class="field"><span class="muted small">Stops</span><span class="fixed-stops">Loading docks only</span></div>'
@@ -2906,19 +2920,31 @@
         '</tbody></table>'
       : '<div class="muted small">No chain beats a single run with these settings.</div>';
     const detail = planPanel(res, pick, now);
-    const list = res.overview.filter((o) => o.buy || o.sell).slice(0, ui.tradeAll ? 400 : 25);
-    const overviewHTML = '<div class="tile full"><div class="row"><h2>Commodities</h2><span class="muted small push">Cheapest buy and best sell in the systems ticked, biggest gap first</span></div>' +
-      '<table class="sheet trade-runs"><colgroup><col class="c-what"><col class="c-at2"><col class="c-at2"><col class="c-n"></colgroup><thead><tr><th>Commodity</th><th>Cheapest to buy</th><th>Best place to sell</th><th class="num">Gap per SCU</th></tr></thead><tbody>' +
-      list.map((o) => '<tr><td>' + esc(o.commodity) + '</td><td>' + (o.buy ? tradePlace(o.buy.loc) + price(o.buy) : '<span class="muted">not sold</span>') + '</td><td>' + (o.sell ? tradePlace(o.sell.loc) + price(o.sell) : '<span class="muted">not bought</span>') + '</td><td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>').join('') +
-      '</tbody></table>' + (res.overview.length > 25 && !ui.tradeAll ? '<button class="btn small-btn" data-action="trade-all">Show all ' + res.overview.length + '</button>' : '') +
-      '<p class="muted small">' + fmt(res.placed) + ' of ' + fmt(res.terminals) + ' UEX terminals matched to places on the map. Prices older than a week are left out.</p></div>';
+    // Commodities: folded. Each line twirls down to its three cheapest buys and three best sells.
+    const commRows = () => {
+      const find = (ui.tradeFind || '').trim().toLowerCase();
+      const byName = state.tradeCommSort === 'name';
+      const list = res.overview.filter((o) => o.buy || o.sell);
+      if (byName) list.sort((x, y) => x.commodity.localeCompare(y.commodity));
+      const places = (arr, none) => (arr.length ? arr.map((e) => '<div>' + tradePlace(e.loc) + price(e) + '</div>').join('') : '<span class="muted">' + none + '</span>');
+      const sortTh = (id, label, cls) => '<th class="sortable' + (cls ? ' ' + cls : '') + '" data-col="' + label + '" data-action="comm-sort" data-id="' + id + '">' + label + ((state.tradeCommSort === 'name') === (id === 'name') ? ' <span class="sort-on">↓</span>' : '') + '</th>';
+      return '<input class="comm-find" type="search" placeholder="Find a commodity" data-comm-find value="' + esc(ui.tradeFind || '') + '">' +
+        '<table class="sheet trade-runs comm-table"><colgroup><col class="c-what"><col class="c-at2"><col class="c-at2"><col class="c-n"></colgroup><thead><tr>' + sortTh('name', 'Commodity') + '<th>Cheapest to buy</th><th>Best place to sell</th>' + sortTh('gap', 'Gap per SCU', 'num') + '</tr></thead><tbody>' +
+        list.map((o) => { const key = 'comm:' + o.commodity, open = ui.open.has(key), hide = find && !o.commodity.toLowerCase().includes(find) ? ' style="display:none"' : '';
+          return '<tr class="comm-row' + (open ? ' open' : '') + '" data-name="' + esc(o.commodity.toLowerCase()) + '" data-action="toggle" data-id="' + esc(key) + '"' + hide + '><td><i class="tw"></i>' + esc(o.commodity) + '</td>' +
+            (open ? '<td class="tall">' + places(o.buys, 'not sold') + '</td><td class="tall">' + places(o.sells, 'not bought') + '</td>'
+              : '<td>' + (o.buy ? tradePlace(o.buy.loc) + price(o.buy) : '<span class="muted">not sold</span>') + '</td><td>' + (o.sell ? tradePlace(o.sell.loc) + price(o.sell) : '<span class="muted">not bought</span>') + '</td>') +
+            '<td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>'; }).join('') +
+        '</tbody></table>';
+    };
+    const overviewHTML = '<div class="tile full">' + foldHead('comm', 'Commodities', '') + (tradeShut('comm') ? '' : commRows()) + '</div>';
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
     const shipText = ship ? esc(ship.name) + ', ' + fmt(ship.cargoCapacity) + ' SCU' + (ship.maxContainerSCU ? ', boxes up to ' + ship.maxContainerSCU + ' SCU' : '') : '';
     return '<div class="bento">' + controls + tradeRunTile() + shipNote +
-      '<div class="tile full trade-runs-tile">' + head(runEndID() ? 'Next from ' + esc(placeName(runEndID())) : 'Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + runsHTML +
-      (stacksHTML ? head('Fill the hold', '') + stacksHTML : '') +
-      head('Chains', '') + chainsHTML + '</div>' +
+      '<div class="tile full trade-runs-tile">' + foldHead('runs', runEndID() ? 'Next from ' + esc(placeName(runEndID())) : 'Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + (tradeShut('runs') ? '' : runsHTML) +
+      (stacksHTML ? foldHead('stacks', 'Fill the hold', '') + (tradeShut('stacks') ? '' : stacksHTML) : '') +
+      foldHead('chains', 'Chains', '') + (tradeShut('chains') ? '' : chainsHTML) + '</div>' +
       detail + tradeLogTile() + overviewHTML + '</div>';
   }
 
@@ -3000,8 +3026,56 @@
     }
     view.dataset.scene = scene;
     ui.motion = '';
+    applyHiddenCols();
+    dockAway();
     showStatus();
   }
+
+  // Trade tables: number columns can be hidden with a right-click on a heading. Hidden by heading, in every Trade table.
+  const colKey = (th) => (th.dataset.col || th.textContent).trim();
+  function applyHiddenCols() {
+    const hidden = new Set(state.tradeHiddenCols || []);
+    if (!hidden.size) return;
+    document.querySelectorAll('#view table.trade-runs').forEach((table) => {
+      const ths = [...table.querySelectorAll('thead th')];
+      const idx = ths.map((th, i) => (th.classList.contains('num') && hidden.has(colKey(th)) ? i : -1)).filter((i) => i >= 0);
+      if (!idx.length) return;
+      const cols = table.querySelectorAll('colgroup col');
+      idx.forEach((i) => { ths[i].style.display = 'none'; if (cols[i]) cols[i].style.display = 'none'; });
+      table.querySelectorAll('tbody tr').forEach((tr) => { if (tr.children.length === ths.length) idx.forEach((i) => { tr.children[i].style.display = 'none'; }); });
+    });
+  }
+  // The plan bar steps aside once you scroll down to Commodities.
+  function dockAway() {
+    const dock = document.querySelector('.trade-pick.dock');
+    const comm = document.querySelector('[data-action="trade-fold"][data-id="comm"]');
+    if (!dock) return;
+    dock.classList.toggle('away', !!comm && window.scrollY > 0 && comm.getBoundingClientRect().top < window.innerHeight - 24);
+  }
+  window.addEventListener('scroll', dockAway, { passive: true });
+  function closeColMenu() { const m = document.getElementById('col-menu'); if (m) m.remove(); }
+  function openColMenu(th, x, y) {
+    closeColMenu();
+    const table = th.closest('table.trade-runs');
+    const names = [...new Set([...table.querySelectorAll('thead th.num')].map(colKey).filter(Boolean))];
+    if (!names.length) return;
+    const hidden = new Set(state.tradeHiddenCols || []);
+    const own = th.classList.contains('num') ? colKey(th) : '';
+    const m = document.createElement('div');
+    m.id = 'col-menu';
+    m.innerHTML = (own ? '<button data-action="col-toggle" data-id="' + esc(own) + '">Hide ' + esc(own) + '</button><hr>' : '') +
+      names.map((n) => '<button data-action="col-toggle" data-id="' + esc(n) + '"><i>' + (hidden.has(n) ? '' : '✓') + '</i>' + esc(n) + '</button>').join('');
+    document.body.appendChild(m);
+    m.style.left = Math.max(4, Math.min(x, window.innerWidth - m.offsetWidth - 4)) + 'px';
+    m.style.top = Math.max(4, Math.min(y, window.innerHeight - m.offsetHeight - 4)) + 'px';
+  }
+  document.addEventListener('contextmenu', (event) => {
+    const th = event.target.closest && event.target.closest('table.trade-runs thead th');
+    if (!th) return closeColMenu();
+    event.preventDefault();
+    openColMenu(th, event.clientX, event.clientY);
+  });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeColMenu(); });
 
   // ---- Contract draft dialog ---------------------------------------------------
 
@@ -3545,7 +3619,7 @@
         cur.extras = (cur.extras || []).concat((run.extras || []).map((x, k) => Object.assign(x, { id: xid + k, from: x.from + n })));
         cur.profit += run.profit; cur.minutes = (cur.minutes || 0) + (run.minutes || 0);
       } else state.tradeRun = run;
-      state.tradeBuild = { lines: [], edited: false, from: '' }; ui.tradePick = '';
+      state.tradeBuild = { lines: [], edited: false, from: '' }; ui.tradePick = ''; ui.tradePicked = false; ui.planDockOpen = false;
       if (skipped) setStatus(plural(skipped, 'line') + ' left out: bought at a place the route never reaches.');
       save(); window.scrollTo(0, 0); render();
     },
@@ -3585,14 +3659,19 @@
       save(); render();
     },
     'trade-scope': (id) => { state.tradeScope = ['here', 'anywhere'].includes(id) ? id : 'near'; save(); render(); },
-    'trade-all': () => { ui.tradeAll = true; render(); },
+    'trade-fold': (key) => { const f = Object.assign({}, state.tradeFolded); f[key] = !tradeShut(key); state.tradeFolded = f; save(); render(); },
+    'comm-sort': (id) => { state.tradeCommSort = id === 'name' ? 'name' : 'gap'; save(); render(); },
+    'col-toggle': (name) => { const h = new Set(state.tradeHiddenCols || []); if (h.has(name)) h.delete(name); else h.add(name); state.tradeHiddenCols = [...h]; save(); render(); },
     // Picking another row replaces the plan, after asking if you have changed it.
     'trade-pick': (id) => {
-      if (id === ui.tradePick) return;
+      // A narrow window keeps the plan in a bar at the bottom, shown once a run is picked.
+      if (id === ui.tradePick) { if (!ui.tradePicked) { ui.tradePicked = true; ui.dockBlink = true; render(); } return; }
+      ui.tradePicked = true; ui.dockBlink = true;
       if (planEdited()) { ui.pendingPick = id; render(); return; }
       ui.tradePick = id; ui.motion = ''; render();
     },
     'plan-replace': () => { const id = ui.pendingPick; ui.pendingPick = ''; state.tradeBuild.edited = false; state.tradeBuild.from = ''; ui.tradePick = id || ui.tradePick; save(); render(); },
+    'plan-dock': () => { ui.planDockOpen = !ui.planDockOpen; render(); },
     'forsale-toggle': () => { ui.forSaleOpen = !ui.forSaleOpen; render(); },
     'plan-keep': () => { ui.pendingPick = ''; render(); },
 
@@ -3793,6 +3872,7 @@
   document.addEventListener('click', (event) => {
     const target = event.target.closest('[data-action]');
     if (target && actions[target.dataset.action]) actions[target.dataset.action](target.dataset.id);
+    closeColMenu();
   });
 
   // Dragging in the colour picker previews the colour live. Letting go saves it.
@@ -3803,6 +3883,13 @@
     }
   });
   document.addEventListener('input', (event) => {
+    // Find a commodity: rows are hidden in place, so the box keeps the keyboard.
+    if (event.target.dataset && event.target.dataset.commFind != null) {
+      ui.tradeFind = event.target.value;
+      const find = ui.tradeFind.trim().toLowerCase();
+      document.querySelectorAll('.comm-table tr.comm-row').forEach((tr) => { tr.style.display = find && !tr.dataset.name.includes(find) ? 'none' : ''; });
+      return;
+    }
     const el = event.target;
     if (el.dataset && el.dataset.colour && isHex(el.value)) applyColours(Object.assign({}, state.colours, { [el.dataset.colour]: el.value }));
   });
@@ -4301,6 +4388,7 @@
     if (api.appVersion) api.appVersion().then((version) => { $('header .role').textContent = version ? 'v' + version : ''; }).catch(() => {});
     if (api.onGameLog) {
       api.onGameLog(onGameLog);
+      if (api.onTrayFocusToggle) api.onTrayFocusToggle(() => { state.keepGameFocus = !state.keepGameFocus; save(); render(); });
       startGameLog().then(() => { if (ui.tab === 'settings') render(); });
       keepFeed();
       setInterval(keepFeed, 20000);
