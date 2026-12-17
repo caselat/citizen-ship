@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.png" alt="Citizen-Ship. Rights: none. Valid until: 30k." width="720"></p>
+
 # Citizen Ship
 
 A Star Citizen companion for hauling, trading and loadouts.
