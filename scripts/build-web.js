@@ -68,6 +68,9 @@ async function main() {
   write('styles.css', css);
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   write('data/version.json', { version: pkg.version, builtAt: new Date().toISOString() });
+  // Every script and the stylesheet carry the version, so a browser never mixes a new file with an old saved one.
+  const page = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8').replace(/(<script src="|<link rel="stylesheet" href=")([^"?]+)"/g, '$1$2?v=' + pkg.version + '"');
+  fs.writeFileSync(path.join(OUT, 'index.html'), page);
 
   const ok = (key) => (r) => r && r.ok && Array.isArray(r[key]) && r[key].length > 0;
   const ships = await file('ships.json', () => sync.syncShips(), ok('vehicles'));

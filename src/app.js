@@ -2932,7 +2932,7 @@
         '<table class="sheet trade-runs comm-table"><colgroup><col class="c-what"><col class="c-at2"><col class="c-at2"><col class="c-n"></colgroup><thead><tr>' + sortTh('name', 'Commodity') + '<th>Cheapest to buy</th><th>Best place to sell</th>' + sortTh('gap', 'Gap per SCU', 'num') + '</tr></thead><tbody>' +
         list.map((o) => { const key = 'comm:' + o.commodity, open = ui.open.has(key), hide = find && !o.commodity.toLowerCase().includes(find) ? ' style="display:none"' : '';
           return '<tr class="comm-row' + (open ? ' open' : '') + '" data-name="' + esc(o.commodity.toLowerCase()) + '" data-action="toggle" data-id="' + esc(key) + '"' + hide + '><td><i class="tw"></i>' + esc(o.commodity) + '</td>' +
-            (open ? '<td class="tall">' + places(o.buys, 'not sold') + '</td><td class="tall">' + places(o.sells, 'not bought') + '</td>'
+            (open ? '<td class="tall">' + places(o.buys || (o.buy ? [o.buy] : []), 'not sold') + '</td><td class="tall">' + places(o.sells || (o.sell ? [o.sell] : []), 'not bought') + '</td>'
               : '<td>' + (o.buy ? tradePlace(o.buy.loc) + price(o.buy) : '<span class="muted">not sold</span>') + '</td><td>' + (o.sell ? tradePlace(o.sell.loc) + price(o.sell) : '<span class="muted">not bought</span>') + '</td>') +
             '<td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>'; }).join('') +
         '</tbody></table>';
