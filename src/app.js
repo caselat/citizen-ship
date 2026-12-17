@@ -2844,7 +2844,8 @@
     const names = r.order.map((id) => placeName(id)).filter(Boolean);
     const goods = [...new Set(lines.map((l) => l.commodity).filter(Boolean))];
     const dockSum = (goods.length ? esc(goods.join(', ')) + ' · ' : '') + esc(names.join(' → '));
-    return '<div class="tile ink full trade-pick builder dock' + (ui.planDockOpen ? '' : ' slim') + (shown ? '' : ' unpicked') + '">' + forSale + '<div class="row dock-row"><button class="btn quiet small plan-twirl" data-action="plan-dock" title="' + (ui.planDockOpen ? 'Hide' : 'Show the plan') + '">' + (ui.planDockOpen ? '▾' : '▸') + '</button><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
+    const blink = ui.dockBlink && shown ? ' blink' : ''; ui.dockBlink = false;
+    return '<div class="tile ink full trade-pick builder dock' + (ui.planDockOpen ? '' : ' slim') + (shown ? '' : ' unpicked') + blink + '">' + forSale + '<div class="row dock-row"><button class="btn quiet small plan-twirl" data-action="plan-dock" title="' + (ui.planDockOpen ? 'Hide' : 'Show the plan') + '">' + (ui.planDockOpen ? '▾' : '▸') + '</button><h2>' + (lines.length ? (r.profit >= 0 ? '+' : '') + fmt(r.profit) + ' aUEC' : 'Plan') + '</h2>' +
       '<span class="dock-sum" data-action="plan-dock">' + dockSum + '</span>' +
       (lines.length ? '<span class="muted small push dock-stats"><span class="' + (over ? 'bad' : '') + '">' + fmt(r.peak) + ' / ' + fmt(r.cap) + ' SCU</span> · <span class="' + (broke ? 'bad' : '') + '">' + fmt(Math.max(0, r.low)) + ' spare</span> · ' + scoring.formatMinutes(r.minutes) + '</span>' : '<span class="push"></span>') +
       '<button class="btn add-cta" data-action="build-start"' + (ready ? '' : ' disabled') + '>+ Add</button></div>' + confirm +
@@ -3664,8 +3665,8 @@
     // Picking another row replaces the plan, after asking if you have changed it.
     'trade-pick': (id) => {
       // A narrow window keeps the plan in a bar at the bottom, shown once a run is picked.
-      if (id === ui.tradePick) { if (!ui.tradePicked) { ui.tradePicked = true; render(); } return; }
-      ui.tradePicked = true;
+      if (id === ui.tradePick) { if (!ui.tradePicked) { ui.tradePicked = true; ui.dockBlink = true; render(); } return; }
+      ui.tradePicked = true; ui.dockBlink = true;
       if (planEdited()) { ui.pendingPick = id; render(); return; }
       ui.tradePick = id; ui.motion = ''; render();
     },
