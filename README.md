@@ -8,6 +8,23 @@ A Star Citizen companion for hauling, trading and loadouts.
 - **Trade**: the best commodity runs from current prices, sized to your ship and budget. Plan a run, log what you actually bought, and fill leftover space at each stop.
 - **Loadout**: each ship's weapons as sold, damage figures, and where to buy parts.
 
+## Getting started
+
+1. **Add your ships.** Open Settings and tick the ships you own under Fleet.
+2. **Add your custom parts.** If you've swapped parts on a ship, set them in Loadout to keep track of what's on it.
+3. **Accept a job (desktop app).** You'll hear beeps when the app sees the contract. Stay on the contract screen until they finish, so everything gets captured.
+
+## Tips
+
+- **It all runs on your PC.** Nothing phones home and no outside services are used, except to pull game data: ships and places from the [Star Citizen Wiki](https://api.star-citizen.wiki), prices from [UEX](https://uexcorp.space).
+- **Got a touch screen?** Turn on **Keep game focused** in Settings and you can tap the app on a second monitor without alt-tabbing out of Star Citizen. I use a Corsair Xeneon Edge and it works perfectly there.
+- **Locked out of the window?** While Keep game focused is on, the app can't be clicked into from the desktop. Right-click its tray icon by the clock to turn it off.
+- **Trade, first run.** Set your ship and "I can spend" before anything else. Every number depends on them.
+- **Trust the kiosk over the app.** Stock numbers online are unreliable, so type what the terminal really has into "For sale here".
+- **Tidy the Trade tab.** Right-click a column heading to hide it. Click a section heading to fold it.
+- **Back up.** Use Export in Settings, especially on the web version, where your data lives in the browser.
+- **Game installed somewhere else?** Point the app at your Game.log in Settings.
+
 ## About this project
 
 A vibecoded fan project, built for fun with a lot of help from AI. It's a hobby, not what I do for a living, so there's no support: please don't @ or message me for help. Use it as it is.
@@ -36,18 +53,6 @@ The web version does none of the reading above: it only fetches the same wiki an
 Both are the same app and share your saved data. Older versions are under [releases](https://github.com/caselat/citizen-ship/releases).
 
 The files aren't signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
-
-## Getting started
-
-1. **Add your ships.** Open Settings and tick the ships you own under Fleet.
-2. **Add your custom parts.** If you've swapped parts on a ship, set them in Loadout to keep track of what's on it.
-3. **Accept a job (desktop app).** You'll hear beeps when the app sees the contract. Stay on the contract screen until they finish, so everything gets captured.
-
-## Tips
-
-- **It all runs on your PC.** Nothing phones home and no outside services are used, except to pull game data: ships and places from the [Star Citizen Wiki](https://api.star-citizen.wiki), prices from [UEX](https://uexcorp.space).
-- **Got a touch screen?** Turn on **Keep game focused** in Settings and you can tap the app on a second monitor without alt-tabbing out of Star Citizen. I use a Corsair Xeneon Edge and it works perfectly there.
-- **Locked out of the window?** While Keep game focused is on, the app can't be clicked into from the desktop. Right-click its tray icon by the clock to turn it off.
 
 # Run from source
 
