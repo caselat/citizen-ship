@@ -37,6 +37,18 @@ Both are the same app and share your saved data. Older versions are under [relea
 
 The files aren't signed, so Windows may warn about an unknown publisher: choose **More info**, then **Run anyway**.
 
+## Getting started
+
+1. **Add your ships.** Open Settings and tick the ships you own under Fleet.
+2. **Add your custom parts.** If you've swapped parts on a ship, set them in Loadout to keep track of what's on it.
+3. **Accept a job (desktop app).** You'll hear beeps when the app sees the contract. Stay on the contract screen until they finish, so everything gets captured.
+
+## Tips
+
+- **It all runs on your PC.** Nothing phones home and no outside services are used, except to pull game data: ships and places from the [Star Citizen Wiki](https://api.star-citizen.wiki), prices from [UEX](https://uexcorp.space).
+- **Got a touch screen?** Turn on **Keep game focused** in Settings and you can tap the app on a second monitor without alt-tabbing out of Star Citizen. I use a Corsair Xeneon Edge and it works perfectly there.
+- **Locked out of the window?** While Keep game focused is on, the app can't be clicked into from the desktop. Right-click its tray icon by the clock to turn it off.
+
 # Run from source
 
 Plain HTML, CSS and JavaScript inside Electron. No framework, no build step. Runs on Mac and Windows.
