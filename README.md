@@ -56,118 +56,47 @@ The files aren't signed, so Windows may warn about an unknown publisher: choose 
 
 # Run from source
 
-Plain HTML, CSS and JavaScript inside Electron. No framework, no build step. Runs on Mac and Windows.
+Plain HTML, CSS and JavaScript inside Electron. No framework, no build step for the app itself.
 
-## Set up once, while you have internet
-
-1. Install Node.js (the LTS version) from https://nodejs.org if `node -v` prints nothing.
-2. In a terminal, in this folder:
-
-       npm install
-       npm run check-offline
-       npm start
-
-   `npm install` downloads everything, including the app runtime, and on a Mac
-   builds the Apple Vision text reader (needs Xcode).
-   `check-offline` must end with "Ready to work offline."
-3. In the app, open Settings and let the sync finish. Tick your ships under Fleet.
-
-After that, nothing needs a connection except the Sync Ships button.
-
-## Everyday use
-
+    npm install      once, while online
     npm start        run the app
     npm test         run the logic tests (no window, no internet)
 
-After editing a file in `src/`, press Cmd+R (Ctrl+R on Windows) in the app
-window to reload. After editing `main.js`, `preload.js` or `ocr/`, quit and
-run `npm start` again.
+After editing a file in `src/`, press Ctrl+R in the app window to reload. After editing `main.js`, `preload.js`, `sync.js` or `ocr/`, quit and start again.
 
 ## Where things are
 
 | File | What it does |
 |---|---|
-| `src/core/scoring.js` | The recommendation algorithm. Pure logic, covered by tests. |
-| `src/core/parser.js` | Turns text read from a contract screenshot into contract fields. |
-| `src/core/catalogue.js` | Maps wiki API ship records to the app's ship records. |
-| `src/core/planner.js` | Picks which offers to accept together, the stop order and the ship. |
-| `src/core/locations.js` | Matches screenshot text to real location names, and measures quantum distance. |
-| `src/core/missions.js` | Looks up reputation for a contract by its title and rank. |
-| `src/core/glyphs.js` | The visual code: cargo colours and the hold drawn as bars. |
-| `src/core/loadout.js` | Ship weapon loadouts: maps wiki vehicle and item records to what the Loadout tab shows. |
-| `src/app.js` | The interface: tabs, tables, the contract dialog. |
+| `src/app.js` | The interface: tabs, tables, dialogs. |
 | `src/index.html`, `src/styles.css` | Page shell and styling. |
-| `main.js` | Window, saved data, ship sync, clipboard, text recognition. |
+| `src/web-api.js` | Stands in for the desktop app when the page runs in a browser. |
+| `src/core/planner.js`, `scoring.js` | Deliveries: which offers to take together, the stop order and the ship. |
+| `src/core/parser.js` | Turns text read from a contract screenshot into contract fields. |
+| `src/core/gamelog.js` | Reads Game.log: accepted contracts and where you are. |
+| `src/core/locations.js` | Matches place names and measures quantum distance. |
+| `src/core/trade.js` | Trade: runs, chains and filling the hold from prices. |
+| `src/core/routemap.js` | The route maps. |
+| `src/core/loadout.js` | Ship loadouts and the gun recommendations. |
+| `src/core/cargogrids.js`, `holdview.js` | Cargo grids and the drawing of the hold. |
+| `src/core/catalogue.js`, `missions.js`, `glyphs.js` | Ship records, contract reputation, cargo colours. |
+| `main.js` | Window, tray icon, saved data, screen capture, text reading. |
+| `sync.js` | Fetches ships, places, prices and loadouts. |
 | `preload.js` | The list of things the window may ask `main.js` to do. |
-| `ocr/` | Text readers: Apple Vision (Mac), Windows built-in, Tesseract fallback. |
+| `ocr/` | Text readers: Windows built-in, with Tesseract as the fallback. |
+| `scripts/build-web.js` | Builds the browser version. GitHub runs it on every change and every hour for prices. |
 | `test/run-tests.js` | Tests for the core files. Add a test with every logic change. |
-| `checks/` | A separate checker that feeds fake contracts through the app. See `checks/README.md`. |
-| `scripts/make-launcher.sh` | Mac only: builds a double-click `Citizen Ship.app` launcher for this folder. |
 
-Saved data lives in the app's user-data folder as `state.json`
-(Mac: `~/Library/Application Support/citizen-ship/`).
-Data from the old name is copied across automatically on first launch.
+Saved data lives in the app's user-data folder as `state.json` (Windows: `%APPDATA%\citizen-ship`).
 
-## Rules for anyone (or any model) editing this project
+## Rules for editing this project
 
-- Ship data comes from https://api.star-citizen.wiki/api/vehicles. Field names
-  in `catalogue.js` and `main.js` were checked against live responses. Do not
-  invent endpoints or field names. If a field is not confirmed, leave it null.
-- Never fabricate game values. Unknown stays blank and gets a visible note.
-- No CDN links and no new dependencies without a reason: the app must run offline.
-- Keep `src/core/` free of anything that needs a window or Electron, so
-  `npm test` keeps working.
-- Credit: ship data from api.star-citizen.wiki. Their terms ask for credit and
-  do not permit commercial use.
+- Ship and place data come from https://api.star-citizen.wiki, prices from UEX. Do not invent endpoints or field names.
+- Never fabricate game values. Unknown stays blank.
+- No CDN links and no new dependencies without a reason.
+- Keep `src/core/` free of anything that needs a window or Electron, so `npm test` keeps working.
+- Credit: the wiki's terms ask for credit and do not permit commercial use.
 
-## Offline reference data
+## How time is estimated
 
-    npm run fetch-reference     (run while online)
-
-`reference/` is not stored in the repository, so run this once after cloning.
-The checker in `checks/` needs it. `npm test` and the app itself do not.
-
-Saves the full API specification and sample records into `reference/`.
-`reference/MANIFEST.md` lists what downloaded and what failed. When working
-offline, use those files as the only source of truth for API routes and
-field names.
-
-## Loadouts
-
-The Loadout tab shows a ship's weapon positions, what is fitted as sold, the
-damage figures and where to buy each part. A loadout is fetched for one ship
-at a time (`GET /api/vehicles/{uuid}`, then `GET /api/items/{uuid}` for each
-distinct weapon and missile) and saved, so it works offline afterwards.
-
-All damage figures are the wiki's own. `loadout.js` only cross-checks them:
-burst is damage per shot times shots a minute divided by 60, and the positions
-add up to the ship totals. `test/fixtures/loadouts.js` holds two real loadouts
-(M80 and Avenger Stalker), and the tests compare them with the figures shown
-by erkul.games on the same day.
-
-"Fit it for a goal" recommends guns. The gun list is one request
-(`GET /api/items?filter[classification]=Ship.Weapon.Gun`). Fit is judged on the
-gun's own slot from the ship's port records, never on the mount: the slot must
-be editable and untagged, the gun untagged, and the size inside the slot's
-range. Each goal is one rule on one field (see `GOALS` in `loadout.js`).
-Mounts, turrets and missiles are left as fitted, and power draw is not checked.
-
-## How time is calculated
-
-Time is quantum travel only: route distance divided by the ship's quantum
-speed. Distance comes from starmap positions (`/api/locations/positions`).
-Loading, unloading and docking are deliberately not estimated, because they
-depend on the player. If a location cannot be matched or has no position, the
-time is shown as unknown. Never substitute a made-up number.
-
-## Known gaps
-
-- Windows text reader (`ocr/win-ocr.ps1`) has not been run on a real PC yet.
-- The Tesseract fallback misreads glowing game text badly. It is a last resort.
-- Quantum time uses each ship's stock quantum drive speed from the API. Fitted
-  drives are not modelled yet.
-- Across systems, the jump tunnel itself adds no time or distance yet.
-- Position units are assumed to be metres. Check one route against the in-game
-  starmap before trusting the numbers.
-- Operating cost is quantum fuel quantity, not aUEC.
-- No parts matrix or live screen capture yet.
+Quantum travel is route distance divided by the ship's quantum speed, from starmap positions. Trade adds fixed allowances on top: a few minutes per flight and per stop, a jump between systems, and seconds per box loaded (yours to set). If a place has no known position, the time is left out.

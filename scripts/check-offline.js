@@ -25,9 +25,5 @@ try {
 } catch (error) {}
 check('Basic text reader and its language data', langData, 'run "npm install" while online');
 
-if (process.platform === 'darwin') {
-  check('Apple Vision text reader built', fs.existsSync(path.join(root, 'ocr', 'bin', 'ocr-helper')), 'install Xcode, then run "npm run build-ocr"');
-}
-
 console.log(ok ? '\nReady to work offline.' : '\nNot ready for offline use yet. See the fixes above.');
 process.exitCode = ok ? 0 : 1;

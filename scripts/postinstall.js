@@ -1,7 +1,5 @@
-// Runs after "npm install". Makes sure everything needed to work OFFLINE is
-// on disk now, while there is still a connection:
-//   1. the Electron app runtime (otherwise it downloads on first launch)
-//   2. the Apple Vision text reader (Mac only)
+// Runs after "npm install". Makes sure the Electron app runtime is on disk now,
+// while there is still a connection (otherwise it downloads on first launch).
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -18,4 +16,3 @@ if (fs.existsSync(installer) && !fs.existsSync(path.join(electronDir, 'path.txt'
   }
 }
 
-require('./build-ocr.js');
