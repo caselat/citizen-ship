@@ -2345,7 +2345,7 @@
       .concat(stacks.map((k, i) => ({ id: 'k' + i, kind: 'stack', hops: [k.goods[0]], goods: k.goods, units: k.units, profit: k.profit, minutes: k.minutes, rate: k.rate, boxes: k.boxes, toStart: 0 })));
     // Refine: ore bought, left at a refinery in a system that is switched on, sold as metal.
     const refineries = ui.tradePlaces.yields.filter((y) => systems.has(String(y.loc.system || '').toLowerCase()) && tradeStopOK(y.loc, ship));
-    const refine = ship && !endID ? trade.refineRuns(Object.assign({}, input, { fromID: anywhere ? null : fromID, yields: refineries, yieldPct: Number(state.tradeRefineYield) || 0, limit: 8 })) : [];
+    const refine = trade.refineOptions(Object.assign({}, input, { fromID: tradeFromID() || null, yields: refineries, yieldPct: Number(state.tradeRefineYield) || 0 }));
     ui.tradeCache = { key, ship, fromID, anywhere, hereOnly, items, refine, refineries: refineries.length, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
     return ui.tradeCache;
   }
@@ -2865,6 +2865,52 @@
         '</div><div class="trade-map">' + tradeMapTile(mapItem, fromID) + '</div></div>' : '') + '</div>';
   }
 
+  // Refine: where to take ore you have, and whether any of it is worth buying to refine.
+  // Refining runs while you are logged off, so only the flying is counted as time.
+  function viewRefine() {
+    const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
+    const res = tradeResults();
+    const ship = res ? res.ship : tradeShip();
+    const now = Math.floor(Date.now() / 1000);
+    const fromID = tradeFromID();
+    const on = tradeSystemsOn();
+    const fromLoc = fromID ? state.locations.find((l) => l.id === fromID) : null;
+    const fromList = '<datalist id="trade-places">' + state.locations.filter((l) => /station|outpost|landingzone|city|settlement|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, ''))).map((l) => '<option value="' + esc(tradePlaceLabel(l)) + '"></option>').join('') + '</datalist>';
+    const typed = Number(state.tradeRefineYield) > 0;
+    const controls =
+      '<div class="tile full trade-controls"><div class="row">' +
+      '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
+      '<div class="field"><span class="muted small">I am at</span><div class="row tight">' +
+        (fromLoc ? '<span class="from-dot"><i class="sysdot ' + sysClass(fromLoc.system) + '"></i></span>' : '') +
+        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '">' + fromList + '</div></div>' +
+      '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
+        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle sys' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') + '</div></div>' +
+      '<label class="field" title="Of 100 SCU of ore, how many come back refined at a refinery with no bonus. The refinery\'s quote shows it."><span class="muted small">Comes back (%)</span><input type="number" min="0" max="100" step="any" placeholder="?" data-bind="tradeRefineYield" value="' + (typed ? esc(state.tradeRefineYield) : '') + '"></label>' +
+      '<label class="field"><span class="muted small">To buy ore (aUEC)</span><input type="number" min="0" step="1000" data-bind="tradeBudget" value="' + esc(state.tradeBudget) + '"></label>' +
+      '<div class="field push"><span class="muted small">' + (state.trade ? 'Prices ' + esc(trade.ageText(Math.floor(state.trade.fetchedAt / 1000), now)) : 'No prices yet') + '</span><button class="btn small-btn" data-action="trade-sync"' + (ui.tradeBusy ? ' disabled' : '') + '>' + (ui.tradeBusy ? 'Fetching' : 'Refresh') + '</button></div>' +
+      '</div>' + (ui.tradeError ? '<div class="warn">' + esc(ui.tradeError) + '</div>' : '') + '</div>';
+    const empty = (strong, rest) => '<div class="bento">' + controls + '<div class="tile outline full"><div class="empty"><strong>' + strong + '</strong>' + rest + '</div></div></div>';
+    if (!state.trade) return empty(ui.tradeBusy ? 'Getting prices from UEX' : 'No prices yet.', ui.tradeBusy ? '' : 'Press Refresh.');
+    if (!res) return empty('Places not loaded.', 'Sync data in Settings first.');
+    const list = res.refine || [];
+    if (!list.length) return empty((state.trade.yields || []).length ? 'Nothing to refine with these settings.' : 'No refinery data yet.', (state.trade.yields || []).length ? '' : 'Press Refresh.');
+    const price = (e) => ' <span class="muted small">' + fmt(e.price) + '</span>';
+    const time = (m) => (m == null ? '' : m >= 90 ? (m / 60).toFixed(1).replace(/\.0$/, '') + ' h' : Math.round(m) + ' min');
+    const rows = list.map((r) => '<tr><td>' + esc(r.metal) + '</td>' +
+      '<td>' + tradePlace(r.refinery.loc) + '</td><td class="num ' + (r.refinery.bonus > 0 ? 'good' : r.refinery.bonus < 0 ? 'bad' : '') + '">' + (r.refinery.bonus > 0 ? '+' : '') + fmt(r.refinery.bonus) + '%</td>' +
+      '<td class="buy-from">' + tradePlace(r.sell.loc) + price(r.sell) + '</td>' +
+      '<td class="num">' + (fromID ? time(r.minutes) : '') + '</td>' +
+      '<td class="num">' + (r.perScu == null ? '' : fmt(Math.round(r.perScu))) + '</td>' +
+      '<td class="buy-from">' + (r.buy ? tradePlace(r.buy.offer.loc) + price(r.buy.offer) : '') + '</td>' +
+      '<td class="num">' + (r.buy && r.buy.units > 0 ? fmt(r.buy.units) : '') + '</td>' +
+      '<td class="num ' + (!r.buy || r.buy.profit == null ? '' : r.buy.profit >= 0 ? 'good' : 'bad') + '">' + (!r.buy || r.buy.profit == null ? '' : (r.buy.profit >= 0 ? '+' : '') + fmt(r.buy.profit)) + '</td>' +
+      '<td class="num">' + (r.buy ? Math.ceil(r.buy.breakEven) + '%' : '') + '</td></tr>').join('');
+    return '<div class="bento">' + controls + '<div class="tile full trade-runs-tile">' +
+      '<table class="sheet trade-runs refine-table"><colgroup><col style="width:10%"><col style="width:16%"><col style="width:6%"><col style="width:19%"><col style="width:6%"><col style="width:8%"><col style="width:16%"><col style="width:5%"><col style="width:8%"><col style="width:6%"></colgroup>' +
+      '<thead><tr><th>Ore</th><th>Refine at</th><th class="num" title="The refinery\'s yield bonus for this ore">Bonus</th><th class="buy-from">Sell at</th><th class="num">Flying</th><th class="num" title="What one SCU of ore is worth once refined and sold">Per SCU</th><th class="buy-from">For sale at</th><th class="num" title="How much of it your money and hold allow">Buy SCU</th><th class="num">Profit</th><th class="num" title="The share of bought ore that has to come back refined to cover what it cost">Even at</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<p class="muted small refine-note">' + (typed ? 'Before the refinery\'s fee.' : 'Type what comes back to see what the ore is worth.') + '</p></div></div>';
+  }
+
   function viewTrade() {
     const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
     const res = tradeResults();
@@ -2946,16 +2992,6 @@
             '<td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
-    // Refine: slow money. Buy ore, leave it at a refinery (it runs while you are logged off), sell the metal.
-    const refineList = res.refine || [];
-    const yieldTyped = Number(state.tradeRefineYield) > 0;
-    const hours = (m) => (m >= 90 ? (m / 60).toFixed(1).replace(/\.0$/, '') + ' h' : Math.round(m) + ' min');
-    const refineRows = () => (refineList.length ? '<table class="sheet trade-runs refine-table"><colgroup><col style="width:12%"><col style="width:17%"><col style="width:17%"><col style="width:17%"><col style="width:6%"><col style="width:6%"><col style="width:10%"><col style="width:7%"><col style="width:8%"></colgroup><thead><tr><th>Ore</th><th>Buy at</th><th>Refine at</th><th>Sell at</th><th class="num">SCU</th><th class="num">Back</th><th class="num">Profit</th><th class="num">Flying</th><th class="num" title="The share of the ore that has to come back refined to cover what it cost">Even at</th></tr></thead><tbody>' +
-      refineList.map((r) => '<tr><td>' + esc(r.ore) + '</td><td>' + tradePlace(r.buy.loc) + price(r.buy) + '</td><td>' + tradePlace(r.refinery.loc) + ' <span class="muted small">' + (r.refinery.bonus > 0 ? '+' : '') + fmt(r.refinery.bonus) + '%</span></td><td>' + tradePlace(r.sell.loc) + price(r.sell) + '</td>' +
-        '<td class="num">' + fmt(r.units) + '</td><td class="num">' + (r.out == null ? '' : fmt(r.out)) + '</td><td class="num ' + (r.profit == null ? '' : r.profit >= 0 ? 'good' : 'bad') + '">' + (r.profit == null ? '' : (r.profit >= 0 ? '+' : '') + fmt(r.profit)) + '</td><td class="num">' + hours(r.minutes) + '</td><td class="num">' + Math.ceil(r.breakEven) + '%</td></tr>').join('') +
-      '</tbody></table>' + (yieldTyped ? '<p class="muted small refine-note">Before the refinery\'s fee.</p>' : '<p class="muted small refine-note">Type what comes back to see profit.</p>')
-      : '<p class="muted small">' + ((state.trade.yields || []).length ? 'Nothing to refine with these settings.' : 'No refinery data yet. Press Refresh.') + '</p>');
-    const refineHTML = runEndID() ? '' : foldHead('refine', 'Refine', '<label class="box-secs" title="Of 100 SCU of ore, how many come back refined at a refinery with no bonus. The refinery\'s quote shows it.">Comes back (%) <input type="number" min="0" max="100" placeholder="?" data-bind="tradeRefineYield" value="' + (yieldTyped ? esc(state.tradeRefineYield) : '') + '"></label>') + (tradeShut('refine') ? '' : refineRows());
     const overviewHTML = '<div class="tile full">' + foldHead('comm', 'Commodities', '') + (tradeShut('comm') ? '' : commRows()) + '</div>';
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
@@ -2963,8 +2999,7 @@
     return '<div class="bento">' + controls + tradeRunTile() + shipNote +
       '<div class="tile full trade-runs-tile">' + foldHead('runs', runEndID() ? 'Next from ' + esc(placeName(runEndID())) : 'Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + (tradeShut('runs') ? '' : runsHTML) +
       (stacksHTML ? foldHead('stacks', 'Fill the hold', '') + (tradeShut('stacks') ? '' : stacksHTML) : '') +
-      foldHead('chains', 'Chains', '') + (tradeShut('chains') ? '' : chainsHTML) +
-      refineHTML + '</div>' +
+      foldHead('chains', 'Chains', '') + (tradeShut('chains') ? '' : chainsHTML) + '</div>' +
       detail + tradeLogTile() + overviewHTML + '</div>';
   }
 
@@ -3024,10 +3059,10 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', 'Deliveries'], ['trade', 'Trade'], ['loadout', 'Loadout'], ['settings', 'Settings']];
+    const tabs = [['plan', 'Deliveries'], ['trade', 'Trade'], ['refine', 'Refine'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewDeliveries, trade: viewTrade, loadout: viewLoadout, settings: viewSettings };
+    const views = { plan: viewDeliveries, trade: viewTrade, refine: viewRefine, loadout: viewLoadout, settings: viewSettings };
     // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
     // What changed is found by comparing the watched pieces (data-m) before and after the redraw.
     const view = $('#view');
@@ -3555,7 +3590,7 @@
   }
 
   const actions = {
-    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if (id === 'trade' && tradeStale()) actions['trade-sync'](); },
+    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if ((id === 'trade' || id === 'refine') && tradeStale()) actions['trade-sync'](); },
     'trade-sync': async () => {
       if (ui.tradeBusy || !api.syncTrade) return;
       ui.tradeBusy = true; ui.tradeError = ''; render();

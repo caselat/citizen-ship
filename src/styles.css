@@ -974,3 +974,4 @@ input[type="number"] { appearance: textfield; }
 /* Refine: the slow list under Chains. */
 .refine-table td .muted.small { white-space: nowrap; }
 .refine-note { margin: 6px 0 0; }
+.refine-table .buy-from { padding-left: 18px; }

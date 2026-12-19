@@ -2255,28 +2255,35 @@ test('Pyro rest stops in the log: orbit stations by planet number, L points by t
   assert.strictEqual(at('RR_P6_L2'), null); // point not in the list
 });
 
-test('refine: ore bought, refined with the station bonus, sold as metal; break-even without a typed yield', () => {
+test('refine: where to take ore, with what buying it would make when a terminal sells it', () => {
   const tr = require('../src/core/trade.js');
   const L = (id) => ({ id, name: id, system: 'stanton' });
   const offers = new Map([
-    ['Borase (Ore)', { name: 'Borase (Ore)', buys: [{ loc: L('mine'), price: 5500, scu: 0, sizes: [] }], sells: [] }],
+    ['Borase (Ore)', { name: 'Borase (Ore)', buys: [{ loc: L('mine'), price: 5500, scu: 0, sizes: [] }, { loc: L('dear'), price: 9000, scu: 0, sizes: [] }], sells: [] }],
     ['Borase', { name: 'Borase', buys: [], sells: [{ loc: L('l1'), price: 31500, scu: 0 }, { loc: L('far'), price: 20000, scu: 0 }] }],
+    ['Gold', { name: 'Gold', buys: [], sells: [{ loc: L('l1'), price: 6000, scu: 0 }] }],
     ['Quartz', { name: 'Quartz', buys: [{ loc: L('mine'), price: 3000, scu: 0, sizes: [] }], sells: [{ loc: L('l1'), price: 4000, scu: 0 }] }],
   ]);
-  const yields = [{ name: 'Borase', loc: L('l5'), value: 9 }, { name: 'Borase', loc: L('l1'), value: 1 }];
-  const input = { offers, yields, budget: 660000, cargo: 696, minutes: () => 10, stopMinutes: 8, fromID: 'mine' };
+  const yields = [{ name: 'Borase', loc: L('l5'), value: 9 }, { name: 'Borase', loc: L('l1'), value: 1 }, { name: 'Gold (Raw)', loc: L('l5'), value: -2 }, { name: 'Unsold', loc: L('l5'), value: 5 }];
+  const input = { offers, yields, budget: 660000, cargo: 696, minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 8, fromID: 'mine' };
   assert.strictEqual(tr.refinedName('Borase (Ore)'), 'Borase');
   assert.strictEqual(tr.refinedName('Quartz'), null);
-  const blank = tr.refineRuns(input);
-  assert.strictEqual(blank.length, 1); // Quartz has no ore form
-  assert.strictEqual(blank[0].profit, null);
-  assert.strictEqual(blank[0].refinery.loc.id, 'l5'); // the bigger bonus breaks even sooner
-  assert.strictEqual(Math.ceil(blank[0].breakEven), 17);
-  const typed = tr.refineRuns(Object.assign({ yieldPct: 44.4, sortBy: 'profit' }, input))[0];
-  assert.strictEqual(typed.units, 120);
-  assert.strictEqual(typed.out, 58); // 120 x 44.4% x 1.09
-  assert.strictEqual(typed.profit, 58 * 31500 - 660000);
-  assert.strictEqual(typed.sell.loc.id, 'l1');
+  const blank = tr.refineOptions(input);
+  assert.deepStrictEqual(blank.map((r) => r.metal), ['Borase', 'Gold']); // no yield figure for Quartz, nobody buys Unsold
+  assert.strictEqual(blank[0].refinery.loc.id, 'l5'); // the bigger bonus pays more per SCU
+  assert.strictEqual(blank[0].sell.loc.id, 'l1');
+  assert.strictEqual(blank[0].perScu, null);
+  assert.strictEqual(blank[0].minutes, 10 + 10 + 16);
+  assert.strictEqual(blank[0].buy.offer.loc.id, 'mine'); // the cheaper of the two sellers
+  assert.strictEqual(blank[0].buy.profit, null);
+  assert.strictEqual(Math.ceil(blank[0].buy.breakEven), 17);
+  assert.strictEqual(blank[1].buy, null); // gold ore is not for sale
+  assert.strictEqual(blank[1].refinery.bonus, -2);
+  const typed = tr.refineOptions(Object.assign({ yieldPct: 44.4 }, input))[0];
+  assert.strictEqual(typed.buy.units, 120);
+  assert.strictEqual(typed.buy.out, 58); // 120 x 44.4% x 1.09
+  assert.strictEqual(typed.buy.profit, 58 * 31500 - 660000);
+  assert.strictEqual(Math.round(typed.perScu), Math.round(0.444 * 1.09 * 31500));
   assert.deepStrictEqual(tr.trimYields([{ commodity_name: 'Borase', star_system_name: 'Stanton', space_station_name: 'MIC-L5', value: 9 }, { commodity_name: '', value: 3 }]), [{ name: 'Borase', system: 'stanton', place: 'MIC-L5', moon: '', planet: '', value: 9 }]);
 });
 
