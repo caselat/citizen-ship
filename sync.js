@@ -196,7 +196,10 @@ async function syncTrade() {
     for (const [label, body] of [['prices', prices], ['terminals', terminals]]) {
       if (!body || body.status !== 'ok' || !Array.isArray(body.data)) throw new Error('UEX ' + label + ': ' + ((body && (body.message || body.status)) || 'no data'));
     }
-    return { ok: true, prices: trade.trimPrices(prices.data), terminals: trade.trimTerminals(terminals.data), fetchedAt: Date.now(), raw: { prices: prices.data.length, terminals: terminals.data.length } };
+    // Refinery yield bonuses, for Refine. Optional: without them the rest of Trade still works.
+    let yields = [];
+    try { const body = await getJSON(UEX + 'refineries_yields'); if (body && body.status === 'ok') yields = trade.trimYields(body.data); } catch (_) { /* left empty */ }
+    return { ok: true, prices: trade.trimPrices(prices.data), terminals: trade.trimTerminals(terminals.data), yields, fetchedAt: Date.now(), raw: { prices: prices.data.length, terminals: terminals.data.length, yields: yields.length } };
   } catch (error) {
     return { ok: false, error: String((error && error.message) || error) };
   }

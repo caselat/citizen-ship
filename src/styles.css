@@ -971,3 +971,6 @@ input[type="number"] { appearance: textfield; }
 @media (max-width: 820px) { .trade-pick.dock.slim .dock-stats { display: none; } }
 /* System buttons: on is a soft grey fill with a full-strength outline, not a solid block. */
 .btn.toggle.sys.on, .btn.toggle.sys.on:hover { background: rgba(127, 127, 127, .2); color: var(--text); border-color: var(--text); }
+/* Refine: the slow list under Chains. */
+.refine-table td .muted.small { white-space: nowrap; }
+.refine-note { margin: 6px 0 0; }

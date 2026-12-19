@@ -13,6 +13,7 @@
   // Everything in `state` is saved to disk. `ui` is not.
   const state = {
     // Trade tab
+    tradeRefineYield: 0, // Refine: % of ore that comes back refined, before a refinery's bonus. 0 = not typed yet
     tradeBoxSeconds: 12, // seconds to load one box by hand, counted into a trade run's time
     tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate', tradeStops: 'any', tradeExtraPct: 10, tradeStock: {}, tradeBuild: { lines: [] },
     trade: null, // { prices, terminals, fetchedAt } from UEX
@@ -2293,7 +2294,7 @@
     const anywhere = !endID && state.tradeScope === 'anywhere';
     const hereOnly = endID || (state.tradeScope === 'here' && fromID ? fromID : null);
     const stock = stockHere(fromID);
-    const key = [JSON.stringify(stock), state.tradeStops, hereOnly, state.tradeBoxSeconds, state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, [...systems].join(','), anywhere, state.tradeSort, state.locations.length].join('|');
+    const key = [JSON.stringify(stock), state.tradeStops, hereOnly, state.tradeBoxSeconds, state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, [...systems].join(','), anywhere, state.tradeSort, state.tradeRefineYield, state.locations.length].join('|');
     if (ui.tradeCache && ui.tradeCache.key === key) return ui.tradeCache;
     if (!ui.tradePlaces || ui.tradePlaces.key !== state.trade.fetchedAt + '|' + state.locations.length) {
       const bySystem = new Map();
@@ -2303,7 +2304,12 @@
         const m = locations.matchLocation(text, bySystem.get(system));
         return m && m.how !== 'region' ? m.location : null;
       };
-      ui.tradePlaces = { key: state.trade.fetchedAt + '|' + state.locations.length, places: trade.placeTerminals(state.trade.terminals, match) };
+      // Refineries with a yield bonus, placed the same way as terminals.
+      const yields = (state.trade.yields || []).map((y) => {
+        const where = [y.place, y.moon && y.moon !== y.place ? 'on ' + y.moon : y.planet && y.planet !== y.place ? 'on ' + y.planet : ''].join(' ').trim();
+        return { name: y.name, value: y.value, loc: match(where, y.system) || match(y.place, y.system) };
+      }).filter((y) => y.loc);
+      ui.tradePlaces = { key: state.trade.fetchedAt + '|' + state.locations.length, places: trade.placeTerminals(state.trade.terminals, match), yields };
     }
     const places = ui.tradePlaces.places;
     // Stock you typed in for where you are replaces what UEX reported there (0: none left to buy).
@@ -2337,7 +2343,10 @@
     const items = runs.map((r, i) => ({ id: 'r' + i, kind: 'run', hops: [r], profit: r.profit, minutes: r.minutes, rate: r.rate, boxes: r.boxes.count, toStart: toStart(r.buy.loc.id) }))
       .concat(chains.map((c, i) => ({ id: 'c' + i, kind: 'chain', hops: c.hops, profit: c.profit, minutes: c.minutes, rate: c.rate, boxes: c.boxes, toStart: toStart(c.hops[0].buy.loc.id) })))
       .concat(stacks.map((k, i) => ({ id: 'k' + i, kind: 'stack', hops: [k.goods[0]], goods: k.goods, units: k.units, profit: k.profit, minutes: k.minutes, rate: k.rate, boxes: k.boxes, toStart: 0 })));
-    ui.tradeCache = { key, ship, fromID, anywhere, hereOnly, items, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
+    // Refine: ore bought, left at a refinery in a system that is switched on, sold as metal.
+    const refineries = ui.tradePlaces.yields.filter((y) => systems.has(String(y.loc.system || '').toLowerCase()) && tradeStopOK(y.loc, ship));
+    const refine = ship && !endID ? trade.refineRuns(Object.assign({}, input, { fromID: anywhere ? null : fromID, yields: refineries, yieldPct: Number(state.tradeRefineYield) || 0, limit: 8 })) : [];
+    ui.tradeCache = { key, ship, fromID, anywhere, hereOnly, items, refine, refineries: refineries.length, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
     return ui.tradeCache;
   }
 
@@ -2937,6 +2946,16 @@
             '<td class="num">' + (o.margin != null ? fmt(o.margin) : '') + '</td></tr>'; }).join('') +
         '</tbody></table>';
     };
+    // Refine: slow money. Buy ore, leave it at a refinery (it runs while you are logged off), sell the metal.
+    const refineList = res.refine || [];
+    const yieldTyped = Number(state.tradeRefineYield) > 0;
+    const hours = (m) => (m >= 90 ? (m / 60).toFixed(1).replace(/\.0$/, '') + ' h' : Math.round(m) + ' min');
+    const refineRows = () => (refineList.length ? '<table class="sheet trade-runs refine-table"><colgroup><col style="width:12%"><col style="width:17%"><col style="width:17%"><col style="width:17%"><col style="width:6%"><col style="width:6%"><col style="width:10%"><col style="width:7%"><col style="width:8%"></colgroup><thead><tr><th>Ore</th><th>Buy at</th><th>Refine at</th><th>Sell at</th><th class="num">SCU</th><th class="num">Back</th><th class="num">Profit</th><th class="num">Flying</th><th class="num" title="The share of the ore that has to come back refined to cover what it cost">Even at</th></tr></thead><tbody>' +
+      refineList.map((r) => '<tr><td>' + esc(r.ore) + '</td><td>' + tradePlace(r.buy.loc) + price(r.buy) + '</td><td>' + tradePlace(r.refinery.loc) + ' <span class="muted small">' + (r.refinery.bonus > 0 ? '+' : '') + fmt(r.refinery.bonus) + '%</span></td><td>' + tradePlace(r.sell.loc) + price(r.sell) + '</td>' +
+        '<td class="num">' + fmt(r.units) + '</td><td class="num">' + (r.out == null ? '' : fmt(r.out)) + '</td><td class="num ' + (r.profit == null ? '' : r.profit >= 0 ? 'good' : 'bad') + '">' + (r.profit == null ? '' : (r.profit >= 0 ? '+' : '') + fmt(r.profit)) + '</td><td class="num">' + hours(r.minutes) + '</td><td class="num">' + Math.ceil(r.breakEven) + '%</td></tr>').join('') +
+      '</tbody></table>' + (yieldTyped ? '<p class="muted small refine-note">Before the refinery\'s fee.</p>' : '<p class="muted small refine-note">Type what comes back to see profit.</p>')
+      : '<p class="muted small">' + ((state.trade.yields || []).length ? 'Nothing to refine with these settings.' : 'No refinery data yet. Press Refresh.') + '</p>');
+    const refineHTML = runEndID() ? '' : foldHead('refine', 'Refine', '<label class="box-secs" title="Of 100 SCU of ore, how many come back refined at a refinery with no bonus. The refinery\'s quote shows it.">Comes back (%) <input type="number" min="0" max="100" placeholder="?" data-bind="tradeRefineYield" value="' + (yieldTyped ? esc(state.tradeRefineYield) : '') + '"></label>') + (tradeShut('refine') ? '' : refineRows());
     const overviewHTML = '<div class="tile full">' + foldHead('comm', 'Commodities', '') + (tradeShut('comm') ? '' : commRows()) + '</div>';
     const shipNote = ship ? '' : '<div class="warn">Pick a ship.</div>';
     const head = (title, extra) => '<div class="row"><h2>' + title + '</h2><span class="muted small push">' + extra + '</span></div>';
@@ -2944,7 +2963,8 @@
     return '<div class="bento">' + controls + tradeRunTile() + shipNote +
       '<div class="tile full trade-runs-tile">' + foldHead('runs', runEndID() ? 'Next from ' + esc(placeName(runEndID())) : 'Best runs', '<label class="box-secs">Secs per box <input type="number" min="0" max="120" data-bind="tradeBoxSeconds" value="' + esc(state.tradeBoxSeconds == null ? 12 : state.tradeBoxSeconds) + '"></label>') + (tradeShut('runs') ? '' : runsHTML) +
       (stacksHTML ? foldHead('stacks', 'Fill the hold', '') + (tradeShut('stacks') ? '' : stacksHTML) : '') +
-      foldHead('chains', 'Chains', '') + (tradeShut('chains') ? '' : chainsHTML) + '</div>' +
+      foldHead('chains', 'Chains', '') + (tradeShut('chains') ? '' : chainsHTML) +
+      refineHTML + '</div>' +
       detail + tradeLogTile() + overviewHTML + '</div>';
   }
 
@@ -3541,7 +3561,7 @@
       ui.tradeBusy = true; ui.tradeError = ''; render();
       const result = await api.syncTrade();
       ui.tradeBusy = false;
-      if (result && result.ok) { state.trade = { prices: result.prices, terminals: result.terminals, fetchedAt: result.fetchedAt }; ui.tradeCache = null; save(); }
+      if (result && result.ok) { state.trade = { prices: result.prices, terminals: result.terminals, yields: result.yields || [], fetchedAt: result.fetchedAt }; ui.tradeCache = null; save(); }
       else ui.tradeError = (result && result.error) || 'Could not reach UEX.';
       render();
     },
