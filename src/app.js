@@ -1878,6 +1878,26 @@
     return station ? station.locationID : null;
   }
   // "You are here", "228 km", "24 Gm" or "1 jump away".
+  // Every place that sells a part, one line each at that place's lowest price: nearest first when
+  // where you are is known, otherwise cheapest first. For the twirl-downs in Loadout.
+  function partPlaces(part, ctx) {
+    const best = new Map();
+    for (const o of Array.isArray(part.offers) ? part.offers : []) {
+      const key = o.placeID || o.place;
+      if (!best.has(key) || o.price < best.get(key).price) best.set(key, o);
+    }
+    const rows = [...best.values()].map((o) => Object.assign({}, o, o.placeID && ctx.distanceTo ? ctx.distanceTo(o.placeID) || {} : {}));
+    const far = (v) => (v.placeID && v.placeID === ctx.hereID ? -1 : v.distance == null ? Infinity : (v.jumps || 0) * 1e15 + v.distance);
+    rows.sort((x, y) => (ctx.distanceTo ? far(x) - far(y) : 0) || x.price - y.price || x.place.localeCompare(y.place));
+    if (!rows.length) return '<p class="muted small">Not sold in shops.</p>';
+    return '<table class="places"><tbody>' + rows.map((v) => '<tr><td><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</td><td>' + whereText(v, ctx.hereID) + '</td><td class="muted small">' + esc(v.shop || '') + '</td><td class="num">' + short(v.price) + '</td></tr>').join('') + '</tbody></table>';
+  }
+  const placesFold = (key, part, ctx, label) => {
+    const n = new Set((Array.isArray(part.offers) ? part.offers : []).map((o) => o.placeID || o.place)).size;
+    if (!n) return '';
+    const open = ui.open.has(key);
+    return '<button class="btn quiet fold-btn places-btn" data-action="toggle" data-id="' + esc(key) + '">' + (open ? '&minus;' : '+') + ' ' + (label || 'Sold at') + ' ' + plural(n, 'place') + '</button>' + (open ? partPlaces(part, ctx) : '');
+  };
   const whereText = (v, hereID) => (v.placeID && v.placeID === hereID ? 'You are here' : v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e8 ? fmt(v.distance / 1000) + ' km' : scoring.formatDistance(v.distance));
 
   // Everything the Loadout tab needs about the build, worked out once per draw.
@@ -2144,6 +2164,7 @@
         : close && close.items[0].priceEach === cheap.items[0].priceEach ? shopLine('Cheapest and closest', close)
           : shopLine('Cheapest', cheap) + (close ? shopLine('Closest', close)
             : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh.' : !state.locations.length ? 'Sync in Settings first.' : 'Choose where you are.') + '</span></div>')) +
+        placesFold('places:' + row.key + ':' + row.choice.uuid, row.choice, ctx, 'All') +
         '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn fit" data-action="build-equip" data-id="' + esc(row.key) + '">I have fitted it</button><button class="btn small-btn back"' + fit('') + '>' + putBack + '</button></div></div>';
     }
 
@@ -2152,8 +2173,15 @@
     const allOpen = ui.open.has(allKey);
     let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' All ' + listed.length + ' ' + spec.plural + ' that fit</button>';
     if (allOpen) {
-      const body = listed.map((p) => '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + esc(p.name) + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
-        '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>').join('');
+      // Click a part's name to see every place that sells it.
+      const body = listed.map((p) => {
+        const key = 'places:' + row.key + ':' + p.uuid;
+        const sold = Array.isArray(p.offers) && p.offers.length;
+        const open = sold && ui.open.has(key);
+        return '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + (sold ? '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' : '') + esc(p.name) + (sold ? '</button>' : '') + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
+          '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>' +
+          (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 2) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
+      }).join('');
       all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
     }
     return about + (recoHTML ? '<div class="recos">' + recoHTML + '</div>' : '') + buy + all;

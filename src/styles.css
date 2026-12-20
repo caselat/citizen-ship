@@ -993,3 +993,12 @@ input[type="number"] { appearance: textfield; }
 /* Deliveries: "Loading docks only", and the jobs it flags. */
 .filters label.dock-check { flex-direction: row; align-items: center; gap: 8px; height: 40px; font-size: 14px; color: var(--text); cursor: pointer; padding: 0 6px; }
 .warn.bad-dock { color: var(--red); font-weight: 700; }
+/* Loadout: every place that sells a part. */
+table.places { width: 100%; margin: 6px 0 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+table.places td { padding: 5px 14px 5px 0; border-top: 1px solid var(--ink-line); white-space: nowrap; }
+table.places td:first-child { width: 40%; }
+table.places .sys { margin-left: 8px; color: var(--ink-dim); font-size: 12px; }
+.places-btn { display: block; margin-top: 4px; }
+table.parts tr.places-row td { background: transparent; padding: 0 0 6px 22px; white-space: normal; }
+table.parts .part-name { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+table.parts .part-name i { display: inline-block; width: 14px; font-style: normal; opacity: .6; }
