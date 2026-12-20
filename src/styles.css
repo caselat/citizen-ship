@@ -980,3 +980,8 @@ input[type="number"] { appearance: textfield; }
 .tele-pass input { width: 100%; padding: 8px 10px; }
 .heading-note { margin: 0 0 10px; font-size: 14px; }
 .heading-note.bad { color: var(--red, #e5484d); font-weight: 600; }
+/* The contract the game is tracking, and time limits. */
+.tracking-line { margin-top: 6px; }
+.chip.time-left { background: transparent; color: inherit; border: 1px solid currentColor; }
+.chip.time-left.bad { color: var(--red); font-weight: 700; }
+.tracked-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }

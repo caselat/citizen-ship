@@ -760,15 +760,114 @@
     }
     return null;
   }
+  // ---- The contract the game is tracking (from telemetry) ---------------------------------
+  // The game sends its title, its top objective as text, how many objectives are done, and its time limit.
+  // The objective is read with the same reader as a screenshot, only there is nothing to misread.
+  function trackedParts(text) {
+    const t = String(text || '').trim();
+    const read = t ? parser.parse([{ text: 'PRIMARY OBJECTIVES', x: 0.5, y: 0.3, w: 0.1, h: 0.02 }, { text: t, x: 0.5, y: 0.34, w: 0.4, h: 0.02 }]) : null;
+    const line = read && read.lines && read.lines[0];
+    const collect = /Collect\s+(.+?)\s+from\s+(.+?)\.?\s*$/i.exec(t);
+    return { deliver: line && line.to ? { cargo: line.cargo || '', qty: line.qty || null, to: line.to } : null,
+      collect: collect ? { cargo: collect[1].trim(), from: collect[2].trim() } : null };
+  }
+  const stationPlace = (stationID) => { const st = state.stations.find((x) => x.id === stationID); return st && st.locationID ? st.locationID : ''; };
+  const placeKnown = (stationID) => !!stationPlace(stationID);
+  // The job the tracked contract is. Titles repeat (three "Junior Hauler..." at once), so cargo and places decide between twins.
+  function trackedJobFor(tc, parts) {
+    const key = titleKey(tc.title);
+    const sameTitle = (c) => { const k = titleKey(c.title); return k === key || (k.length >= 12 && (key.startsWith(k) || k.startsWith(key))); };
+    const open = state.contracts.filter((c) => !FINISHED.has(c.status) && c.status !== 'available' && sameTitle(c));
+    if (open.length <= 1) return open[0] || null;
+    const want = parts.deliver || parts.collect;
+    if (!want) return null;
+    const placeID = resolveLocation(parts.deliver ? parts.deliver.to : parts.collect.from).id;
+    const fits = open.filter((c) => planner.cargoRows(c).some((r) => String(r.cargo || '').toLowerCase() === want.cargo.toLowerCase() &&
+      (!placeID || stationPlace(parts.deliver ? r.toStationID : r.fromStationID) === placeID) && (!parts.deliver || !parts.deliver.qty || !r.qty || r.qty === parts.deliver.qty)));
+    return fits.length === 1 ? fits[0] : null;
+  }
+  // Blanks in a job are filled from the tracked objective. What was read or typed is never overwritten.
+  function fillFromTracked(job, parts) {
+    let changed = false;
+    const rows = Array.isArray(job.lines) ? job.lines : null;
+    if (rows && !rows.length && parts.deliver) {
+      const f = contractFields({ title: job.title, faction: job.faction, containerSize: job.containerSize, credits: job.rewardKnown === false ? '' : job.credits, rep: job.rep, riskLevel: job.riskLevel, requiresExternalCargo: job.requiresExternalCargo, status: job.status },
+        [{ cargo: parts.deliver.cargo, qty: parts.deliver.qty, from: parts.collect ? parts.collect.from : '', to: parts.deliver.to }]);
+      Object.assign(job, { lines: f.lines, cargoName: f.cargoName, quantity: f.quantity, originStationID: f.originStationID, destinationStationID: f.destinationStationID });
+      return true;
+    }
+    const row = rows && rows.length === 1 && !rows[0].package ? rows[0] : !rows ? job : null;
+    if (!row) return false;
+    const toKey = rows ? 'toStationID' : 'destinationStationID', fromKey = rows ? 'fromStationID' : 'originStationID';
+    if (parts.deliver) {
+      if (!placeKnown(row[toKey])) { row[toKey] = stationIDForName(parts.deliver.to); job.destinationStationID = row[toKey]; changed = true; }
+      if (parts.deliver.qty && rows && !row.qty) { row.qty = parts.deliver.qty; job.quantity = parts.deliver.qty; changed = true; }
+      if (parts.deliver.qty && !rows && !job.quantity) { job.quantity = parts.deliver.qty; changed = true; }
+      if (parts.deliver.cargo && rows && !row.cargo) { row.cargo = parts.deliver.cargo; job.cargoName = parts.deliver.cargo; changed = true; }
+    }
+    if (parts.collect && !placeKnown(row[fromKey])) { row[fromKey] = stationIDForName(parts.collect.from); job.originStationID = row[fromKey]; changed = true; }
+    return changed;
+  }
+  // A tracked delivery that is still not a job 20 seconds on (no screenshot read came through) is added from what the game says.
+  function scheduleTrackedAdd(tc, parts) {
+    if (!parts.deliver) return;
+    const key = titleKey(tc.title) + '|' + parts.deliver.cargo + '|' + parts.deliver.to + '|' + parts.deliver.qty;
+    if (ui.trackAddKey === key) return;
+    ui.trackAddKey = key;
+    clearTimeout(ui.trackAddTimer);
+    ui.trackAddTimer = setTimeout(() => {
+      const now = ui.tracked;
+      if (!now || now.jobID || titleKey(now.title) !== titleKey(tc.title) || !(ui.tele && ui.tele.status === 'connected')) return;
+      if (((ui.log && ui.log.unmatched) || []).some((u) => u.reading)) { ui.trackAddKey = ''; return; }
+      if (trackedJobFor(tc, parts)) return;
+      const f = contractFields({ title: tc.title, faction: tc.giver || '', status: 'accepted', credits: '' },
+        [{ cargo: parts.deliver.cargo, qty: parts.deliver.qty, from: parts.collect ? parts.collect.from : '', to: parts.deliver.to }]);
+      const job = Object.assign({ id: newID(), notes: 'From game telemetry' }, f, { needsReview: true }, tc.endsAt ? { deadline: tc.endsAt } : {});
+      state.contracts.push(job);
+      ui.tracked.jobID = job.id; ui.tracked.sig = '';
+      save();
+      setStatus('Added "' + tc.title + '" from the game. Its reward and pick up are not known: check it.');
+      if (!$('#draft-dialog').open) render();
+    }, 20000);
+  }
+  function applyTracked(tc) {
+    if (!tc || !tc.title) { const had = !!ui.tracked; ui.tracked = null; return had; }
+    const parts = trackedParts(tc.objective);
+    const job = trackedJobFor(tc, parts);
+    const sig = JSON.stringify([tc, job && job.id]);
+    if (ui.tracked && ui.tracked.sig === sig) return false;
+    ui.tracked = { sig, jobID: job ? job.id : '', title: tc.title, objective: tc.objective, done: tc.done, total: tc.total, endsAt: tc.endsAt };
+    if (job) {
+      if (tc.endsAt && job.deadline !== tc.endsAt) job.deadline = tc.endsAt;
+      fillFromTracked(job, parts);
+    } else scheduleTrackedAdd(tc, parts);
+    return true;
+  }
+  // "2 h 5 min left", red when under 20 minutes. '' when the job has no time limit.
+  function timeLeftHTML(endsAt) {
+    if (!endsAt) return '';
+    const mins = Math.round((endsAt - Date.now()) / 60000);
+    if (mins <= 0) return '<span class="chip time-left bad">Time is up</span>';
+    const text = mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min';
+    return '<span class="chip time-left' + (mins < 20 ? ' bad' : '') + '">' + text + ' left</span>';
+  }
+  // Deadlines count down, so the Deliveries screen is redrawn now and then while one is showing.
+  setInterval(() => {
+    if (ui.tab !== 'plan' || !state.contracts.some((c) => c.deadline && !FINISHED.has(c.status))) return;
+    const busy = $('#draft-dialog').open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+    if (!busy) render();
+  }, 30000);
+
   function startTelemetry() {
     if (!api.setTelemetry || !ui.teleAvailable) return;
-    if (!state.telemetryOn) ui.tele = null;
+    if (!state.telemetryOn) { ui.tele = null; ui.tracked = null; }
     api.setTelemetry({ enabled: !!state.telemetryOn, passphrase: state.telemetryPass || '', port: Number(state.telemetryPort) || 2942 });
   }
   function onTelemetry(message) {
     const was = ui.tele || {};
     ui.tele = { status: message.status, error: message.error || '', summary: message.summary || null, placed: false, placeName: '' };
     let changed = was.status !== message.status || was.error !== (message.error || '');
+    if (message.status !== 'connected' && ui.tracked) { ui.tracked = null; changed = true; }
     const s = message.summary;
     if (s && s.inGame) {
       const loc = telemetryPlace(s.location);
@@ -797,6 +896,7 @@
       // Quantum: where the drive is pointed, checked against the next stop of a trade run.
       const q = s.quantum && /ALIGNING|TRAVELING/.test(s.quantum.state || '') && s.quantum.destination ? s.quantum.destination.name : '';
       if (q !== (ui.teleHeading || '')) { ui.teleHeading = q; changed = true; }
+      if (applyTracked(s.contract)) changed = true;
       if (was.placeName !== ui.tele.placeName || (was.summary && was.summary.balance) !== s.balance) changed = true;
     }
     if (!changed) return;
@@ -1558,8 +1658,11 @@
   function viewDeliveries(scored) {
     const jobs = viewJobs(scored, true);
     // Adding jobs by hand or from saved images sits at the very bottom: most jobs come in from the game log or Ctrl+V.
-    if (!scored.length) return jobs.body + jobs.bar; // nothing to plan until there is a job
-    return viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body + jobs.bar;
+    // The game is tracking a contract that is not one of the jobs here.
+    const stray = ui.tracked && !ui.tracked.jobID
+      ? '<div class="tile outline tracked-note"><span class="chip ink">Tracking in the game</span> <strong>' + esc(ui.tracked.title) + '</strong>' + (ui.tracked.objective ? '<span class="small">' + esc(ui.tracked.objective) + '</span>' : '') + timeLeftHTML(ui.tracked.endsAt) + '</div>' : '';
+    if (!scored.length) return stray + jobs.body + jobs.bar; // nothing to plan until there is a job
+    return stray + viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body + jobs.bar;
   }
 
   function viewJobs(scored, parts) {
@@ -1583,11 +1686,13 @@
         const rep = repInfo(c);
         const quantum = quantumText(r);
         const colour = finished ? 'outline done' : mine ? 'fog on-colour' : '';
+        const tracking = !!(ui.tracked && ui.tracked.jobID === c.id);
         let html =
           '<div class="tile job ' + colour + '"><div><div class="route">' + routeHTML(scoring.routeStopIDs(c)) + '</div>' +
           '<div class="small"><span class="muted">' + esc([c.title, c.faction].filter(Boolean).join(', ')) + '</span>' +
           (c.status === 'available' ? '<span class="chip lilac">Offer</span>' : '') + (pickupIsHere(c) ? '<span class="chip green">Pick up here</span>' : '') +
-          '</div></div>' +
+          (tracking ? '<span class="chip ink">Tracking</span>' : '') + (finished ? '' : timeLeftHTML(c.deadline)) +
+          '</div>' + (tracking && ui.tracked.objective ? '<div class="small tracking-line">' + esc(ui.tracked.objective) + (ui.tracked.total ? ' <span class="muted">' + ui.tracked.done + ' of ' + ui.tracked.total + ' done</span>' : '') + '</div>' : '') + '</div>' +
           '<div class="money"><div class="numeral">' + (c.rewardKnown === false ? '?' : short(c.credits)) + '<small>aUEC</small></div></div>' +
           '<div class="facts"><span>' + (packageOnly(c) ? '<b>Package</b> ' : '<b>' + fmt(c.quantity) + ' SCU</b> ') + (packageOnly(c) && !cargo.length && /^package$/i.test(c.cargoName || '') ? '' : cargo.length ? cargo.length + ' loads, ' + (cargoKinds === 1 ? esc(cargo[0].cargo) : cargoKinds + ' cargo types') : esc(c.cargoName)) + (c.containerSize ? ', ' + esc(c.containerSize) + ' SCU boxes' : '') + '</span>' +
           (rep.source === 'none' ? '<span>Rep unknown</span>' : '<span><b>+' + short(rep.rep) + '</b> rep</span>') +
