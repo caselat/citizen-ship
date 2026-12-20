@@ -13,6 +13,7 @@
   // Everything in `state` is saved to disk. `ui` is not.
   const state = {
     // Trade tab
+    telemetryOn: false, telemetryPass: '', telemetryPort: 2942, // the game's own telemetry feed, with the passphrase the game shows in its options
     tradeRefineYield: 0, // Refine: % of ore that comes back refined, before a refinery's bonus. 0 = not typed yet
     tradeBoxSeconds: 12, // seconds to load one box by hand, counted into a trade run's time
     tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate', tradeStops: 'any', tradeExtraPct: 10, tradeStock: {}, tradeBuild: { lines: [] },
@@ -728,6 +729,8 @@
     const loc = gamelog.matchPlace(place, state.locations, locations);
     ui.log.place = { text: place ? place.text : event.code, name: loc ? loc.name : '', time: event.time };
     if (!loc) return false;
+    // While game telemetry is giving the place, it is the better source: it names the place itself.
+    if (ui.tele && ui.tele.status === 'connected' && ui.tele.placed) return false;
     // A place you chose yourself after the log's last mention stays.
     if (state.hereFrom === 'you' && state.hereConfirmedAt && event.time && new Date(state.hereConfirmedAt) > new Date(event.time)) return false;
     const id = stationIDForLocation(loc);
@@ -738,6 +741,93 @@
     if (changed) state.tradeUseHere = true;
     confirmHere();
     return changed;
+  }
+
+  // ---- Game telemetry: the game's own feed of where you are and what you have -------------
+  // Where the game says you are, as a place the app knows. The hierarchy runs system, planet, moon, place;
+  // only a station, outpost or landing zone counts, so flying past a planet does not move you.
+  const HERE_KINDS = /station|outpost|landingzone|city|settlement|manmade/i;
+  function telemetryPlace(hierarchy) {
+    if (!hierarchy || hierarchy.length < 2 || !state.locations.length) return null;
+    const system = String(hierarchy[0].name || '').toLowerCase();
+    const inSystem = state.locations.filter((l) => String(l.system || '').toLowerCase() === system);
+    const pool = inSystem.length ? inSystem : state.locations;
+    for (let i = hierarchy.length - 1; i >= 1; i--) {
+      const m = hierarchy[i].name ? locations.matchLocation(hierarchy[i].name, pool) : null;
+      if (!m || m.how === 'region' || !HERE_KINDS.test(String(m.location.type || '').replace(/[^a-z]/gi, ''))) continue;
+      // A loose match is trusted only for the innermost name.
+      if (m.how === 'exact' || i === hierarchy.length - 1) return m.location;
+    }
+    return null;
+  }
+  function startTelemetry() {
+    if (!api.setTelemetry || !ui.teleAvailable) return;
+    if (!state.telemetryOn) ui.tele = null;
+    api.setTelemetry({ enabled: !!state.telemetryOn, passphrase: state.telemetryPass || '', port: Number(state.telemetryPort) || 2942 });
+  }
+  function onTelemetry(message) {
+    const was = ui.tele || {};
+    ui.tele = { status: message.status, error: message.error || '', summary: message.summary || null, placed: false, placeName: '' };
+    let changed = was.status !== message.status || was.error !== (message.error || '');
+    const s = message.summary;
+    if (s && s.inGame) {
+      const loc = telemetryPlace(s.location);
+      if (loc) {
+        ui.tele.placed = true; ui.tele.placeName = loc.name;
+        const id = stationIDForLocation(loc);
+        if (state.currentLocationID !== id || state.hereFrom !== 'log') {
+          state.currentLocationID = id; state.hereFrom = 'log'; state.tradeUseHere = true; ui.tradeCache = null; changed = true;
+        }
+        confirmHere();
+      } else { ui.tele.placed = !!was.placed && was.status === 'connected'; ui.tele.placeName = was.placeName || ''; }
+      // "I can spend" follows your balance, so plans are sized to what you have.
+      if (s.balance != null && s.balance !== ui.teleBalance) {
+        ui.teleBalance = s.balance;
+        if (Number(state.tradeBudget) !== s.balance) { state.tradeBudget = s.balance; ui.tradeCache = null; changed = true; }
+      }
+      // The ship you are flying becomes the Trade ship, when it is one of yours.
+      const flying = s.vehicle && (s.vehicle.className || s.vehicle.name) ? s.vehicle.className + '|' + s.vehicle.name : '';
+      if (flying && flying !== ui.teleFlying) {
+        const slug = String(s.vehicle.className || '').toLowerCase().replace(/_/g, '-');
+        const named = String(s.vehicle.name || '').toLowerCase();
+        const ship = activeShips().find((x) => slug && x.slug === slug) || activeShips().find((x) => named && String(x.name || '').toLowerCase() === named);
+        if (ship && state.tradeShipID !== ship.id) { state.tradeShipID = ship.id; ui.tradeCache = null; changed = true; }
+      }
+      ui.teleFlying = flying;
+      // Quantum: where the drive is pointed, checked against the next stop of a trade run.
+      const q = s.quantum && /ALIGNING|TRAVELING/.test(s.quantum.state || '') && s.quantum.destination ? s.quantum.destination.name : '';
+      if (q !== (ui.teleHeading || '')) { ui.teleHeading = q; changed = true; }
+      if (was.placeName !== ui.tele.placeName || (was.summary && was.summary.balance) !== s.balance) changed = true;
+    }
+    if (!changed) return;
+    save();
+    const busy = $('#draft-dialog').open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+    if (!busy) render();
+  }
+  function viewTelemetry() {
+    if (!ui.teleAvailable) return ''; // only where the telemetry reader is present
+    const t = ui.tele || { status: 'off' };
+    const s = t.summary;
+    const lines = {
+      off: 'Off.',
+      missing: 'A part is missing. Close the app and start it again with start-test.bat.',
+      nopass: 'Paste the passphrase below.',
+      connecting: 'Connecting.',
+      waiting: 'Waiting for Star Citizen. In the game, Game Telemetry must be set to Yes.',
+      passphrase: 'The game did not accept the passphrase. Copy it again from the game.',
+      connected: s && !s.inGame ? 'Connected. Waiting for you to load in.' : 'Connected.',
+    };
+    const rows = t.status === 'connected' && s && s.inGame
+      ? (s.player ? '<li><span>Player</span><span class="amount">' + esc(s.player) + '</span></li>' : '') +
+        '<li><span>Place</span><span class="amount">' + esc(t.placeName || ((s.location || []).map((l) => l.name).filter(Boolean).slice(-1)[0] || 'not known') + (t.placeName ? '' : ' (not a stop)')) + '</span></li>' +
+        (s.balance != null ? '<li><span>Balance</span><span class="amount">' + fmt(s.balance) + ' aUEC</span></li>' : '') +
+        (s.vehicle && s.vehicle.name ? '<li><span>Flying</span><span class="amount">' + esc(s.vehicle.name) + '</span></li>' : '')
+      : '';
+    return '<div class="tile span-4"><h2>Game telemetry</h2>' +
+      '<ul class="list"><li><span>Status</span><span class="amount">' + esc(lines[t.status] || lines.off) + (t.error && t.status !== 'missing' ? ' ' + esc(t.error) : '') + '</span></li>' + rows + '</ul>' +
+      '<div class="checks"><label class="check-line"><input type="checkbox" data-bind="telemetryOn"' + (state.telemetryOn ? ' checked' : '') + '><span>Use game telemetry for where I am, my balance and my ship</span></label></div>' +
+      (state.telemetryOn ? '<label class="field tele-pass"><span class="muted small">Passphrase</span><input type="text" autocomplete="off" spellcheck="false" data-bind="telemetryPass" value="' + esc(state.telemetryPass || '') + '" placeholder="Paste it here"></label>' +
+        '<p class="muted small">In the game: Options, then Comms, FOIP, VR &amp; Head Tracking. Set Game Telemetry to Yes and click Game Telemetry Passphrase to copy it.</p>' : '') + '</div>';
   }
 
   // Every accept the app sees this session, and what it did with it (for the debug report).
@@ -2728,6 +2818,14 @@
     const mins = Math.round((Date.now() - run.startedAt) / 60000);
     const finished = all.every((k) => run.done.includes(k));
     const item = { hops: liveHops(run) };
+    // From game telemetry: the quantum target, flagged when it is not the next stop.
+    let heading = '';
+    if (ui.teleHeading && nextStop >= 0 && ui.tele && ui.tele.status === 'connected') {
+      const want = runLoc(stops[nextStop].loc);
+      const m = locations.matchLocation(ui.teleHeading, state.locations);
+      const same = want && m && m.how !== 'region' && m.location.id === want.id;
+      heading = '<p class="heading-note' + (same ? '' : ' bad') + '">Quantum to ' + esc(ui.teleHeading) + (same ? '' : '. Next stop is ' + esc(want ? want.name : '') + '.') + '</p>';
+    }
     const rows = stops.map((st, i) => '<li class="' + (i === nextStop ? 'next' : '') + '"><span class="n ' + (i === 0 ? 'pick' : i === stops.length - 1 ? 'drop' : 'both') + '">' + (i + 1) + '</span><span>' +
       tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') + guideLine(runLoc(st.loc)) +
       st.jobs.map((j) => jobLine(run, j) +
@@ -2738,7 +2836,7 @@
     return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(runExpected(run)) + ' aUEC</h2>' +
       '<span class="muted small push">' + run.done.length + ' of ' + all.length + '</span>' +
       (finished ? '<button class="btn small-btn toggle on" data-action="trade-finish">Finish run</button>' : '<button class="btn small-btn" data-action="trade-end">End run</button>') + '</div>' +
-      '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' + runFillTile(run, stops[nextStop]) +
+      '<div class="trade-detail"><div class="trade-steps">' + heading + '<ol class="map-key trade-key">' + rows + '</ol>' + runFillTile(run, stops[nextStop]) +
       '</div>' +
       (nextStop >= 0 ? '<div class="trade-local">' + localMapSVG(runLoc(stops[nextStop].loc)) + '</div>' : '') +
       '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
@@ -3030,7 +3128,7 @@
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
       '<div class="tile"><h2>Start over</h2>' +
       '<div class="row"><button class="btn" data-action="clear-all">Clear job data</button><button class="btn" data-action="clear-trade">Clear trade data</button><button class="btn" data-action="clear-ships">Clear ship data</button></div></div>' +
-      viewGameLog() +
+      viewGameLog() + viewTelemetry() +
       '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label>' +
         '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big']], state.size) + '</select></label></div>' +
       // Keep game focused and Debug mode need the desktop app.
@@ -4037,6 +4135,7 @@
     }
     if (el.dataset.bind) {
       state[el.dataset.bind] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value;
+      if (/^telemetry/.test(el.dataset.bind)) startTelemetry();
       save(); render();
     } else if (el.dataset.field && ui.draft) {
       draftRowEdited(el, true);
@@ -4186,6 +4285,7 @@
         savedAt: new Date().toISOString(),
         note: 'Citizen Ship debug report. Holds your real jobs. Stays in this folder.',
         window: { width: window.innerWidth, height: window.innerHeight, status: ui.status },
+        telemetry: api.telemetrySample ? await api.telemetrySample().catch(() => null) : null,
         gameLog: { status: ui.log && ui.log.status, path: ui.log && ui.log.path, autoCapture: !!state.autoCapture, liveView: !!state.liveView, accepts: ui.acceptLog || [] },
         settings: { priority: state.priority, planStyle: state.planStyle, selectedShip: state.selectedShipID, considerAllShips: state.considerAllShips, whereIAm: state.currentLocationID === 'auto' ? null : place(state.currentLocationID),
           systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground, size: state.size, keepGameFocus: !!state.keepGameFocus,
@@ -4443,6 +4543,7 @@
     if (api.appVersion) api.appVersion().then((version) => { $('header .role').textContent = version ? 'v' + version : ''; }).catch(() => {});
     if (api.onGameLog) {
       api.onGameLog(onGameLog);
+      if (api.onTelemetry && api.hasTelemetry) api.hasTelemetry().then((yes) => { ui.teleAvailable = !!yes; if (!yes) return; api.onTelemetry(onTelemetry); startTelemetry(); if (ui.tab === 'settings') render(); }).catch(() => {});
       if (api.onTrayFocusToggle) api.onTrayFocusToggle(() => { state.keepGameFocus = !state.keepGameFocus; save(); render(); });
       startGameLog().then(() => { if (ui.tab === 'settings') render(); });
       keepFeed();

@@ -975,3 +975,8 @@ input[type="number"] { appearance: textfield; }
 .refine-table td .muted.small { white-space: nowrap; }
 .refine-note { margin: 6px 0 0; }
 .refine-table .buy-from { padding-left: 18px; }
+/* Game telemetry: the passphrase box. */
+.tele-pass { display: flex; flex-direction: column; gap: 4px; max-width: 420px; margin: 12px 0 8px; }
+.tele-pass input { width: 100%; padding: 8px 10px; }
+.heading-note { margin: 0 0 10px; font-size: 14px; }
+.heading-note.bad { color: var(--red, #e5484d); font-weight: 600; }

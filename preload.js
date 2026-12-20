@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld('hc', {
   platform: process.platform,
   setGround: (dark) => ipcRenderer.invoke('window:ground', !!dark),
   setFocusable: (on) => ipcRenderer.invoke('window:focusable', !!on),
+  // Game telemetry: the game's own local feed. config: { enabled, passphrase, port }.
+  hasTelemetry: () => ipcRenderer.invoke('telemetry:available'),
+  setTelemetry: (config) => ipcRenderer.invoke('telemetry:set', config),
+  onTelemetry: (callback) => ipcRenderer.on('telemetry:update', (_event, message) => callback(message)),
+  telemetrySample: () => ipcRenderer.invoke('telemetry:sample'),
   // The tray icon shows the Keep game focused setting and can flip it.
   reportGameFocus: (on) => ipcRenderer.invoke('tray:focus', !!on),
   onTrayFocusToggle: (callback) => ipcRenderer.on('tray:toggle-focus', () => callback()),
