@@ -13,6 +13,7 @@
   // Everything in `state` is saved to disk. `ui` is not.
   const state = {
     // Trade tab
+    loadingDocksOnly: false, // Hull C, D, E: a stop with no loading dock listed counts as a no
     telemetryOn: false, telemetryPass: '', telemetryPort: 2942, // the game's own telemetry feed, with the passphrase the game shows in its options
     tradeRefineYield: 0, // Refine: % of ore that comes back refined, before a refinery's bonus. 0 = not typed yet
     tradeBoxSeconds: 12, // seconds to load one box by hand, counted into a trade run's time
@@ -322,7 +323,10 @@
     if (!station) return null;
     // From the synced facility data only. Yes or no ticks saved by older
     // versions are ignored, because there is no longer a screen to change them.
-    return stationAmenities(station).includes('Loading Dock') ? true : null;
+    if (stationAmenities(station).includes('Loading Dock')) return true;
+    // "Loading docks only": a known place with no loading dock listed is a no, so the jobs that stop there stand out.
+    if (state.loadingDocksOnly && station.locationID && ((state.amenities || {})['Loading Dock'] || []).length) return false;
+    return null;
   }
 
   // True when a station is tied to a location that has a starmap position.
@@ -592,7 +596,7 @@
     } else {
       const step = run.steps[nextIndex];
       hero =
-        '<div class="tile red span-3 on-colour"><div class="row"><div class="label">Stop ' + (nextIndex + 1) + ' of ' + run.steps.length + ', ' + where(step) + '</div>' +
+        '<div class="tile red span-3 on-colour' + (ui.goUntil > Date.now() ? ' go' : '') + '"><div class="row"><div class="label">Stop ' + (nextIndex + 1) + ' of ' + run.steps.length + ', ' + where(step) + '</div>' +
         '<button class="btn small push" data-action="run-stop" data-id="' + nextIndex + '">Tick all</button></div>' +
         '<p class="headline" style="margin:18px 0 14px">' + esc(step.stationName) + '</p>' + checks(step, nextIndex) + '</div>';
     }
@@ -847,16 +851,8 @@
       const next = which === 'all' ? 'completed' : 'inTransit';
       if (which === 'all' || ['accepted', 'traveling', 'docked', 'loading'].includes(job.status)) { job.status = next; any = true; }
     }
-    if (any) goFlash();
+    if (any) { ui.goUntil = Date.now() + 2600; ui.goJob = contractID; }
     return any;
-  }
-  function goFlash() {
-    const old = document.getElementById('go-flash');
-    if (old) old.remove();
-    const el = document.createElement('div');
-    el.id = 'go-flash';
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 2600);
   }
   // What the tracked contract says is done: its pick up (an objective finished, or deliveries counted), or all of it.
   function tickFromTracked(job, tc) {
@@ -886,7 +882,7 @@
     if (!endsAt) return '';
     const mins = Math.round((endsAt - Date.now()) / 60000);
     if (mins <= 0) return '<span class="chip time-left bad">Time is up</span>';
-    const text = mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min';
+    const text = mins >= 2880 ? Math.round(mins / 1440) + ' days' : mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min';
     return '<span class="chip time-left' + (mins < 20 ? ' bad' : '') + '">' + text + ' left</span>';
   }
   // Deadlines count down, so the Deliveries screen is redrawn now and then while one is showing.
@@ -1556,6 +1552,7 @@
       '<label>Priority<select data-bind="priority">' + options(scoring.PRIORITIES.map((p) => [p, p]), state.priority) + '</select></label>' +
       '<label>Ship<select data-bind="selectedShipID">' + options(shipOptions, state.selectedShipID) + '</select></label>' +
       herePicker() +
+      (activeShips().some(shipExternalOnly) ? '<label class="dock-check" title="Treat any stop with no loading dock listed as one a Hull C, D or E cannot use"><input type="checkbox" data-bind="loadingDocksOnly"' + (state.loadingDocksOnly ? ' checked' : '') + '><span>Loading docks only</span></label>' : '') +
       '</div>' +
       '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune</summary><div class="filters" style="margin-top:8px">' +
       '<label>How picky<select data-bind="planStyle">' +
@@ -1704,6 +1701,16 @@
     return stray + viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body + jobs.bar;
   }
 
+  // With "Loading docks only" on: the stops of a job a Hull C, D or E cannot use, and which of your ships that is.
+  function dockless(c) {
+    if (!state.loadingDocksOnly) return null;
+    const pick = state.ships.find((s) => s.id === state.selectedShipID);
+    const ship = pick && shipExternalOnly(pick) ? pick : activeShips().find(shipExternalOnly);
+    if (!ship) return null;
+    const places = [...new Set(scoring.routeStopIDs(c))].filter((id) => externalCargoAt(state.stations.find((st) => st.id === id)) === false).map(stationName);
+    return places.length ? { ship: ship.name, places } : null;
+  }
+
   function viewJobs(scored, parts) {
     const together = (top, body) => (parts ? { bar: top, body } : top + body);
     const bar =
@@ -1724,7 +1731,7 @@
         const cargoKinds = new Set(cargo.map((l) => String(l.cargo).toLowerCase())).size;
         const rep = repInfo(c);
         const quantum = quantumText(r);
-        const colour = finished ? 'outline done' : mine ? 'fog on-colour' : '';
+        const colour = (finished ? 'outline done' : mine ? 'fog on-colour' : '') + (ui.goJob === c.id && ui.goUntil > Date.now() ? ' go' : '');
         const tracking = !!(ui.tracked && ui.tracked.jobID === c.id);
         let html =
           '<div class="tile job ' + colour + '"><div><div class="route">' + routeHTML(scoring.routeStopIDs(c)) + '</div>' +
@@ -1744,6 +1751,8 @@
           const sameRoute = cargo.every((l) => l.from === cargo[0].from && l.to === cargo[0].to);
           html += '<div class="chips full">' + cargo.map((l) => '<span class="chip' + (mine ? ' ink' : '') + '">' + (l.package ? '' : (l.quantity == null ? '?' : fmt(l.quantity)) + ' ') + esc(l.cargo) + (sameRoute ? '' : ' to ' + esc(l.to || '?')) + '</span>').join('') + '</div>';
         }
+        const noDock = !finished ? dockless(c) : null;
+        if (noDock) html += '<div class="warn full bad-dock">No loading dock at ' + esc(noDock.places.join(', ')) + '. The ' + esc(noDock.ship) + ' cannot load or unload there.</div>';
         if (c.rewardKnown === false) html += '<div class="warn full">Reward was not read. Edit the job to enter it.</div>';
         const trips = (r.chosen.reasons || []).find((reason) => reason.startsWith('Too small for one trip'));
         if (trips) html += '<div class="warn full">' + esc(r.chosen.shipName) + ': ' + esc(trips) + '.</div>';
