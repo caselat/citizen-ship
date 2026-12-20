@@ -578,7 +578,7 @@
     };
     const checks = (step, si) =>
       step.actions.map((a, ai) =>
-        '<label class="check' + (a.done ? ' done' : '') + '"><input type="checkbox" data-run="' + si + ':' + ai + '"' + (a.done ? ' checked' : '') + '>' +
+        '<label class="check' + (a.done ? ' done' : '') + (ui.ticked && ui.ticked.get(si + ':' + ai) > Date.now() ? ' ticked' : '') + '"><input type="checkbox" data-run="' + si + ':' + ai + '"' + (a.done ? ' checked' : '') + '>' +
         '<span class="verb">' + (a.type === 'unload' ? 'Unload' : 'Load') + '</span><span>' + esc(amountText(a.qty, a.package)) + esc(a.cargo) +
         ' <span class="for">' + (a.type === 'load' ? 'for ' + esc(a.to) + ', ' : '') + esc(jobTitle(a.contractID)) + '</span></span></label>'
       ).join('');
@@ -830,6 +830,43 @@
       if (!$('#draft-dialog').open) render();
     }, 20000);
   }
+  // Ticks a job's run steps when the game shows them done: 'load' ticks its pick ups, 'all' its drop offs too.
+  // Nothing is ever unticked. With no run going, the job's status moves on instead. A green flash says "move on".
+  function autoTick(contractID, which) {
+    const job = state.contracts.find((c) => c.id === contractID);
+    let any = false;
+    const run = state.run;
+    if (run && run.contractIDs.includes(contractID)) {
+      run.steps.forEach((step, si) => step.actions.forEach((act, ai) => {
+        if (act.contractID !== contractID || act.done || (which !== 'all' && act.type !== 'load')) return;
+        act.done = true; any = true;
+        (ui.ticked = ui.ticked || new Map()).set(si + ':' + ai, Date.now() + 6000);
+      }));
+      if (any) syncRunProgress();
+    } else if (job && !FINISHED.has(job.status)) {
+      const next = which === 'all' ? 'completed' : 'inTransit';
+      if (which === 'all' || ['accepted', 'traveling', 'docked', 'loading'].includes(job.status)) { job.status = next; any = true; }
+    }
+    if (any) goFlash();
+    return any;
+  }
+  function goFlash() {
+    const old = document.getElementById('go-flash');
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.id = 'go-flash';
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+  // What the tracked contract says is done: its pick up (an objective finished, or deliveries counted), or all of it.
+  function tickFromTracked(job, tc) {
+    const count = /(\d+)\s*\/\s*(\d+)\W{0,2}SCU/i.exec(tc.objective || '');
+    const delivered = count ? Number(count[1]) : 0, wanted = count ? Number(count[2]) : 0;
+    if ((tc.total > 0 && tc.done >= tc.total) || (wanted > 0 && delivered >= wanted)) return autoTick(job.id, 'all');
+    const loads = state.run ? [].concat(...state.run.steps.map((st) => st.actions)).filter((x) => x.contractID === job.id && x.type === 'load').length : 1;
+    if (tc.done >= Math.max(1, loads) || delivered > 0) return autoTick(job.id, 'load');
+    return false;
+  }
   function applyTracked(tc) {
     if (!tc || !tc.title) { const had = !!ui.tracked; ui.tracked = null; return had; }
     const parts = trackedParts(tc.objective);
@@ -840,6 +877,7 @@
     if (job) {
       if (tc.endsAt && job.deadline !== tc.endsAt) job.deadline = tc.endsAt;
       fillFromTracked(job, parts);
+      tickFromTracked(job, tc);
     } else scheduleTrackedAdd(tc, parts);
     return true;
   }
@@ -1270,6 +1308,7 @@
     if (job.status === status) return false;
     job.status = status;
     job.endedInGame = event.result; // 'complete' | 'failed' | 'abandoned'
+    if (event.result === 'complete') autoTick(job.id, 'all'); // the game says it is done: tick its steps in the run
     return true;
   }
 
