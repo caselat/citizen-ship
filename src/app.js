@@ -855,13 +855,23 @@
     return any;
   }
   // What the tracked contract says is done: its pick up (an objective finished, or deliveries counted), or all of it.
-  function tickFromTracked(job, tc) {
+  // What the tracked contract says is done. The game's exact signal for a finished pick up is not documented, so any of these counts:
+  // an objective more marked done, an objective gone from the list, the top objective changing from Collect to Deliver,
+  // or deliveries counted. A drop off is done when the count reaches the total, or every objective is done.
+  function tickFromTracked(job, tc, prev) {
     const count = /(\d+)\s*\/\s*(\d+)\W{0,2}SCU/i.exec(tc.objective || '');
     const delivered = count ? Number(count[1]) : 0, wanted = count ? Number(count[2]) : 0;
     if ((tc.total > 0 && tc.done >= tc.total) || (wanted > 0 && delivered >= wanted)) return autoTick(job.id, 'all');
     const loads = state.run ? [].concat(...state.run.steps.map((st) => st.actions)).filter((x) => x.contractID === job.id && x.type === 'load').length : 1;
-    if (tc.done >= Math.max(1, loads) || delivered > 0) return autoTick(job.id, 'load');
+    const collecting = (t) => /^\W*Collect\b/i.test(t || '');
+    const moved = prev && prev.jobID === job.id && (tc.done > prev.done || (prev.total > 0 && tc.total < prev.total) || (collecting(prev.objective) && !collecting(tc.objective)));
+    if (tc.done >= Math.max(1, loads) || delivered > 0 || moved) return autoTick(job.id, 'load');
     return false;
+  }
+  // Every change of the tracked contract, kept for the debug report: what the game said, and what the app made of it.
+  function noteTracked(tc, job, ticked) {
+    const entry = { at: new Date().toISOString(), title: tc.title, objective: tc.objective, done: tc.done, total: tc.total, job: job ? job.title + ' (' + job.status + ')' : 'no matching job', ticked: !!ticked };
+    state.trackedTrail = (state.trackedTrail || []).concat([entry]).slice(-60);
   }
   function applyTracked(tc) {
     if (!tc || !tc.title) { const had = !!ui.tracked; ui.tracked = null; return had; }
@@ -869,12 +879,13 @@
     const job = trackedJobFor(tc, parts);
     const sig = JSON.stringify([tc, job && job.id]);
     if (ui.tracked && ui.tracked.sig === sig) return false;
+    const prev = ui.tracked && titleKey(ui.tracked.title) === titleKey(tc.title) ? ui.tracked : null;
     ui.tracked = { sig, jobID: job ? job.id : '', title: tc.title, objective: tc.objective, done: tc.done, total: tc.total, endsAt: tc.endsAt };
     if (job) {
       if (tc.endsAt && job.deadline !== tc.endsAt) job.deadline = tc.endsAt;
       fillFromTracked(job, parts);
-      tickFromTracked(job, tc);
-    } else scheduleTrackedAdd(tc, parts);
+      noteTracked(tc, job, tickFromTracked(job, tc, prev));
+    } else { noteTracked(tc, null, false); scheduleTrackedAdd(tc, parts); }
     return true;
   }
   // "2 h 5 min left", red when under 20 minutes. '' when the job has no time limit.
@@ -4439,6 +4450,7 @@
         note: 'Citizen Ship debug report. Holds your real jobs. Stays in this folder.',
         window: { width: window.innerWidth, height: window.innerHeight, status: ui.status },
         telemetry: api.telemetrySample ? await api.telemetrySample().catch(() => null) : null,
+        trackedContract: { now: ui.tracked || null, trail: state.trackedTrail || [] },
         gameLog: { status: ui.log && ui.log.status, path: ui.log && ui.log.path, autoCapture: !!state.autoCapture, liveView: !!state.liveView, accepts: ui.acceptLog || [] },
         settings: { priority: state.priority, planStyle: state.planStyle, selectedShip: state.selectedShipID, considerAllShips: state.considerAllShips, whereIAm: state.currentLocationID === 'auto' ? null : place(state.currentLocationID),
           systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground, size: state.size, keepGameFocus: !!state.keepGameFocus,
