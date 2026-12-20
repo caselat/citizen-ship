@@ -2287,4 +2287,18 @@ test('refine: where to take ore, with what buying it would make when a terminal 
   assert.deepStrictEqual(tr.trimYields([{ commodity_name: 'Borase', star_system_name: 'Stanton', space_station_name: 'MIC-L5', value: 9 }, { commodity_name: '', value: 3 }]), [{ name: 'Borase', system: 'stanton', place: 'MIC-L5', moon: '', planet: '', value: 9 }]);
 });
 
+test('Alpha 5.0 objective wording: "Deliver Carbon to <place>: 0/290 SCU", read on Casey\'s PC on 20 Dec', () => {
+  const lines = [{"text": "Reward", "x": 0.592, "y": 0.179, "w": 0.015, "h": 0.012}, {"text": "PRIMARY OBJECTIVES", "x": 0.572, "y": 0.29, "w": 0.069, "h": 0.017}, {"text": "\u00c4 301.250", "x": 0.685, "y": 0.179, "w": 0.021, "h": 0.014}, {"text": "Junior Hauler Needed for Direct Medium", "x": 0.427, "y": 0.193, "w": 0.122, "h": 0.025}, {"text": "Shipment", "x": 0.428, "y": 0.225, "w": 0.029, "h": 0.031}, {"text": "DETAILS", "x": 0.428, "y": 0.29, "w": 0.026, "h": 0.016}, {"text": "that can handle containers up to 8 SCU in size.", "x": 0.428, "y": 0.437, "w": 0.081, "h": 0.014}, {"text": "O Deliver Carbon to The Golden Riviera on Pyro Ill: 0/290", "x": 0.572, "y": 0.327, "w": 0.12, "h": 0.016}, {"text": "SCU", "x": 0.578, "y": 0.345, "w": 0.008, "h": 0.013}, {"text": "O Collect Carbon from Checkmate.", "x": 0.579, "y": 0.371, "w": 0.073, "h": 0.013}];
+  const d = parser.parse(lines);
+  assert.strictEqual(d.lines.length, 1);
+  assert.strictEqual(d.lines[0].cargo, 'Carbon');
+  assert.strictEqual(d.lines[0].qty, 290);
+  assert.strictEqual(d.lines[0].to, 'The Golden Riviera on Pyro Ill');
+  assert.strictEqual(d.lines[0].from, 'Checkmate.');
+  // The older wording still reads.
+  const old = parser.parse(lines.map((l) => (/Deliver/.test(l.text) ? Object.assign({}, l, { text: 'O Deliver 0/290 SCU of Carbon to The Golden Riviera on' }) : l.text === 'SCU' ? Object.assign({}, l, { text: 'Pyro Ill.' }) : l)));
+  assert.strictEqual(old.lines[0].qty, 290);
+  assert.strictEqual(old.lines[0].cargo, 'Carbon');
+});
+
 console.log('\n' + passed + ' passed');

@@ -326,12 +326,14 @@
       }
     }
     for (const line of objectiveLines) {
-      // Two wordings exist: "Deliver 0/6 SCU of Ship Ammunition to <place>" and,
+      // Three wordings exist: "Deliver 0/6 SCU of Ship Ammunition to <place>" and,
       // under a "Collect" line that already names the cargo, "Deliver 0/2 SCU to <place>".
       // The short form is only accepted on a line that says "Deliver", so a
       // sentence such as "(4 SCU or smaller) that needs to be..." is not mistaken for one.
       const d = line.text.match(/(\S+)\s*SCU\s+of\s+(.+?)\s+to\s+(.+)/i) ||
-        (/De\w{2,5}er\b/i.test(line.text) ? line.text.match(/(\d+\s*\/\s*\d+)\W{0,2}SCU()\s+to\s+(.+)/i) : null);
+        (/De\w{2,5}er\b/i.test(line.text) ? line.text.match(/(\d+\s*\/\s*\d+)\W{0,2}SCU()\s+to\s+(.+)/i) : null) ||
+        // Since Alpha 5.0 the count comes last: "Deliver Carbon to The Golden Riviera on Pyro III: 0/290 SCU".
+        ((m5) => (m5 ? [m5[0], m5[3], m5[1], m5[2]] : null))(line.text.match(/De\w{2,5}er\s+(.+?)\s+to\s+(.+?)\s*[:;.,]?\s*(\d+\s*\/\s*\d+)\W{0,2}SCU\b/i));
       if (d) {
         const last = collections.length ? collections[collections.length - 1] : null;
         const cargo = d[2].trim() || (last ? last.cargo : '');
