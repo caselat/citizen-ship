@@ -185,10 +185,10 @@
   }
 
   // Ship components this app covers, by the wiki's item type.
-  const COMPONENT_KINDS = { Shield: 'shield', PowerPlant: 'power', Cooler: 'cooler', QuantumDrive: 'quantum' };
-  const COMPONENT_ORDER = ['shield', 'power', 'cooler', 'quantum'];
+  const COMPONENT_KINDS = { Shield: 'shield', PowerPlant: 'power', Cooler: 'cooler', QuantumDrive: 'quantum', Radar: 'radar' };
+  const COMPONENT_ORDER = ['shield', 'power', 'cooler', 'quantum', 'radar'];
   // The one figure each kind is judged by.
-  const MAIN_FIGURE = { shield: 'hp', power: 'power', cooler: 'cooling', quantum: 'speed' };
+  const MAIN_FIGURE = { shield: 'hp', power: 'power', cooler: 'cooling', quantum: 'speed', radar: 'sens' };
 
   // What a component does, from its item record. Field names are the wiki's:
   //   shield.max_health, shield.regen_rate
@@ -202,6 +202,15 @@
     if (kind === 'shield') { const sh = it.shield || {}; return { kind, hp: num(sh.max_health), regen: num(sh.regen_rate) }; }
     if (kind === 'power') return { kind, power: num((it.power_plant || {}).power_segment_generation) };
     if (kind === 'cooler') return { kind, cooling: num((it.cooler || {}).coolant_segment_generation) };
+    if (kind === 'radar') {
+      // radar.sensitivity.infrared / electromagnetic / cross_section are 0 to 1: how well it picks up each kind of signature.
+      // radar.aim_assist.distance_max_assignment is how far out aim assist reaches, in metres.
+      const r = it.radar || {};
+      const s = r.sensitivity || {};
+      const each = [num(s.infrared), num(s.electromagnetic), num(s.cross_section)];
+      const have = each.filter((v) => v != null);
+      return { kind, sens: have.length ? Math.round((have.reduce((x, y) => x + y, 0) / have.length) * 100) : null, ir: each[0], em: each[1], cs: each[2], range: num(r.aim_assist && r.aim_assist.distance_max_assignment) };
+    }
     const q = it.quantum_drive || {};
     const jump = q.standard_jump || {};
     return { kind, speed: num(jump.drive_speed), spool: num(jump.spool_up_time), cooldown: num(jump.cooldown_time), fuel: num(q.quantum_fuel_requirement), time10Gm: num(q.travel_time_10gm && q.travel_time_10gm.seconds) };
@@ -401,7 +410,15 @@
     return [...byName.values()].sort((a, b) => a.size - b.size || a.name.localeCompare(b.name));
   }
 
-  // Every shield, power plant, cooler and quantum drive, from
+  // The last paragraph of a wiki description (the ones before it repeat maker, size and grade), cut to two sentences.
+  function blurb(description) {
+    const para = String(description || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean).pop() || '';
+    if (/^[\w ]+:/.test(para) && !/[.!?]\s/.test(para)) return '';
+    const two = (para.match(/[^.!?]+[.!?]+/g) || [para]).slice(0, 2).join('').trim();
+    return two.length > 260 ? two.slice(0, 257).trimEnd() + '...' : two;
+  }
+
+  // Every shield, power plant, cooler, quantum drive and radar, from
   // GET /api/items?filter[classification]=Ship.Shield (and Ship.PowerPlant.Power, Ship.Cooler, Ship.QuantumDrive).
   // Unsold parts are kept so a ship's stock part can always be looked up; parts with no figure are dropped.
   function componentCatalogue(items) {
@@ -409,7 +426,8 @@
     for (const raw of list(items)) {
       const c = mapItem(raw);
       if (!c.comp || !(c.comp[MAIN_FIGURE[c.comp.kind]] > 0) || c.tags.length) continue;
-      c.description = '';
+      // A radar is a judgement call, so its own description is kept, short. Other kinds are judged by one figure.
+      c.description = c.comp.kind === 'radar' ? blurb(c.description) : '';
       const key = c.comp.kind + '|' + c.size + '|' + c.name;
       const have = seen.get(key);
       if (!have || (!have.price && c.price)) seen.set(key, c);
@@ -933,7 +951,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
+  const api = { blurb, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;

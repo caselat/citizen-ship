@@ -276,6 +276,8 @@ async function syncWeapons() {
     try {
       const raw = [];
       for (const classification of ['Ship.Shield', 'Ship.PowerPlant.Power', 'Ship.Cooler', 'Ship.QuantumDrive']) raw.push(...(await itemsOfClass(classification)));
+      // Radars are extra: if the request fails, the other four kinds are still kept.
+      try { raw.push(...(await itemsOfClass('Ship.Radar'))); } catch { /* no radars this time */ }
       components = loadoutCore.componentCatalogue(raw);
     } catch (error) {
       componentsError = String((error && error.message) || error);

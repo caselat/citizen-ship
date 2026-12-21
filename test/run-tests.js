@@ -1180,9 +1180,9 @@ test('components: shields, power plants, coolers and quantum drives are read fro
     { port_id: 'loadout.10', editable: true, sizes: { min: 2, max: 2 }, compatible_types: [{ type: 'Shield', sub_types: [] }], required_tags: null, equipped_item: { uuid: 's', name: "5MA 'Chimalli'", type: 'Shield', sub_type: 'UNDEFINED', size: 2, grade: 'C', class: 'Civilian' } },
     { port_id: 'loadout.105', editable: false, sizes: { min: 1, max: 1 }, ports: [
       { port_id: 'loadout.105.loadout.0', editable: true, sizes: { min: 3, max: 3 }, compatible_types: [{ type: 'Cooler', sub_types: [] }], equipped_item: { uuid: 'c', name: 'Blizzard', type: 'Cooler', size: 3, grade: 'A', class: 'Military' } }] },
-    { port_id: 'loadout.18', editable: true, sizes: { min: 2, max: 2 }, equipped_item: { uuid: 'r', name: 'Chernykh', type: 'Radar', size: 2 } }, // not covered
+    { port_id: 'loadout.18', editable: true, sizes: { min: 2, max: 2 }, equipped_item: { uuid: 'r', name: 'Chernykh', type: 'Radar', size: 2 } }, // a radar, as on the live M80
   ] });
-  assert.deepStrictEqual(lo.components.map((c) => [c.id, c.kind, c.name, c.size, c.partClass, c.slot.editable]), [['loadout.10', 'shield', "5MA 'Chimalli'", 2, 'Civilian', true], ['loadout.105.loadout.0', 'cooler', 'Blizzard', 3, 'Military', true]]);
+  assert.deepStrictEqual(lo.components.map((c) => [c.id, c.kind, c.name, c.size, c.partClass, c.slot.editable]), [['loadout.10', 'shield', "5MA 'Chimalli'", 2, 'Civilian', true], ['loadout.105.loadout.0', 'cooler', 'Blizzard', 3, 'Military', true], ['loadout.18', 'radar', 'Chernykh', 2, '', true]]);
   // Item records, with the wiki's field names.
   const parts = loadout.componentCatalogue([
     { uuid: 'a', name: 'Lorica', type: 'Shield', size: 2, class: 'Civilian', shield: { max_health: 10000, regen_rate: 2200 } },
@@ -2299,6 +2299,19 @@ test('Alpha 5.0 objective wording: "Deliver Carbon to <place>: 0/290 SCU", read 
   const old = parser.parse(lines.map((l) => (/Deliver/.test(l.text) ? Object.assign({}, l, { text: 'O Deliver 0/290 SCU of Carbon to The Golden Riviera on' }) : l.text === 'SCU' ? Object.assign({}, l, { text: 'Pyro Ill.' }) : l)));
   assert.strictEqual(old.lines[0].qty, 290);
   assert.strictEqual(old.lines[0].cargo, 'Carbon');
+});
+
+test('radars are kept as components, with a short description', () => {
+  const item = { uuid: 'r1', name: 'Abetti', type: 'Radar', sub_type: 'MidRangeRadar', size: 1, grade: 'A', class: 'Civilian', required_tags: [],
+    description: { en_EN: 'Item Type: Radar\nManufacturer: WillsOp\nSize: 1\n\nThe Abetti is a mid-range radar. It is quick. It has a third sentence.' },
+    radar: { sensitivity: { infrared: 0.8, electromagnetic: 0.8, cross_section: 0.8 }, aim_assist: { distance_max_assignment: 1173 } },
+    uex_prices: { purchase: [{ price_buy: 35200, terminal_name: 'Omega New Babbage', starmap_location: { name: 'New Babbage', uuid: 'nb', star_system_name: 'Stanton' } }] } };
+  const [r] = loadout.componentCatalogue([item]);
+  assert.strictEqual(r.comp.kind, 'radar');
+  assert.strictEqual(r.comp.sens, 80);
+  assert.strictEqual(r.comp.range, 1173);
+  assert.strictEqual(r.price.price, 35200);
+  assert.strictEqual(r.description, 'The Abetti is a mid-range radar. It is quick.');
 });
 
 console.log('\n' + passed + ' passed');

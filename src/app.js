@@ -51,7 +51,7 @@
     weapons: [],
     weaponsVersion: '',
     missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
-    components: [], // every shield, power plant, cooler and quantum drive (see core/loadout.js componentCatalogue)
+    components: [], // every shield, power plant, cooler, quantum drive and radar (see core/loadout.js componentCatalogue)
     lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
     modules: [],
     heads: [], // every salvage head, and below it every module a head holds (see core/loadout.js salvageCatalogue)
@@ -1891,8 +1891,9 @@
     const rows = [...best.values()].map((o) => Object.assign({}, o, o.placeID && ctx.distanceTo ? ctx.distanceTo(o.placeID) || {} : {}));
     const far = (v) => (v.placeID && v.placeID === ctx.hereID ? -1 : v.distance == null ? Infinity : (v.jumps || 0) * 1e15 + v.distance);
     rows.sort((x, y) => (ctx.distanceTo ? far(x) - far(y) : 0) || x.price - y.price || x.place.localeCompare(y.place));
-    if (!rows.length) return '<p class="muted small">Not sold in shops.</p>';
-    return '<table class="places"><tbody>' + rows.map((v) => '<tr><td><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</td><td>' + whereText(v, ctx.hereID) + '</td><td class="muted small">' + esc(v.shop || '') + '</td><td class="num">' + short(v.price) + '</td></tr>').join('') + '</tbody></table>';
+    const says = part.description ? '<p class="small says">' + esc(part.description) + '</p>' : '';
+    if (!rows.length) return says + '<p class="muted small">Not sold in shops.</p>';
+    return says + '<table class="places"><tbody>' + rows.map((v) => '<tr><td><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</td><td>' + whereText(v, ctx.hereID) + '</td><td class="muted small">' + esc(v.shop || '') + '</td><td class="num">' + short(v.price) + '</td></tr>').join('') + '</tbody></table>';
   }
   const placesFold = (key, part, ctx, label) => {
     const n = new Set((Array.isArray(part.offers) ? part.offers : []).map((o) => o.placeID || o.place)).size;
@@ -1962,6 +1963,12 @@
       head: '<th>Quantum drive</th><th class="num">Mm/s</th><th class="num">10 Gm, s</th><th class="num">Spool, s</th><th>Class</th>', widths: [32, 11, 12, 11, 18, 9, 7],
       cells: (p) => td(fmt(p.comp.speed / 1e6)) + td(known(p.comp.time10Gm)) + td(known(p.comp.spool)) + td(esc(p.partClass || '-'), '') },
   };
+  const share = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
+  KIND_SPEC.radar = { plural: 'radars', title: 'Radar', figure: (p) => '<b>' + known(p.comp.sens) + '%</b> sensitivity', does: (p) => known(p.comp.sens) + '% sensitivity' + (p.comp.range ? ', aim assist to ' + fmt(p.comp.range) + ' m' : ''),
+    facts: (p) => fact('Heat', share(p.comp.ir)) + fact('EM', share(p.comp.em)) + fact('Size on radar', share(p.comp.cs)) + fact('Aim assist to', known(p.comp.range, ' m')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+    about: (p) => [p.maker],
+    head: '<th>Radar</th><th class="num">Sensitivity</th><th class="num">Aim assist, m</th><th>Class</th><th>Grade</th>', widths: [34, 13, 13, 16, 8, 9, 7],
+    cells: (p) => td(known(p.comp.sens, '%')) + td(known(p.comp.range)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') };
   // Mining figures are percentages the laser or module adds or takes away. 0 shows as a dash.
   const pct = (v) => (v == null || v === 0 ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%');
   const MOD_WORDS = [['Resistance', 'resistance'], ['Instability', 'instability'], ['Window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge', 'overcharge']];
@@ -2085,7 +2092,7 @@
     const { kind, row, part, stockPart, count } = d;
     const spec = KIND_SPEC[kind];
     let about = (hasFigures(kind, part) ? '<div class="facts-row">' + spec.facts(part) + '</div>' : '') +
-      '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>';
+      '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>' + (part && part.description ? '<p class="small says">' + esc(part.description) + '</p>' : '');
     if (!ctx.ready || !row) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
     if (part) about += placesFold('placesA:' + row.key + ':' + part.uuid, part, ctx, esc(part.name) + ' is sold at');
     if (!row.open) return about + (kind === 'head' ? '<p class="muted small">No other head is sold, so this one stays.</p>' : '');
@@ -2348,7 +2355,7 @@
       '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
       '<li><b>Same, but sturdier or harder to detect:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
-      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
+      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Radar: sensitivity, the average of how well it picks up heat, EM and size. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
       (lo.mining && lo.mining.length ? '<li><b>Mining lasers:</b> Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki\'s two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.</li>' +
         '<li><b>Mining modules:</b> they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.</li>' +
         '<li><b>Instability, resistance, window:</b> lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.</li>' : '') +

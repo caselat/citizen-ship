@@ -1021,3 +1021,4 @@ table.shops table.places .sys { color: inherit; opacity: .7; }
 table.shops tr.ticked-off td.num:last-child { opacity: 1; }
 .lo-all { display: contents; } .lo-all > * { order: 6; }
 table.shops .part-name { display: inline-block; max-width: calc(100% - 30px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.says { margin: 0 0 6px; max-width: 70ch; white-space: normal; }
