@@ -601,7 +601,7 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
   .loadout-grid .lo-a, .loadout-grid .lo-d { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
   .loadout-grid .lo-c:empty, .loadout-grid .lo-f:empty { display: none; }
   .loadout-grid .stat { min-height: 110px; }
-  .loadout-grid > .lo-notes { grid-column: 1 / -1; }
+  .loadout-grid > .lo-notes, .loadout-grid > .lo-f { grid-column: 1 / -1; }
 }
 
 /* Wide screens, tidier rows: during a run the current stop and the progress box
@@ -1002,3 +1002,18 @@ table.places .sys { margin-left: 8px; color: var(--ink-dim); font-size: 12px; }
 table.parts tr.places-row td { background: transparent; padding: 0 0 6px 22px; white-space: normal; }
 table.parts .part-name { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 table.parts .part-name i { display: inline-block; width: 14px; font-style: normal; opacity: .6; }
+/* Loadout shopping list: tick when bought, Fitted when on the ship; and the small "shops" links. */
+.mark.bought { background: var(--fog); color: var(--ink); }
+.tickbox { width: 20px; height: 20px; margin-right: 10px; padding: 0; border: 2px solid currentColor; background: transparent; color: inherit; font: 700 13px/1 inherit; cursor: pointer; vertical-align: -4px; }
+.tickbox.on { background: var(--ink); color: var(--fog); border-color: var(--ink); }
+table.shops .part-name { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; }
+table.shops tr.ticked-off .part-name { text-decoration: line-through; opacity: .6; }
+table.shops tr.ticked-off td.num { opacity: .5; }
+table.shops .btn.try { padding: 3px 10px; font-size: 12px; }
+table.shops tr.places-row td { border-top: 0; padding: 0 0 6px 30px; white-space: normal; }
+table.shops table.places td { border-top-color: color-mix(in srgb, var(--ink) 14%, transparent); }
+table.shops table.places .sys { color: inherit; opacity: .7; }
+.where-link { background: none; border: 0; padding: 0; margin-left: 6px; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.where-list { margin: 0 0 8px 150px; }
+@media (max-width: 900px) { .where-list { margin-left: 0; } }
+table.shops tr.ticked-off td.num:last-child { opacity: 1; }

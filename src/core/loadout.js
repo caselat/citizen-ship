@@ -810,7 +810,7 @@
       const r = rank(offer);
       if (!visits.has(key)) visits.set(key, { placeID: offer.placeID, place: offer.place || offer.shop || 'Unknown place', system: offer.system, distance: r ? r.distance : null, jumps: r ? r.jumps : null, items: [], subtotal: 0 });
       const visit = visits.get(key);
-      visit.items.push({ name: b.gun.name, count: b.count, priceEach: offer.price, shop: offer.shop });
+      visit.items.push({ name: b.gun.name, uuid: b.gun.uuid, count: b.count, priceEach: offer.price, shop: offer.shop });
       visit.subtotal += b.count * offer.price;
       out.priceOf[b.gun.name] = offer.price;
       out.cost += b.count * offer.price;
