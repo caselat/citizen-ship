@@ -2202,28 +2202,57 @@
     if (!ctx.ready || !ctx.toBuy) return '';
     const r = ctx.r;
     const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
-    const bought = buildFor(ui.loadoutShipID).bought;
-    const partOf = (uuid) => { const row = r.rows.find((x) => x.choice && x.choice.uuid === uuid); return row ? row.choice : null; };
-    let left = 0;
-    // One line per part: tick it when bought, press Fitted once it is on the ship. Click a name for every shop that sells it.
-    const stops = r.shopping.map((v) => v.items.map((i, n) => {
-      const got = !!bought[i.uuid];
-      if (!got) left += i.count * i.priceEach;
-      const key = 'placesS:' + i.uuid, open = ui.open.has(key), part = partOf(i.uuid);
-      return '<tr class="' + (n ? 'same' : '') + (got ? ' ticked-off' : '') + '"><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td>' +
-        '<td><div class="clip"><button class="tickbox' + (got ? ' on' : '') + '" data-action="build-bought" data-id="' + esc(i.uuid) + '" title="' + (got ? 'Bought' : 'Tick when bought') + '">' + (got ? '✓' : '') + '</button>' +
-        '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '">' + i.count + ' × ' + esc(i.name) + '</button></div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td>' +
-        '<td class="num"><button class="btn try" data-action="build-fitted-part" data-id="' + esc(i.uuid) + '">Fitted</button></td></tr>' +
-        (open && part ? '<tr class="places-row"><td colspan="6">' + partPlaces(part, ctx) + '</td></tr>' : '');
-    }).join('')).join('');
+    const stops = r.shopping.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td><td><div class="clip">' + i.count + ' × ' + esc(i.name) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
     const fellBack = state.buyFrom === 'nearest' && r.buyRule !== 'nearest';
     const note = fellBack ? (r.staleOffers ? 'Press Refresh at the top to find the closest shops. Showing the cheapest.' : !state.locations.length ? 'Sync in Settings to get the starmap. Showing the cheapest.' : 'Choose where you are at the top to find the closest shops. Showing the cheapest.')
       : state.buyFrom === 'nearest' && r.cost > r.cheapestCost ? short(r.cost - r.cheapestCost) + ' more than the cheapest shops.' : '';
-    return '<div class="tile fog on-colour span-4" data-m-new="buy"><div class="row"><h2>Shopping list</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
-      (stops ? '<div class="scroll-x"><table class="shops">' + cols([26, 12, 34, 9, 10, 9]) + '<thead><tr><th>Where</th><th></th><th>Bought, part</th><th class="num">Each</th><th class="num">Cost</th><th></th></tr></thead><tbody>' + stops +
-        '<tr class="sum"><td colspan="4">' + (left < r.cost ? 'Still to buy' : 'Total') + '</td><td class="num"><b>' + short(left) + '</b></td><td></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
+    return '<div class="tile fog on-colour span-4" data-m-new="buy"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+      (stops ? '<div class="scroll-x"><table class="shops">' + cols([30, 14, 34, 10, 12]) + '<tbody>' + stops + '<tr class="sum"><td colspan="4">Total</td><td class="num"><b>' + short(r.cost) + '</b></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
       (r.unpriced.length ? '<p class="small note">No shop price for: ' + esc(r.unpriced.join(', ')) + '.</p>' : '') + (note ? '<p class="small note">' + note + '</p>' : '') +
       '<div class="row" style="margin-top:12px;gap:8px"><button class="btn small-btn solid" data-action="build-equip-all">I have fitted all of these</button><button class="btn small-btn" data-action="build-reset">Put everything back to stock</button></div></div>';
+  }
+
+  // Everything still to buy across every ship with planned parts, grouped by where to buy it.
+  function allShoppingHTML(ctx) {
+    if (!state.weapons.length) return '';
+    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules, heads: state.heads, scrapers: state.scrapers };
+    const distanceTo = ctx.distanceTo || (hereLocationID() ? (placeID) => locations.distanceBetween(hereLocationID(), placeID, state.locations, allJumps()) : null);
+    const wanted = [], info = new Map(), ships = new Set();
+    for (const shipID of Object.keys(state.builds || {})) {
+      const lo = state.loadouts[shipID];
+      const build = buildFor(shipID);
+      if (!lo || !lo.known || !Object.keys(build.picks).length) continue;
+      const r = loadout.evaluate(lo, parts, build.picks, { soldOnly: true, buy: 'cheapest', owned: build.equipped });
+      if (r.needsRefresh) continue;
+      const ship = state.ships.find((s) => s.id === shipID);
+      const shipName = (ship && ship.name) || lo.shipName || 'Ship';
+      for (const row of r.rows) {
+        if (!row.choice || row.owned) continue;
+        const id = shipID + '::' + row.choice.uuid;
+        if (info.has(id)) { info.get(id).want.count += row.count; continue; }
+        const want = { gun: Object.assign({}, row.choice, { uuid: id }), count: row.count };
+        wanted.push(want); ships.add(shipID);
+        info.set(id, { want, part: row.choice, shipName, bought: !!build.bought[row.choice.uuid] });
+      }
+    }
+    if (!wanted.length) return '';
+    const s = loadout.shop(wanted, { buy: state.buyFrom, distanceTo });
+    let left = 0;
+    const stops = s.visits.map((v) => v.items.map((i, n) => {
+      const x = info.get(i.uuid);
+      if (!x.bought) left += i.count * i.priceEach;
+      const key = 'placesT:' + i.uuid, open = ui.open.has(key);
+      return '<tr class="' + (n ? 'same' : '') + (x.bought ? ' ticked-off' : '') + '"><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td>' +
+        '<td><div class="clip"><button class="tickbox' + (x.bought ? ' on' : '') + '" data-action="build-bought" data-id="' + esc(i.uuid) + '" title="' + (x.bought ? 'Bought' : 'Tick when bought') + '">' + (x.bought ? '✓' : '') + '</button>' +
+        '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '">' + i.count + ' × ' + esc(i.name) + '</button></div></td><td><div class="clip">' + esc(x.shipName) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td>' +
+        '<td class="num"><button class="btn try" data-action="build-fitted-part" data-id="' + esc(i.uuid) + '">Fitted</button></td></tr>' +
+        (open ? '<tr class="places-row"><td colspan="7">' + partPlaces(x.part, ctx) + '</td></tr>' : '');
+    }).join('')).join('');
+    const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
+    return '<div class="tile fog on-colour span-4"><div class="row"><h2>Shopping list, all ships</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+      (stops ? '<div class="scroll-x"><table class="shops">' + cols([22, 11, 27, 16, 8, 8, 8]) + '<thead><tr><th>Where</th><th></th><th>Bought, part</th><th>For</th><th class="num">Each</th><th class="num">Cost</th><th></th></tr></thead><tbody>' + stops +
+        '<tr class="sum"><td colspan="5">' + (left < s.cost ? 'Still to buy' : 'Total') + '</td><td class="num"><b>' + short(left) + '</b></td><td></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
+      (s.unpriced && s.unpriced.length ? '<p class="small note">No shop price for: ' + esc(s.unpriced.join(', ')) + '.</p>' : '') + '</div>';
   }
 
   function viewLoadout() {
@@ -2304,16 +2333,17 @@
       stat('ink', 'Guns, per volley', hasWeapons && next.alpha ? fmt(next.alpha) : '-', hasWeapons && next.alpha ? versus(now.alpha, next.alpha) : '') +
       stat('ink', 'Missiles, all fired', next.missiles ? short(next.missiles) : '-', next.missiles ? versus(now.missiles, next.missiles) : '') + '</div>' : '') +
       '<div class="lo-d">' + compTiles + '</div>' +
+      '<div class="lo-f">' + shoppingHTML(ctx) + '</div>' +
       '</div><div class="lo-col lo-col2">' +
       (showWeapons ? '<div class="tile ink span-4 lo-list lo-b"><div class="row"><h2>' + esc(name) + ' weapons</h2><span class="muted small push">Click a line for more.</span></div>' +
       (weaponLines ? '<div class="slots">' + weaponLines + '</div>' : '<p class="muted small" style="margin:10px 0 0">No weapons listed.</p>') + '</div>' : '') +
       '<div class="lo-c">' + miningHTML + salvageHTML + '</div>' +
       '<div class="tile ink span-4 lo-list lo-e"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
       '</div>' +
-      '<div class="lo-f">' + shoppingHTML(ctx) + '</div>' +
+      '<div class="lo-all">' + allShoppingHTML(ctx) + '</div>' +
       '<div class="tile outline span-4 lo-notes"><details class="fold"><summary>Notes</summary><ul class="reasons" style="max-width:86ch">' +
       '<li><b>Pilot, Gunner, Crew:</b> who fires a weapon. A gunner sits in the turret; crew fire it from a station.</li>' +
-      '<li><b>Stock, Planned and Equipped:</b> Stock is the part the ship is sold with. A part you choose is Planned and goes on the shopping list at the bottom. Tick it there when you have bought it. Press Fitted once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
+      '<li><b>Stock, Planned and Equipped:</b> Stock is the part the ship is sold with. A part you choose is Planned and goes on To buy for that ship and on the shopping list for all ships at the bottom. Tick it there when you have bought it. Press Fitted once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
       '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
       '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
@@ -4188,12 +4218,14 @@
     },
     'build-equip': (key) => { const build = buildFor(ui.loadoutShipID); if (build.picks[key]) build.equipped[key] = build.picks[key]; state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
     'build-unequip': (key) => { const build = buildFor(ui.loadoutShipID); delete build.equipped[key]; state.builds[ui.loadoutShipID] = build; save(); render(); },
-    'build-bought': (uuid) => { const build = buildFor(ui.loadoutShipID); if (build.bought[uuid]) delete build.bought[uuid]; else build.bought[uuid] = true; state.builds[ui.loadoutShipID] = build; save(); render(); },
-    'build-fitted-part': (uuid) => {
-      const build = buildFor(ui.loadoutShipID);
-      ((buildCtx && buildCtx.r && buildCtx.r.rows) || []).forEach((row) => { if (row.choice && row.choice.uuid === uuid && build.picks[row.key]) build.equipped[row.key] = build.picks[row.key]; });
+    // id is a part's uuid on the ship on screen, or "shipID::uuid" from the list for all ships.
+    'build-bought': (id) => { const [shipID, uuid] = String(id).includes('::') ? String(id).split('::') : [ui.loadoutShipID, id]; const build = buildFor(shipID); if (build.bought[uuid]) delete build.bought[uuid]; else build.bought[uuid] = true; state.builds[shipID] = build; save(); render(); },
+    'build-fitted-part': (id) => {
+      const [shipID, uuid] = String(id).includes('::') ? String(id).split('::') : [ui.loadoutShipID, id];
+      const build = buildFor(shipID);
+      Object.keys(build.picks).forEach((key) => { if (build.picks[key] === uuid) build.equipped[key] = uuid; });
       delete build.bought[uuid];
-      state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render();
+      state.builds[shipID] = build; save(); setStatus('Saved as equipped'); render();
     },
     'build-equip-all': () => { const build = buildFor(ui.loadoutShipID); build.equipped = Object.assign({}, build.picks); state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
     'map-panel': (id) => { if (ui.mapPick) ui.mapPick.index = Number(id) || 0; render(); },

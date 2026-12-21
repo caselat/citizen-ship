@@ -601,7 +601,9 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
   .loadout-grid .lo-a, .loadout-grid .lo-d { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
   .loadout-grid .lo-c:empty, .loadout-grid .lo-f:empty { display: none; }
   .loadout-grid .stat { min-height: 110px; }
-  .loadout-grid > .lo-notes, .loadout-grid > .lo-f { grid-column: 1 / -1; }
+  .loadout-grid > .lo-notes, .loadout-grid > .lo-all { grid-column: 1 / -1; }
+  .loadout-grid > .lo-all { display: block; }
+  .loadout-grid > .lo-all:empty { display: none; }
 }
 
 /* Wide screens, tidier rows: during a run the current stop and the progress box
@@ -1017,3 +1019,5 @@ table.shops table.places .sys { color: inherit; opacity: .7; }
 .where-list { margin: 0 0 8px 150px; }
 @media (max-width: 900px) { .where-list { margin-left: 0; } }
 table.shops tr.ticked-off td.num:last-child { opacity: 1; }
+.lo-all { display: contents; } .lo-all > * { order: 6; }
+table.shops .part-name { display: inline-block; max-width: calc(100% - 30px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
