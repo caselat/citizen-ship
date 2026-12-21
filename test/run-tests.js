@@ -2314,4 +2314,18 @@ test('radars are kept as components, with a short description', () => {
   assert.strictEqual(r.description, 'The Abetti is a mid-range radar. It is quick.');
 });
 
+test('flight blades fit only the ship whose tag they carry, and nothing is recommended', () => {
+  const blade = (uuid, name, tag, scm, price) => ({ uuid, name, type: 'FlightController', size: 1, grade: 'A', required_tags: [tag], flight_controller: { scm_speed: scm, boost_speed_forward: 400, max_speed: 1000, pitch: 30, yaw: 28, roll: 90 },
+    uex_prices: { purchase: price ? [{ price_buy: price, terminal_name: 'Shop', starmap_location: { name: 'Orison', uuid: 'o', star_system_name: 'Stanton' } }] : [] } });
+  const parts = loadout.componentCatalogue([blade('s', 'Arrow Standard Flight Blade', 'ANVL_Arrow_Blade', 200, 0), blade('p', 'Arrow PHB Flight Blade', 'ANVL_Arrow_Blade', 180, 5000), blade('x', 'Carrack PHB Flight Blade', 'ANVL_Carrack_Blade', 150, 9000)]);
+  assert.strictEqual(parts.length, 3);
+  // The port as on the live Arrow record: editable, tagged for the ship.
+  const lo = loadout.mapLoadout({ name: 'Arrow', mounting_positions: [], ports: [{ port_id: 'loadout.37', editable: true, sizes: { min: 1, max: 1 }, required_tags: ['ANVL_Arrow_Blade'], compatible_types: [{ type: 'FlightController', sub_types: [] }], equipped_item: { uuid: 's', name: 'Arrow Standard Flight Blade', type: 'FlightController', size: 1 } }] });
+  assert.strictEqual(lo.mapped, loadout.MAPPED);
+  const slot = loadout.slotsOf(lo, { guns: [], missiles: [], components: parts }, { soldOnly: true }).slots.find((s) => s.kind === 'blade');
+  assert.strictEqual(slot.open, true);
+  assert.deepStrictEqual(slot.candidates.map((p) => p.name), ['Arrow PHB Flight Blade']);
+  assert.strictEqual(loadout.goalChoice(slot, 'sustained'), null);
+});
+
 console.log('\n' + passed + ' passed');

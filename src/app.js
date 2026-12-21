@@ -51,7 +51,7 @@
     weapons: [],
     weaponsVersion: '',
     missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
-    components: [], // every shield, power plant, cooler, quantum drive and radar (see core/loadout.js componentCatalogue)
+    components: [], // every shield, power plant, cooler, quantum drive, radar and flight blade (see core/loadout.js componentCatalogue)
     lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
     modules: [],
     heads: [], // every salvage head, and below it every module a head holds (see core/loadout.js salvageCatalogue)
@@ -1964,11 +1964,16 @@
       cells: (p) => td(fmt(p.comp.speed / 1e6)) + td(known(p.comp.time10Gm)) + td(known(p.comp.spool)) + td(esc(p.partClass || '-'), '') },
   };
   const share = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
-  KIND_SPEC.radar = { plural: 'radars', title: 'Radar', figure: (p) => '<b>' + known(p.comp.sens) + '%</b> sensitivity', does: (p) => known(p.comp.sens) + '% sensitivity' + (p.comp.range ? ', aim assist to ' + fmt(p.comp.range) + ' m' : ''),
-    facts: (p) => fact('Heat', share(p.comp.ir)) + fact('EM', share(p.comp.em)) + fact('Size on radar', share(p.comp.cs)) + fact('Aim assist to', known(p.comp.range, ' m')) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+  KIND_SPEC.radar = { plural: 'radars', title: 'Radar', figure: (p) => '<b>' + known(p.comp.range) + '</b> m aim assist', does: (p) => 'aim assist to ' + known(p.comp.range, ' m'),
+    facts: (p) => fact('Aim assist to', known(p.comp.range, ' m')) + fact('Picks up heat', share(p.comp.ir)) + fact('EM', share(p.comp.em)) + fact('Size', share(p.comp.cs)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
     about: (p) => [p.maker],
-    head: '<th>Radar</th><th class="num">Sensitivity</th><th class="num">Aim assist, m</th><th>Class</th><th>Grade</th>', widths: [34, 13, 13, 16, 8, 9, 7],
-    cells: (p) => td(known(p.comp.sens, '%')) + td(known(p.comp.range)) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') };
+    head: '<th>Radar</th><th class="num">Aim assist, m</th><th class="num">Picks up</th><th>Class</th><th>Grade</th>', widths: [34, 13, 13, 16, 8, 9, 7],
+    cells: (p) => td(known(p.comp.range)) + td(known(p.comp.sens, '%')) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') };
+  KIND_SPEC.blade = { plural: 'flight blades', title: 'Flight blade', figure: (p) => '<b>' + known(p.comp.scm) + '</b> m/s combat speed', does: (p) => known(p.comp.scm) + ' m/s combat speed',
+    facts: (p) => fact('Combat speed', known(p.comp.scm, ' m/s')) + fact('Boost', known(p.comp.boost, ' m/s')) + fact('Top speed', known(p.comp.max, ' m/s')) + fact('Pitch', known(p.comp.pitch, '°/s')) + fact('Yaw', known(p.comp.yaw, '°/s')) + fact('Roll', known(p.comp.roll, '°/s')),
+    about: (p) => [p.maker],
+    head: '<th>Flight blade</th><th class="num">Combat</th><th class="num">Boost</th><th class="num">Top</th><th class="num">Pitch</th><th class="num">Yaw</th><th class="num">Roll</th>', widths: [28, 10, 10, 10, 9, 9, 9, 9, 6],
+    cells: (p) => td(known(p.comp.scm)) + td(known(p.comp.boost)) + td(known(p.comp.max)) + td(known(p.comp.pitch)) + td(known(p.comp.yaw)) + td(known(p.comp.roll)) };
   // Mining figures are percentages the laser or module adds or takes away. 0 shows as a dash.
   const pct = (v) => (v == null || v === 0 ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%');
   const MOD_WORDS = [['Resistance', 'resistance'], ['Instability', 'instability'], ['Window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge', 'overcharge']];
@@ -2146,7 +2151,7 @@
         if (same) { same.label += ', ' + label.toLowerCase(); continue; }
         recos.push({ part: target, label, stock: !pick });
       }
-    } else if (kind !== 'module' && kind !== 'head') {
+    } else if (kind !== 'module' && kind !== 'head' && !loadout.SUBJECTIVE[kind]) {
       add('sustained', 'Recommended');
       if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
     }
@@ -2187,7 +2192,8 @@
 
     // Everything that fits, one level further down.
     const allKey = 'all:' + row.key;
-    const allOpen = ui.open.has(allKey);
+    // Where nothing is recommended, the list is the choice, so it starts open.
+    const allOpen = loadout.SUBJECTIVE[kind] ? !ui.open.has(allKey) : ui.open.has(allKey);
     let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' Try any part: all ' + listed.length + ' ' + spec.plural + ' that fit</button>';
     if (allOpen) {
       // Click a part's name to see every place that sells it.
@@ -2275,6 +2281,11 @@
     }
     if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>' + (ui.loadoutBusy ? 'Getting the ' + esc(name) + ' loadout' : 'No loadout for the ' + esc(name) + ' yet.') + '</strong>' + (ui.loadoutBusy ? '' : 'Press Get loadout to try again.') + '</div></div>';
     if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>No weapon data for this ship.</strong></div></div>';
+    // A ship saved before the app read radars and flight blades is fetched again, once, without being asked.
+    if (lo.mapped !== loadout.MAPPED && !ui.loadoutBusy && !(ui.refetched = ui.refetched || new Set()).has(ui.loadoutShipID)) {
+      ui.refetched.add(ui.loadoutShipID);
+      setTimeout(() => actions['loadout-sync']('auto'), 0);
+    }
 
     const ctx = buildContext(lo);
     buildCtx = ctx;
@@ -2355,7 +2366,7 @@
       '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
       '<li><b>Same, but sturdier or harder to detect:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
-      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Radar: sensitivity, the average of how well it picks up heat, EM and size. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
+      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed. Radars and flight blades get no recommendation: each has its own description, so the call is yours.</li>' +
       (lo.mining && lo.mining.length ? '<li><b>Mining lasers:</b> Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki\'s two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.</li>' +
         '<li><b>Mining modules:</b> they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.</li>' +
         '<li><b>Instability, resistance, window:</b> lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.</li>' : '') +
@@ -4249,12 +4260,13 @@
       setStatus(!ok ? "Couldn't reach the wiki. Check your connection." : ui.missilesError ? 'Parts saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Parts saved for offline use');
       render();
     },
-    'loadout-sync': async () => {
+    'loadout-sync': async (how) => {
       const id = ui.loadoutShipID;
       if (!id || ui.loadoutBusy) return;
       ui.loadoutBusy = true; setStatus('Getting the loadout from the wiki'); render();
       const result = await api.syncLoadout(id);
-      await fetchWeapons(); // Refresh also brings the latest guns, missiles and shop prices
+      // Refresh also brings the latest parts and shop prices. The automatic fetch skips that once flight blades are in the list.
+      if (how !== 'auto' || !state.components.some((p) => p.comp && p.comp.kind === 'blade')) await fetchWeapons();
       ui.loadoutBusy = false;
       if (result && result.ok) {
         state.loadouts[id] = result.loadout;

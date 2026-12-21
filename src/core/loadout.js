@@ -110,7 +110,7 @@
       if (!it) {
         const kinds = [...new Set(list(port.compatible_types).map((t) => COMPONENT_KINDS[t && t.type]).filter(Boolean))];
         const slot = mapSlot(port);
-        if (kinds.length === 1 && componentSlotOpen(slot)) components.push({ id: text(port.port_id), kind: kinds[0], uuid: '', name: '', size: null, grade: '', partClass: '', empty: true, slot });
+        if (kinds.length === 1 && componentSlotOpen(slot, kinds[0])) components.push({ id: text(port.port_id), kind: kinds[0], uuid: '', name: '', size: null, grade: '', partClass: '', empty: true, slot });
       }
     }
     components.sort((a, b) => COMPONENT_ORDER.indexOf(a.kind) - COMPONENT_ORDER.indexOf(b.kind));
@@ -138,6 +138,7 @@
     const itemIDs = [...new Set(mounts.flatMap((m) => m.items.map((i) => i.uuid)).filter(Boolean))];
     return {
       known: true,
+      mapped: MAPPED,
       shipName: text(v.name),
       version: text(v.version),
       totals: {
@@ -185,10 +186,14 @@
   }
 
   // Ship components this app covers, by the wiki's item type.
-  const COMPONENT_KINDS = { Shield: 'shield', PowerPlant: 'power', Cooler: 'cooler', QuantumDrive: 'quantum', Radar: 'radar' };
-  const COMPONENT_ORDER = ['shield', 'power', 'cooler', 'quantum', 'radar'];
+  const COMPONENT_KINDS = { Shield: 'shield', PowerPlant: 'power', Cooler: 'cooler', QuantumDrive: 'quantum', Radar: 'radar', FlightController: 'blade' };
+  // Kinds with no single best part: no recommendation is made, each part carries its own description.
+  const SUBJECTIVE = { radar: true, blade: true };
+  // Raised when mapLoadout reads more from a ship, so ships saved before it are fetched again.
+  const MAPPED = 3;
+  const COMPONENT_ORDER = ['shield', 'power', 'cooler', 'quantum', 'radar', 'blade'];
   // The one figure each kind is judged by.
-  const MAIN_FIGURE = { shield: 'hp', power: 'power', cooler: 'cooling', quantum: 'speed', radar: 'sens' };
+  const MAIN_FIGURE = { shield: 'hp', power: 'power', cooler: 'cooling', quantum: 'speed', radar: 'range', blade: 'scm' };
 
   // What a component does, from its item record. Field names are the wiki's:
   //   shield.max_health, shield.regen_rate
@@ -210,6 +215,11 @@
       const each = [num(s.infrared), num(s.electromagnetic), num(s.cross_section)];
       const have = each.filter((v) => v != null);
       return { kind, sens: have.length ? Math.round((have.reduce((x, y) => x + y, 0) / have.length) * 100) : null, ir: each[0], em: each[1], cs: each[2], range: num(r.aim_assist && r.aim_assist.distance_max_assignment) };
+    }
+    if (kind === 'blade') {
+      // flight_controller.scm_speed / boost_speed_forward / max_speed in m/s, pitch / yaw / roll in degrees a second.
+      const f = it.flight_controller || {};
+      return { kind, scm: num(f.scm_speed), boost: num(f.boost_speed_forward), max: num(f.max_speed), pitch: num(f.pitch), yaw: num(f.yaw), roll: num(f.roll) };
     }
     const q = it.quantum_drive || {};
     const jump = q.standard_jump || {};
@@ -425,10 +435,11 @@
     const seen = new Map();
     for (const raw of list(items)) {
       const c = mapItem(raw);
-      if (!c.comp || !(c.comp[MAIN_FIGURE[c.comp.kind]] > 0) || c.tags.length) continue;
-      // A radar is a judgement call, so its own description is kept, short. Other kinds are judged by one figure.
-      c.description = c.comp.kind === 'radar' ? blurb(c.description) : '';
-      const key = c.comp.kind + '|' + c.size + '|' + c.name;
+      // A flight blade is made for one ship, so it alone is kept with its tag.
+      if (!c.comp || !(c.comp[MAIN_FIGURE[c.comp.kind]] > 0) || (c.tags.length && c.comp.kind !== 'blade')) continue;
+      // A radar or flight blade is a judgement call, so its own description is kept, short. Other kinds are judged by one figure.
+      c.description = SUBJECTIVE[c.comp.kind] ? blurb(c.description) : '';
+      const key = c.comp.kind + '|' + c.size + '|' + c.name + '|' + c.tags.join(',');
       const have = seen.get(key);
       if (!have || (!have.price && c.price)) seen.set(key, c);
     }
@@ -438,8 +449,10 @@
   // A component fits a slot of its own kind when the slot is editable and untagged
   // and the part's size is inside the slot's range. Slots list sub-kinds
   // inconsistently ("PowerPlant.$editable", or none), so only the kind is matched.
-  const componentSlotOpen = (slot) => !!(slot && slot.editable && !slot.tags.length && slot.minSize != null && slot.maxSize != null);
-  const componentFits = (slot, part, kind) => componentSlotOpen(slot) && !!part && !!part.comp && part.comp.kind === kind && !(part.tags || []).length && part.size >= slot.minSize && part.size <= slot.maxSize;
+  // A flight blade's slot carries its ship's tag, and takes only blades with that tag.
+  const componentSlotOpen = (slot, kind) => !!(slot && slot.editable && (kind === 'blade' || !slot.tags.length) && slot.minSize != null && slot.maxSize != null);
+  const componentFits = (slot, part, kind) => componentSlotOpen(slot, kind) && !!part && !!part.comp && part.comp.kind === kind && part.size >= slot.minSize && part.size <= slot.maxSize &&
+    (kind === 'blade' ? list(part.tags).length > 0 && list(part.tags).every((tag) => slot.tags.includes(tag)) : !(part.tags || []).length);
   // Best first: the kind's main figure, then for shields the faster regeneration, then the lower price.
   const byComponent = (a, b) => {
     const f = MAIN_FIGURE[a.comp.kind];
@@ -677,7 +690,7 @@
       groups.get(key).count += 1;
     }
     for (const entry of groups.values()) {
-      const open = componentSlotOpen(entry.slot);
+      const open = componentSlotOpen(entry.slot, entry.kind);
       const candidates = open ? components.filter((p) => componentFits(entry.slot, p, entry.kind) && (!soldOnly || p.price)).sort(byComponent) : [];
       const others = candidates.filter((p) => p.uuid !== entry.item.uuid && p.name !== entry.item.name);
       out.slots.push(Object.assign(entry, { open, candidates, why: !entry.slot ? 'Press Refresh.' : !open ? 'Locked.' : !others.length ? 'Nothing else fits.' : '' }));
@@ -693,6 +706,7 @@
     if (!goal.accepts || !slot.open) return null;
     const fitted = slot.fitted;
     let best;
+    if (SUBJECTIVE[slot.kind]) return null;
     if (MAIN_FIGURE[slot.kind]) {
       // A component: the best that fits, when it does more than the one fitted.
       best = slot.candidates[0];
@@ -951,7 +965,7 @@
     return out;
   }
 
-  const api = { blurb, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
+  const api = { blurb, SUBJECTIVE, MAPPED, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;
