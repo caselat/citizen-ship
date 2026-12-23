@@ -13,6 +13,9 @@
   // Everything in `state` is saved to disk. `ui` is not.
   const state = {
     // Trade tab
+    loadingDocksOnly: false, // Hull C, D, E: a stop with no loading dock listed counts as a no
+    telemetryOn: false, telemetryPass: '', telemetryPort: 2942, // the game's own telemetry feed, with the passphrase the game shows in its options
+    tradeRefineYield: 0, // Refine: % of ore that comes back refined, before a refinery's bonus. 0 = not typed yet
     tradeBoxSeconds: 12, // seconds to load one box by hand, counted into a trade run's time
     tradeBudget: 100000, tradeShipID: '', tradeFromID: '', tradeSystems: { stanton: true, nyx: true, pyro: true }, tradeScope: 'near', tradeSort: 'rate', tradeStops: 'any', tradeExtraPct: 10, tradeStock: {}, tradeBuild: { lines: [] },
     trade: null, // { prices, terminals, fetchedAt } from UEX
@@ -48,9 +51,12 @@
     weapons: [],
     weaponsVersion: '',
     missiles: [], // every ship missile worth offering (see core/loadout.js missileCatalogue)
-    components: [], // every shield, power plant, cooler and quantum drive (see core/loadout.js componentCatalogue)
+    components: [], // every shield, power plant, cooler, quantum drive, radar and flight blade (see core/loadout.js componentCatalogue)
     lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
     modules: [],
+    gadgets: [], // mining gadgets, stuck on a rock by hand
+    mineShipID: '', // the ship being fitted on the Mining tab
+    mineWants: {}, // gadgets on the Mining tab's To buy list, by uuid
     heads: [], // every salvage head, and below it every module a head holds (see core/loadout.js salvageCatalogue)
     scrapers: [],
     ores: [], // the ores a ship can mine, with the wiki's resistance and instability for each
@@ -320,7 +326,10 @@
     if (!station) return null;
     // From the synced facility data only. Yes or no ticks saved by older
     // versions are ignored, because there is no longer a screen to change them.
-    return stationAmenities(station).includes('Loading Dock') ? true : null;
+    if (stationAmenities(station).includes('Loading Dock')) return true;
+    // "Loading docks only": a known place with no loading dock listed is a no, so the jobs that stop there stand out.
+    if (state.loadingDocksOnly && station.locationID && ((state.amenities || {})['Loading Dock'] || []).length) return false;
+    return null;
   }
 
   // True when a station is tied to a location that has a starmap position.
@@ -576,7 +585,7 @@
     };
     const checks = (step, si) =>
       step.actions.map((a, ai) =>
-        '<label class="check' + (a.done ? ' done' : '') + '"><input type="checkbox" data-run="' + si + ':' + ai + '"' + (a.done ? ' checked' : '') + '>' +
+        '<label class="check' + (a.done ? ' done' : '') + (ui.ticked && ui.ticked.get(si + ':' + ai) > Date.now() ? ' ticked' : '') + '"><input type="checkbox" data-run="' + si + ':' + ai + '"' + (a.done ? ' checked' : '') + '>' +
         '<span class="verb">' + (a.type === 'unload' ? 'Unload' : 'Load') + '</span><span>' + esc(amountText(a.qty, a.package)) + esc(a.cargo) +
         ' <span class="for">' + (a.type === 'load' ? 'for ' + esc(a.to) + ', ' : '') + esc(jobTitle(a.contractID)) + '</span></span></label>'
       ).join('');
@@ -590,7 +599,7 @@
     } else {
       const step = run.steps[nextIndex];
       hero =
-        '<div class="tile red span-3 on-colour"><div class="row"><div class="label">Stop ' + (nextIndex + 1) + ' of ' + run.steps.length + ', ' + where(step) + '</div>' +
+        '<div class="tile red span-3 on-colour' + (ui.goUntil > Date.now() ? ' go' : '') + '"><div class="row"><div class="label">Stop ' + (nextIndex + 1) + ' of ' + run.steps.length + ', ' + where(step) + '</div>' +
         '<button class="btn small push" data-action="run-stop" data-id="' + nextIndex + '">Tick all</button></div>' +
         '<p class="headline" style="margin:18px 0 14px">' + esc(step.stationName) + '</p>' + checks(step, nextIndex) + '</div>';
     }
@@ -727,6 +736,8 @@
     const loc = gamelog.matchPlace(place, state.locations, locations);
     ui.log.place = { text: place ? place.text : event.code, name: loc ? loc.name : '', time: event.time };
     if (!loc) return false;
+    // While game telemetry is giving the place, it is the better source: it names the place itself.
+    if (ui.tele && ui.tele.status === 'connected' && ui.tele.placed) return false;
     // A place you chose yourself after the log's last mention stays.
     if (state.hereFrom === 'you' && state.hereConfirmedAt && event.time && new Date(state.hereConfirmedAt) > new Date(event.time)) return false;
     const id = stationIDForLocation(loc);
@@ -737,6 +748,234 @@
     if (changed) state.tradeUseHere = true;
     confirmHere();
     return changed;
+  }
+
+  // ---- Game telemetry: the game's own feed of where you are and what you have -------------
+  // Where the game says you are, as a place the app knows. The hierarchy runs system, planet, moon, place;
+  // only a station, outpost or landing zone counts, so flying past a planet does not move you.
+  const HERE_KINDS = /station|outpost|landingzone|city|settlement|manmade/i;
+  function telemetryPlace(hierarchy) {
+    if (!hierarchy || hierarchy.length < 2 || !state.locations.length) return null;
+    const system = String(hierarchy[0].name || '').toLowerCase();
+    const inSystem = state.locations.filter((l) => String(l.system || '').toLowerCase() === system);
+    const pool = inSystem.length ? inSystem : state.locations;
+    for (let i = hierarchy.length - 1; i >= 1; i--) {
+      const m = hierarchy[i].name ? locations.matchLocation(hierarchy[i].name, pool) : null;
+      if (!m || m.how === 'region' || !HERE_KINDS.test(String(m.location.type || '').replace(/[^a-z]/gi, ''))) continue;
+      // A loose match is trusted only for the innermost name.
+      if (m.how === 'exact' || i === hierarchy.length - 1) return m.location;
+    }
+    return null;
+  }
+  // ---- The contract the game is tracking (from telemetry) ---------------------------------
+  // The game sends its title, its top objective as text, how many objectives are done, and its time limit.
+  // The objective is read with the same reader as a screenshot, only there is nothing to misread.
+  function trackedParts(text) {
+    const t = String(text || '').trim();
+    const read = t ? parser.parse([{ text: 'PRIMARY OBJECTIVES', x: 0.5, y: 0.3, w: 0.1, h: 0.02 }, { text: t, x: 0.5, y: 0.34, w: 0.4, h: 0.02 }]) : null;
+    const line = read && read.lines && read.lines[0];
+    const collect = /Collect\s+(.+?)\s+from\s+(.+?)\.?\s*$/i.exec(t);
+    return { deliver: line && line.to ? { cargo: line.cargo || '', qty: line.qty || null, to: line.to } : null,
+      collect: collect ? { cargo: collect[1].trim(), from: collect[2].trim() } : null };
+  }
+  const stationPlace = (stationID) => { const st = state.stations.find((x) => x.id === stationID); return st && st.locationID ? st.locationID : ''; };
+  const placeKnown = (stationID) => !!stationPlace(stationID);
+  // The job the tracked contract is. Titles repeat (three "Junior Hauler..." at once), so cargo and places decide between twins.
+  function trackedJobFor(tc, parts) {
+    const key = titleKey(tc.title);
+    const sameTitle = (c) => { const k = titleKey(c.title); return k === key || (k.length >= 12 && (key.startsWith(k) || k.startsWith(key))); };
+    const open = state.contracts.filter((c) => !FINISHED.has(c.status) && c.status !== 'available' && sameTitle(c));
+    if (open.length <= 1) return open[0] || null;
+    const want = parts.deliver || parts.collect;
+    if (!want) return null;
+    const placeID = resolveLocation(parts.deliver ? parts.deliver.to : parts.collect.from).id;
+    const fits = open.filter((c) => planner.cargoRows(c).some((r) => String(r.cargo || '').toLowerCase() === want.cargo.toLowerCase() &&
+      (!placeID || stationPlace(parts.deliver ? r.toStationID : r.fromStationID) === placeID) && (!parts.deliver || !parts.deliver.qty || !r.qty || r.qty === parts.deliver.qty)));
+    return fits.length === 1 ? fits[0] : null;
+  }
+  // Blanks in a job are filled from the tracked objective. What was read or typed is never overwritten.
+  function fillFromTracked(job, parts) {
+    let changed = false;
+    const rows = Array.isArray(job.lines) ? job.lines : null;
+    if (rows && !rows.length && parts.deliver) {
+      const f = contractFields({ title: job.title, faction: job.faction, containerSize: job.containerSize, credits: job.rewardKnown === false ? '' : job.credits, rep: job.rep, riskLevel: job.riskLevel, requiresExternalCargo: job.requiresExternalCargo, status: job.status },
+        [{ cargo: parts.deliver.cargo, qty: parts.deliver.qty, from: parts.collect ? parts.collect.from : '', to: parts.deliver.to }]);
+      Object.assign(job, { lines: f.lines, cargoName: f.cargoName, quantity: f.quantity, originStationID: f.originStationID, destinationStationID: f.destinationStationID });
+      return true;
+    }
+    const row = rows && rows.length === 1 && !rows[0].package ? rows[0] : !rows ? job : null;
+    if (!row) return false;
+    const toKey = rows ? 'toStationID' : 'destinationStationID', fromKey = rows ? 'fromStationID' : 'originStationID';
+    if (parts.deliver) {
+      if (!placeKnown(row[toKey])) { row[toKey] = stationIDForName(parts.deliver.to); job.destinationStationID = row[toKey]; changed = true; }
+      if (parts.deliver.qty && rows && !row.qty) { row.qty = parts.deliver.qty; job.quantity = parts.deliver.qty; changed = true; }
+      if (parts.deliver.qty && !rows && !job.quantity) { job.quantity = parts.deliver.qty; changed = true; }
+      if (parts.deliver.cargo && rows && !row.cargo) { row.cargo = parts.deliver.cargo; job.cargoName = parts.deliver.cargo; changed = true; }
+    }
+    if (parts.collect && !placeKnown(row[fromKey])) { row[fromKey] = stationIDForName(parts.collect.from); job.originStationID = row[fromKey]; changed = true; }
+    return changed;
+  }
+  // A tracked delivery that is still not a job 20 seconds on (no screenshot read came through) is added from what the game says.
+  function scheduleTrackedAdd(tc, parts) {
+    if (!parts.deliver) return;
+    const key = titleKey(tc.title) + '|' + parts.deliver.cargo + '|' + parts.deliver.to + '|' + parts.deliver.qty;
+    if (ui.trackAddKey === key) return;
+    ui.trackAddKey = key;
+    clearTimeout(ui.trackAddTimer);
+    ui.trackAddTimer = setTimeout(() => {
+      const now = ui.tracked;
+      if (!now || now.jobID || titleKey(now.title) !== titleKey(tc.title) || !(ui.tele && ui.tele.status === 'connected')) return;
+      if (((ui.log && ui.log.unmatched) || []).some((u) => u.reading)) { ui.trackAddKey = ''; return; }
+      if (trackedJobFor(tc, parts)) return;
+      const f = contractFields({ title: tc.title, faction: tc.giver || '', status: 'accepted', credits: '' },
+        [{ cargo: parts.deliver.cargo, qty: parts.deliver.qty, from: parts.collect ? parts.collect.from : '', to: parts.deliver.to }]);
+      const job = Object.assign({ id: newID(), notes: 'From game telemetry' }, f, { needsReview: true }, tc.endsAt ? { deadline: tc.endsAt } : {});
+      state.contracts.push(job);
+      ui.tracked.jobID = job.id; ui.tracked.sig = '';
+      save();
+      setStatus('Added "' + tc.title + '" from the game. Its reward and pick up are not known: check it.');
+      if (!$('#draft-dialog').open) render();
+    }, 20000);
+  }
+  // Ticks a job's run steps when the game shows them done: 'load' ticks its pick ups, 'all' its drop offs too.
+  // Nothing is ever unticked. With no run going, the job's status moves on instead. A green flash says "move on".
+  function autoTick(contractID, which) {
+    const job = state.contracts.find((c) => c.id === contractID);
+    let any = false;
+    const run = state.run;
+    if (run && run.contractIDs.includes(contractID)) {
+      run.steps.forEach((step, si) => step.actions.forEach((act, ai) => {
+        if (act.contractID !== contractID || act.done || (which !== 'all' && act.type !== 'load')) return;
+        act.done = true; any = true;
+        (ui.ticked = ui.ticked || new Map()).set(si + ':' + ai, Date.now() + 6000);
+      }));
+      if (any) syncRunProgress();
+    } else if (job && !FINISHED.has(job.status)) {
+      const next = which === 'all' ? 'completed' : 'inTransit';
+      if (which === 'all' || ['accepted', 'traveling', 'docked', 'loading'].includes(job.status)) { job.status = next; any = true; }
+    }
+    if (any) { ui.goUntil = Date.now() + 2600; ui.goJob = contractID; }
+    return any;
+  }
+  // What the tracked contract says is done: its pick up (an objective finished, or deliveries counted), or all of it.
+  // What the tracked contract says is done. The game's exact signal for a finished pick up is not documented, so any of these counts:
+  // an objective more marked done, an objective gone from the list, the top objective changing from Collect to Deliver,
+  // or deliveries counted. A drop off is done when the count reaches the total, or every objective is done.
+  function tickFromTracked(job, tc, prev) {
+    const count = /(\d+)\s*\/\s*(\d+)\W{0,2}SCU/i.exec(tc.objective || '');
+    const delivered = count ? Number(count[1]) : 0, wanted = count ? Number(count[2]) : 0;
+    if ((tc.total > 0 && tc.done >= tc.total) || (wanted > 0 && delivered >= wanted)) return autoTick(job.id, 'all');
+    const loads = state.run ? [].concat(...state.run.steps.map((st) => st.actions)).filter((x) => x.contractID === job.id && x.type === 'load').length : 1;
+    const collecting = (t) => /^\W*Collect\b/i.test(t || '');
+    const moved = prev && prev.jobID === job.id && (tc.done > prev.done || (prev.total > 0 && tc.total < prev.total) || (collecting(prev.objective) && !collecting(tc.objective)));
+    if (tc.done >= Math.max(1, loads) || delivered > 0 || moved) return autoTick(job.id, 'load');
+    return false;
+  }
+  // Every change of the tracked contract, kept for the debug report: what the game said, and what the app made of it.
+  function noteTracked(tc, job, ticked) {
+    const entry = { at: new Date().toISOString(), title: tc.title, objective: tc.objective, done: tc.done, total: tc.total, job: job ? job.title + ' (' + job.status + ')' : 'no matching job', ticked: !!ticked };
+    state.trackedTrail = (state.trackedTrail || []).concat([entry]).slice(-60);
+  }
+  function applyTracked(tc) {
+    if (!tc || !tc.title) { const had = !!ui.tracked; ui.tracked = null; return had; }
+    const parts = trackedParts(tc.objective);
+    const job = trackedJobFor(tc, parts);
+    const sig = JSON.stringify([tc, job && job.id]);
+    if (ui.tracked && ui.tracked.sig === sig) return false;
+    const prev = ui.tracked && titleKey(ui.tracked.title) === titleKey(tc.title) ? ui.tracked : null;
+    ui.tracked = { sig, jobID: job ? job.id : '', title: tc.title, objective: tc.objective, done: tc.done, total: tc.total, endsAt: tc.endsAt };
+    if (job) {
+      if (tc.endsAt && job.deadline !== tc.endsAt) job.deadline = tc.endsAt;
+      fillFromTracked(job, parts);
+      noteTracked(tc, job, tickFromTracked(job, tc, prev));
+    } else { noteTracked(tc, null, false); scheduleTrackedAdd(tc, parts); }
+    return true;
+  }
+  // "2 h 5 min left", red when under 20 minutes. '' when the job has no time limit.
+  function timeLeftHTML(endsAt) {
+    if (!endsAt) return '';
+    const mins = Math.round((endsAt - Date.now()) / 60000);
+    if (mins <= 0) return '<span class="chip time-left bad">Time is up</span>';
+    const text = mins >= 2880 ? Math.round(mins / 1440) + ' days' : mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min';
+    return '<span class="chip time-left' + (mins < 20 ? ' bad' : '') + '">' + text + ' left</span>';
+  }
+  // Deadlines count down, so the Deliveries screen is redrawn now and then while one is showing.
+  setInterval(() => {
+    if (ui.tab !== 'plan' || !state.contracts.some((c) => c.deadline && !FINISHED.has(c.status))) return;
+    const busy = $('#draft-dialog').open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+    if (!busy) render();
+  }, 30000);
+
+  function startTelemetry() {
+    if (!api.setTelemetry || !ui.teleAvailable) return;
+    if (!state.telemetryOn) { ui.tele = null; ui.tracked = null; }
+    api.setTelemetry({ enabled: !!state.telemetryOn, passphrase: state.telemetryPass || '', port: Number(state.telemetryPort) || 2942 });
+  }
+  function onTelemetry(message) {
+    const was = ui.tele || {};
+    ui.tele = { status: message.status, error: message.error || '', summary: message.summary || null, placed: false, placeName: '' };
+    let changed = was.status !== message.status || was.error !== (message.error || '');
+    if (message.status !== 'connected' && ui.tracked) { ui.tracked = null; changed = true; }
+    const s = message.summary;
+    if (s && s.inGame) {
+      const loc = telemetryPlace(s.location);
+      if (loc) {
+        ui.tele.placed = true; ui.tele.placeName = loc.name;
+        const id = stationIDForLocation(loc);
+        if (state.currentLocationID !== id || state.hereFrom !== 'log') {
+          state.currentLocationID = id; state.hereFrom = 'log'; state.tradeUseHere = true; ui.tradeCache = null; changed = true;
+        }
+        confirmHere();
+      } else { ui.tele.placed = !!was.placed && was.status === 'connected'; ui.tele.placeName = was.placeName || ''; }
+      // "I can spend" follows your balance, so plans are sized to what you have.
+      if (s.balance != null && s.balance !== ui.teleBalance) {
+        ui.teleBalance = s.balance;
+        if (Number(state.tradeBudget) !== s.balance) { state.tradeBudget = s.balance; ui.tradeCache = null; changed = true; }
+      }
+      // The ship you are flying becomes the Trade ship, when it is one of yours.
+      const flying = s.vehicle && (s.vehicle.className || s.vehicle.name) ? s.vehicle.className + '|' + s.vehicle.name : '';
+      if (flying && flying !== ui.teleFlying) {
+        const slug = String(s.vehicle.className || '').toLowerCase().replace(/_/g, '-');
+        const named = String(s.vehicle.name || '').toLowerCase();
+        const ship = activeShips().find((x) => slug && x.slug === slug) || activeShips().find((x) => named && String(x.name || '').toLowerCase() === named);
+        if (ship && state.tradeShipID !== ship.id) { state.tradeShipID = ship.id; ui.tradeCache = null; changed = true; }
+      }
+      ui.teleFlying = flying;
+      // Quantum: where the drive is pointed, checked against the next stop of a trade run.
+      const q = s.quantum && /ALIGNING|TRAVELING/.test(s.quantum.state || '') && s.quantum.destination ? s.quantum.destination.name : '';
+      if (q !== (ui.teleHeading || '')) { ui.teleHeading = q; changed = true; }
+      if (applyTracked(s.contract)) changed = true;
+      if (was.placeName !== ui.tele.placeName || (was.summary && was.summary.balance) !== s.balance) changed = true;
+    }
+    if (!changed) return;
+    save();
+    const busy = $('#draft-dialog').open || (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName));
+    if (!busy) render();
+  }
+  function viewTelemetry() {
+    if (!ui.teleAvailable) return ''; // only where the telemetry reader is present
+    const t = ui.tele || { status: 'off' };
+    const s = t.summary;
+    const lines = {
+      off: 'Off.',
+      missing: 'A part is missing. Close the app and start it again with start-test.bat.',
+      nopass: 'Paste the passphrase below.',
+      connecting: 'Connecting.',
+      waiting: 'Waiting for Star Citizen. In the game, Game Telemetry must be set to Yes.',
+      passphrase: 'The game did not accept the passphrase. Copy it again from the game.',
+      connected: s && !s.inGame ? 'Connected. Waiting for you to load in.' : 'Connected.',
+    };
+    const rows = t.status === 'connected' && s && s.inGame
+      ? (s.player ? '<li><span>Player</span><span class="amount">' + esc(s.player) + '</span></li>' : '') +
+        '<li><span>Place</span><span class="amount">' + esc(t.placeName || ((s.location || []).map((l) => l.name).filter(Boolean).slice(-1)[0] || 'not known') + (t.placeName ? '' : ' (not a stop)')) + '</span></li>' +
+        (s.balance != null ? '<li><span>Balance</span><span class="amount">' + fmt(s.balance) + ' aUEC</span></li>' : '') +
+        (s.vehicle && s.vehicle.name ? '<li><span>Flying</span><span class="amount">' + esc(s.vehicle.name) + '</span></li>' : '')
+      : '';
+    return '<div class="tile span-4"><h2>Game telemetry</h2>' +
+      '<ul class="list"><li><span>Status</span><span class="amount">' + esc(lines[t.status] || lines.off) + (t.error && t.status !== 'missing' ? ' ' + esc(t.error) : '') + '</span></li>' + rows + '</ul>' +
+      '<div class="checks"><label class="check-line"><input type="checkbox" data-bind="telemetryOn"' + (state.telemetryOn ? ' checked' : '') + '><span>Use game telemetry for where I am, my balance and my ship</span></label></div>' +
+      (state.telemetryOn ? '<label class="field tele-pass"><span class="muted small">Passphrase</span><input type="text" autocomplete="off" spellcheck="false" data-bind="telemetryPass" value="' + esc(state.telemetryPass || '') + '" placeholder="Paste it here"></label>' +
+        '<p class="muted small">In the game: Options, then Comms, FOIP, VR &amp; Head Tracking. Set Game Telemetry to Yes and click Game Telemetry Passphrase to copy it.</p>' : '') + '</div>';
   }
 
   // Every accept the app sees this session, and what it did with it (for the debug report).
@@ -1079,6 +1318,7 @@
     if (job.status === status) return false;
     job.status = status;
     job.endedInGame = event.result; // 'complete' | 'failed' | 'abandoned'
+    if (event.result === 'complete') autoTick(job.id, 'all'); // the game says it is done: tick its steps in the run
     return true;
   }
 
@@ -1326,6 +1566,7 @@
       '<label>Priority<select data-bind="priority">' + options(scoring.PRIORITIES.map((p) => [p, p]), state.priority) + '</select></label>' +
       '<label>Ship<select data-bind="selectedShipID">' + options(shipOptions, state.selectedShipID) + '</select></label>' +
       herePicker() +
+      (activeShips().some(shipExternalOnly) ? '<label class="dock-check" title="Treat any stop with no loading dock listed as one a Hull C, D or E cannot use"><input type="checkbox" data-bind="loadingDocksOnly"' + (state.loadingDocksOnly ? ' checked' : '') + '><span>Loading docks only</span></label>' : '') +
       '</div>' +
       '<details class="more"' + (ui.tuneOpen ? ' open' : '') + ' data-fold="tuneOpen"><summary>Tune</summary><div class="filters" style="margin-top:8px">' +
       '<label>How picky<select data-bind="planStyle">' +
@@ -1467,8 +1708,21 @@
   function viewDeliveries(scored) {
     const jobs = viewJobs(scored, true);
     // Adding jobs by hand or from saved images sits at the very bottom: most jobs come in from the game log or Ctrl+V.
-    if (!scored.length) return jobs.body + jobs.bar; // nothing to plan until there is a job
-    return viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body + jobs.bar;
+    // The game is tracking a contract that is not one of the jobs here.
+    const stray = ui.tracked && !ui.tracked.jobID
+      ? '<div class="tile outline tracked-note"><span class="chip ink">Tracking in the game</span> <strong>' + esc(ui.tracked.title) + '</strong>' + (ui.tracked.objective ? '<span class="small">' + esc(ui.tracked.objective) + '</span>' : '') + timeLeftHTML(ui.tracked.endsAt) + '</div>' : '';
+    if (!scored.length) return stray + jobs.body + jobs.bar; // nothing to plan until there is a job
+    return stray + viewPlan() + '<h2 class="part-title">Jobs</h2>' + jobs.body + jobs.bar;
+  }
+
+  // With "Loading docks only" on: the stops of a job a Hull C, D or E cannot use, and which of your ships that is.
+  function dockless(c) {
+    if (!state.loadingDocksOnly) return null;
+    const pick = state.ships.find((s) => s.id === state.selectedShipID);
+    const ship = pick && shipExternalOnly(pick) ? pick : activeShips().find(shipExternalOnly);
+    if (!ship) return null;
+    const places = [...new Set(scoring.routeStopIDs(c))].filter((id) => externalCargoAt(state.stations.find((st) => st.id === id)) === false).map(stationName);
+    return places.length ? { ship: ship.name, places } : null;
   }
 
   function viewJobs(scored, parts) {
@@ -1491,12 +1745,14 @@
         const cargoKinds = new Set(cargo.map((l) => String(l.cargo).toLowerCase())).size;
         const rep = repInfo(c);
         const quantum = quantumText(r);
-        const colour = finished ? 'outline done' : mine ? 'fog on-colour' : '';
+        const colour = (finished ? 'outline done' : mine ? 'fog on-colour' : '') + (ui.goJob === c.id && ui.goUntil > Date.now() ? ' go' : '');
+        const tracking = !!(ui.tracked && ui.tracked.jobID === c.id);
         let html =
           '<div class="tile job ' + colour + '"><div><div class="route">' + routeHTML(scoring.routeStopIDs(c)) + '</div>' +
           '<div class="small"><span class="muted">' + esc([c.title, c.faction].filter(Boolean).join(', ')) + '</span>' +
           (c.status === 'available' ? '<span class="chip lilac">Offer</span>' : '') + (pickupIsHere(c) ? '<span class="chip green">Pick up here</span>' : '') +
-          '</div></div>' +
+          (tracking ? '<span class="chip ink">Tracking</span>' : '') + (finished ? '' : timeLeftHTML(c.deadline)) +
+          '</div>' + (tracking && ui.tracked.objective ? '<div class="small tracking-line">' + esc(ui.tracked.objective) + (ui.tracked.total ? ' <span class="muted">' + ui.tracked.done + ' of ' + ui.tracked.total + ' done</span>' : '') + '</div>' : '') + '</div>' +
           '<div class="money"><div class="numeral">' + (c.rewardKnown === false ? '?' : short(c.credits)) + '<small>aUEC</small></div></div>' +
           '<div class="facts"><span>' + (packageOnly(c) ? '<b>Package</b> ' : '<b>' + fmt(c.quantity) + ' SCU</b> ') + (packageOnly(c) && !cargo.length && /^package$/i.test(c.cargoName || '') ? '' : cargo.length ? cargo.length + ' loads, ' + (cargoKinds === 1 ? esc(cargo[0].cargo) : cargoKinds + ' cargo types') : esc(c.cargoName)) + (c.containerSize ? ', ' + esc(c.containerSize) + ' SCU boxes' : '') + '</span>' +
           (rep.source === 'none' ? '<span>Rep unknown</span>' : '<span><b>+' + short(rep.rep) + '</b> rep</span>') +
@@ -1509,6 +1765,8 @@
           const sameRoute = cargo.every((l) => l.from === cargo[0].from && l.to === cargo[0].to);
           html += '<div class="chips full">' + cargo.map((l) => '<span class="chip' + (mine ? ' ink' : '') + '">' + (l.package ? '' : (l.quantity == null ? '?' : fmt(l.quantity)) + ' ') + esc(l.cargo) + (sameRoute ? '' : ' to ' + esc(l.to || '?')) + '</span>').join('') + '</div>';
         }
+        const noDock = !finished ? dockless(c) : null;
+        if (noDock) html += '<div class="warn full bad-dock">No loading dock at ' + esc(noDock.places.join(', ')) + '. The ' + esc(noDock.ship) + ' cannot load or unload there.</div>';
         if (c.rewardKnown === false) html += '<div class="warn full">Reward was not read. Edit the job to enter it.</div>';
         const trips = (r.chosen.reasons || []).find((reason) => reason.startsWith('Too small for one trip'));
         if (trips) html += '<div class="warn full">' + esc(r.chosen.shipName) + ': ' + esc(trips) + '.</div>';
@@ -1610,12 +1868,16 @@
   const ammoText = (g) => (g.rounds != null ? fmt(g.rounds) + ' rounds' : g.capacitor && g.capacitor.shots != null ? 'None needed' : 'not known');
   const SIGNAL_SHORT = { Electromagnetic: 'Electromagnetic', Infrared: 'Heat', CrossSection: 'Cross-section' };
   const sizeText = (slot) => (slot && slot.maxSize != null ? (slot.minSize === slot.maxSize ? 'S' + slot.maxSize : 'S' + slot.minSize + '-' + slot.maxSize) : 'S?');
+  // A list you pick from: a fixed first column for the Add button, then the kind's own columns without its old button column.
+  const pickCols = (widths) => '<colgroup><col style="width:84px">' + widths.slice(0, -1).map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
   const cols = (widths) => '<colgroup>' + widths.map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
   const versus = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from stock' : 'Stock');
 
   // A build saved by the earlier goal-based version (it has a goal) starts again at stock.
   // picks: the part you chose for a slot. equipped: the picks you have confirmed are bought and fitted.
-  const buildFor = (shipID) => { const saved = state.builds[shipID]; const ok = saved && saved.goal === undefined; return { picks: (ok && saved.picks) || {}, equipped: (ok && saved.equipped) || {} }; };
+  const buildFor = (shipID) => { const saved = state.builds[shipID]; const ok = saved && saved.goal === undefined; return { picks: (ok && saved.picks) || {}, equipped: (ok && saved.equipped) || {}, bought: (ok && saved.bought) || {} }; };
+  // A chosen part goes Planned, then Bought (ticked on the shopping list), then Equipped.
+  const rowState = (row) => (row.owned ? 'equipped' : row.choice && buildFor(ui.loadoutShipID).bought[row.choice.uuid] ? 'bought' : 'planned');
   // The location id of where you are, when it has a starmap position.
   function hereLocationID() {
     if (!hereKnown()) return null;
@@ -1623,6 +1885,34 @@
     return station ? station.locationID : null;
   }
   // "You are here", "228 km", "24 Gm" or "1 jump away".
+  // Every place that sells a part, one line each at that place's lowest price: nearest first when
+  // where you are is known, otherwise cheapest first. For the twirl-downs in Loadout.
+  function partPlaces(part, ctx) {
+    const best = new Map();
+    for (const o of Array.isArray(part.offers) ? part.offers : []) {
+      const key = o.placeID || o.place;
+      if (!best.has(key) || o.price < best.get(key).price) best.set(key, o);
+    }
+    const rows = [...best.values()].map((o) => Object.assign({}, o, o.placeID && ctx.distanceTo ? ctx.distanceTo(o.placeID) || {} : {}));
+    const far = (v) => (v.placeID && v.placeID === ctx.hereID ? -1 : v.distance == null ? Infinity : (v.jumps || 0) * 1e15 + v.distance);
+    rows.sort((x, y) => (ctx.distanceTo ? far(x) - far(y) : 0) || x.price - y.price || x.place.localeCompare(y.place));
+    const says = part.description ? '<p class="small says">' + esc(part.description) + '</p>' : '';
+    if (!rows.length) return says + '<p class="muted small">Not sold in shops.</p>';
+    return says + '<table class="places"><tbody>' + rows.map((v) => '<tr><td><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</td><td>' + whereText(v, ctx.hereID) + '</td><td class="muted small">' + esc(v.shop || '') + '</td><td class="num">' + short(v.price) + '</td></tr>').join('') + '</tbody></table>';
+  }
+  const placesFold = (key, part, ctx, label) => {
+    const n = new Set((Array.isArray(part.offers) ? part.offers : []).map((o) => o.placeID || o.place)).size;
+    if (!n) return '';
+    const open = ui.open.has(key);
+    return '<button class="btn quiet fold-btn places-btn" data-action="toggle" data-id="' + esc(key) + '">' + (open ? '&minus;' : '+') + ' ' + (label || 'Sold at') + ' ' + plural(n, 'place') + '</button>' + (open ? partPlaces(part, ctx) : '');
+  };
+  // A small "where" link beside a part's name, and the list it opens. Shut unless clicked.
+  const placesLink = (key, part, ctx) => {
+    const sold = part && Array.isArray(part.offers) && part.offers.length;
+    if (!sold) return { link: '', list: '' };
+    const open = ui.open.has(key);
+    return { link: ' <button class="where-link" data-action="toggle" data-id="' + esc(key) + '">' + (open ? 'hide shops' : 'shops') + '</button>', list: open ? '<div class="where-list">' + partPlaces(part, ctx) + '</div>' : '' };
+  };
   const whereText = (v, hereID) => (v.placeID && v.placeID === hereID ? 'You are here' : v.distance == null ? '' : v.jumps ? plural(v.jumps, 'jump') + ' away' : v.distance < 1e8 ? fmt(v.distance / 1000) + ' km' : scoring.formatDistance(v.distance));
 
   // Everything the Loadout tab needs about the build, worked out once per draw.
@@ -1678,6 +1968,17 @@
       head: '<th>Quantum drive</th><th class="num">Mm/s</th><th class="num">10 Gm, s</th><th class="num">Spool, s</th><th>Class</th>', widths: [32, 11, 12, 11, 18, 9, 7],
       cells: (p) => td(fmt(p.comp.speed / 1e6)) + td(known(p.comp.time10Gm)) + td(known(p.comp.spool)) + td(esc(p.partClass || '-'), '') },
   };
+  const share = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
+  KIND_SPEC.radar = { plural: 'radars', title: 'Radar', figure: (p) => '<b>' + known(p.comp.range) + '</b> m aim assist', does: (p) => 'aim assist to ' + known(p.comp.range, ' m'),
+    facts: (p) => fact('Aim assist to', known(p.comp.range, ' m')) + fact('Picks up heat', share(p.comp.ir)) + fact('EM', share(p.comp.em)) + fact('Size', share(p.comp.cs)) + fact('Class', esc(p.partClass || '-')) + fact('Grade', esc(p.grade || '-')),
+    about: (p) => [p.maker],
+    head: '<th>Radar</th><th class="num">Aim assist, m</th><th class="num">Picks up</th><th>Class</th><th>Grade</th>', widths: [34, 13, 13, 16, 8, 9, 7],
+    cells: (p) => td(known(p.comp.range)) + td(known(p.comp.sens, '%')) + td(esc(p.partClass || '-'), '') + td(esc(p.grade || '-'), '') };
+  KIND_SPEC.blade = { plural: 'flight blades', title: 'Flight blade', figure: (p) => '<b>' + known(p.comp.scm) + '</b> m/s combat speed', does: (p) => known(p.comp.scm) + ' m/s combat speed',
+    facts: (p) => fact('Combat speed', known(p.comp.scm, ' m/s')) + fact('Boost', known(p.comp.boost, ' m/s')) + fact('Top speed', known(p.comp.max, ' m/s')) + fact('Pitch', known(p.comp.pitch, '°/s')) + fact('Yaw', known(p.comp.yaw, '°/s')) + fact('Roll', known(p.comp.roll, '°/s')),
+    about: (p) => [p.maker],
+    head: '<th>Flight blade</th><th class="num">Combat</th><th class="num">Boost</th><th class="num">Top</th><th class="num">Pitch</th><th class="num">Yaw</th><th class="num">Roll</th>', widths: [28, 10, 10, 10, 9, 9, 9, 9, 6],
+    cells: (p) => td(known(p.comp.scm)) + td(known(p.comp.boost)) + td(known(p.comp.max)) + td(known(p.comp.pitch)) + td(known(p.comp.yaw)) + td(known(p.comp.roll)) };
   // Mining figures are percentages the laser or module adds or takes away. 0 shows as a dash.
   const pct = (v) => (v == null || v === 0 ? '-' : (v > 0 ? '+' : '') + (Math.round(v * 10) / 10) + '%');
   const MOD_WORDS = [['Resistance', 'resistance'], ['Instability', 'instability'], ['Window', 'window'], ['Charge rate', 'chargeRate'], ['Waste rock', 'inert'], ['Shatter damage', 'shatter'], ['Overcharge', 'overcharge']];
@@ -1696,6 +1997,9 @@
     about: (p) => [p.maker],
     head: '<th>Module</th><th>Kind</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Waste rock</th>', widths: [24, 10, 11, 11, 10, 11, 10, 7, 6],
     cells: (p) => td(p.mining.active ? 'Active' : 'Passive', '') + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.inert)) };
+  KIND_SPEC.gadget = { plural: 'gadgets', title: 'Gadget', figure: (p) => moduleEffect(p), does: (p) => moduleEffect(p), facts: () => '', about: (p) => [p.maker],
+    head: '<th>Gadget</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Cluster</th>', widths: [28, 11, 11, 11, 11, 11, 9, 8],
+    cells: (p) => td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.cluster)) };
   // Salvage. A scraper has three figures, each a multiplier on the ship's own beam. They are shown as they are.
   const times = (v) => (v == null ? '-' : '×' + (Math.round(v * 100) / 100));
   const kept = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
@@ -1713,7 +2017,7 @@
   function slotShell(o) {
     const isOpen = !o.still && ui.open.has(o.openKey);
     const line = '<div class="line' + (o.still ? ' still' : '') + '"' + (o.still ? '' : ' data-action="toggle" data-id="' + esc(o.openKey) + '" role="button" tabindex="0"') + '><span class="size">' + o.size + '</span><span class="type">' + (o.type || '') + (o.who ? '<small>' + o.who + '</small>' : '') + '</span>' +
-      '<span class="what' + (o.quiet ? ' muted' : '') + '"' + (o.openKey ? ' data-m="w:' + esc(o.openKey) + '"' : '') + '>' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
+      '<span class="what' + (o.quiet ? ' muted' : '') + '"' + (o.openKey ? ' data-m="w:' + esc(o.openKey) + '"' : '') + '>' + o.what + (o.state === 'equipped' ? '<span class="mark done">Equipped</span>' : o.state === 'bought' ? '<span class="mark bought">Bought</span>' : o.state === 'planned' ? '<span class="mark mine">Planned</span>' : o.state === 'stock' ? '<span class="mark stock">Stock</span>' : '') + (o.note ? '<span class="mark quiet">' + o.note + '</span>' : '') + '</span>' +
       '<span class="does"' + (o.openKey ? ' data-m="d:' + esc(o.openKey) + '"' : '') + '>' + (o.figure || '') + '</span><span class="sign">' + (o.still ? '' : isOpen ? '&minus;' : '+') + '</span></div>';
     return '<div class="slot' + (isOpen ? ' open' : '') + (o.indent ? ' sub' : '') + '">' + line + (isOpen ? '<div class="more' + (ui.motion === o.openKey ? ' enter' : '') + '">' + o.detail() + '</div>' : '') + '</div>';
   }
@@ -1732,7 +2036,7 @@
       const size = sizeText({ minSize: m.minSize, maxSize: m.maxSize });
       if (!emptyRow) return slotShell({ still: true, quiet: true, size, type: 'Weapon', what: 'Empty' });
       const chosen = emptyRow.choice;
-      return slotShell({ openKey: 'part:' + m.id, size, type: 'Gun', who: WHO_FIRES(m.operators), quiet: !chosen, what: chosen ? emptyRow.count + ' × ' + esc(chosen.name) : 'Empty', state: chosen ? (emptyRow.owned ? 'equipped' : 'planned') : '',
+      return slotShell({ openKey: 'part:' + m.id, size, type: 'Gun', who: WHO_FIRES(m.operators), quiet: !chosen, what: chosen ? emptyRow.count + ' × ' + esc(chosen.name) : 'Empty', state: chosen ? rowState(emptyRow) : '',
         figure: chosen ? KIND_SPEC.gun.figure(chosen, emptyRow.count) : '', detail: () => slotDetail({ kind: 'gun', row: emptyRow, part: chosen, stockPart: null, count: emptyRow.count, where: 'Nothing fitted' }, ctx) });
     }
     const isMissile = first.missileDamage != null || /^Missile/.test(first.kind);
@@ -1756,7 +2060,7 @@
     const unit = MOUNT_UNIT[m.mountType] || 'position';
     const mountLine = [MOUNT_WORDS[m.mountType] || esc(m.mountType || 'Mount'), m.items.length > 1 ? m.items.length + ' per ' + unit : '', group.count > 1 ? group.count + ' ' + unit + 's' : '',
       m.operators.length ? m.operators.map((o) => OPERATOR_WORDS[o] || esc(o)).join(' or ') : ''].filter(Boolean).join(', ');
-    return slotShell({ openKey: 'part:' + m.id, size: sizeText(held), type: isGun ? 'Gun' : 'Missile', what: n + ' × ' + esc(part ? part.name : first.name) + (others.length ? ' + ' + esc(others.join(' + ')) : ''), who: WHO_FIRES(m.operators), state: row && row.choice ? (row.owned ? 'equipped' : 'planned') : 'stock',
+    return slotShell({ openKey: 'part:' + m.id, size: sizeText(held), type: isGun ? 'Gun' : 'Missile', what: n + ' × ' + esc(part ? part.name : first.name) + (others.length ? ' + ' + esc(others.join(' + ')) : ''), who: WHO_FIRES(m.operators), state: row && row.choice ? rowState(row) : 'stock',
       note: row && !row.open ? 'Locked' : '', figure: hasFigures(kind, part) ? spec.figure(part, n) : fallback,
       detail: () => slotDetail({ kind, row, part, stockPart, count: n, where: mountLine, missing: isMissile && !state.missiles.length }, ctx) });
   }
@@ -1765,7 +2069,7 @@
   function componentLine(row) {
     const spec = KIND_SPEC[row.kind];
     const part = row.choice || row.fitted;
-    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, what: (row.count > 1 ? row.count + ' × ' : '') + esc(part ? part.name : row.fittedName), state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock',
+    return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, what: (row.count > 1 ? row.count + ' × ' : '') + esc(part ? part.name : row.fittedName), state: row.choice ? rowState(row) : row.item.empty ? '' : 'stock',
       note: !row.open ? 'Locked' : '', figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
       detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: row.item.empty && !part ? 'Nothing fitted' : spec.title }, buildCtx) });
   }
@@ -1779,7 +2083,7 @@
     const type = isModule ? (part && part.salvage && part.salvage.tractor ? 'Tractor' : part ? 'Scraper' : 'Module') : spec.title;
     const name = part ? part.name : row.fittedName;
     return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type, quiet: !!row.item.empty && !row.choice, indent: isModule,
-      what: (row.count > 1 ? row.count + ' × ' : '') + esc(name), state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock',
+      what: (row.count > 1 ? row.count + ' × ' : '') + esc(name), state: row.choice ? rowState(row) : row.item.empty ? '' : 'stock',
       figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) : '',
       detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? 'Sits in the salvage head' : (row.count > 1 ? row.count + ' heads, each with the same modules' : 'Salvage head') }, buildCtx) });
   }
@@ -1791,7 +2095,7 @@
     const isModule = row.kind === 'module';
     return slotShell({ openKey: 'part:' + row.key, size: sizeText(row.slot), type: spec.title, quiet: !part, indent: isModule,
       what: part ? (row.count > 1 ? row.count + ' × ' : '') + esc(part.name) : row.count > 1 ? row.count + ' × empty' : 'Empty',
-      state: row.choice ? (row.owned ? 'equipped' : 'planned') : row.item.empty ? '' : 'stock', note: !row.open ? 'Locked' : '',
+      state: row.choice ? rowState(row) : row.item.empty ? '' : 'stock', note: !row.open ? 'Locked' : '',
       figure: hasFigures(row.kind, part) ? spec.figure(part, row.count) + (!isModule && row.choice && hasFigures('laser', row.fitted) && row.fitted.mining.power !== part.mining.power ? ' <span class="was">was ' + fmt(row.fitted.mining.power) + '</span>' : '') : '',
       detail: () => slotDetail({ kind: row.kind, row, part, stockPart: row.fitted, count: row.count, where: isModule ? (part ? 'Mining module' : 'Nothing fitted') : 'Mining laser' }, buildCtx) });
   }
@@ -1800,9 +2104,10 @@
   function slotDetail(d, ctx) {
     const { kind, row, part, stockPart, count } = d;
     const spec = KIND_SPEC[kind];
-    const about = (hasFigures(kind, part) ? '<div class="facts-row">' + spec.facts(part) + '</div>' : '') +
-      '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>';
+    let about = (hasFigures(kind, part) ? '<div class="facts-row">' + spec.facts(part) + '</div>' : '') +
+      '<p class="muted small about">' + esc((hasFigures(kind, part) ? spec.about(part) : []).filter(Boolean).concat(d.where || []).join(', ')) + '.</p>' + (part && part.description ? '<p class="small says">' + esc(part.description) + '</p>' : '');
     if (!ctx.ready || !row) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
+    if (part) about += placesFold('placesA:' + row.key + ':' + part.uuid, part, ctx, esc(part.name) + ' is sold at');
     if (!row.open) return about + (kind === 'head' ? '<p class="muted small">No other head is sold, so this one stays.</p>' : '');
     if (d.missing) return about + '<p class="muted small">Press Refresh to see what else fits.</p>';
 
@@ -1830,19 +2135,7 @@
       return !x.stock && KIND_SPEC[kind].title && !['laser', 'scraper'].includes(kind) && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
     };
     if (kind === 'laser') {
-      // One rule each. With an ore chosen, the first row follows the rule that suits that ore.
-      const ore = state.ores.find((o) => o.name === state.ore) || null;
-      const put = (rule, label) => {
-        const pick = loadout.laserChoice(row, rule);
-        const target = pick || stockPart;
-        if (!target || !hasFigures(kind, target)) return;
-        const same = recos.find((x) => x.part.uuid === target.uuid);
-        if (same) { if (!same.label.includes(label)) same.label += ', ' + label.toLowerCase(); return; }
-        recos.push({ part: target, label, stock: !pick });
-      };
-      if (ore) { const rule = loadout.oreRule(ore, state.ores); put(rule, 'For ' + esc(oreLabel(ore.name))); }
-      put('power', 'Most power');
-      put('control', 'Easiest to control');
+      // No laser is best: each trades one thing for another. The list says what, in words.
     } else if (kind === 'scraper') {
       // One figure each. Nothing is recommended in place of the tractor module.
       for (const [rule, label] of [['wide', 'Widest beam'], ['clean', 'Wastes least']]) {
@@ -1854,21 +2147,22 @@
         if (same) { same.label += ', ' + label.toLowerCase(); continue; }
         recos.push({ part: target, label, stock: !pick });
       }
-    } else if (kind !== 'module' && kind !== 'head') {
+    } else if (kind !== 'module' && kind !== 'head' && !loadout.SUBJECTIVE[kind]) {
       add('sustained', 'Recommended');
       if (kind === 'gun') { add('energy', 'Best energy gun'); add('ballistic', 'Best ballistic gun'); }
     }
-    const recoHTML = recos.map((x) => '<div class="reco"><span class="col-label">' + x.label + '</span>' +
+    const recoHTML = recos.map((x) => { const w = placesLink('placesR:' + row.key + ':' + x.part.uuid, x.part, ctx); return '<div class="reco"><span class="col-label">' + x.label + '</span>' +
       (isInstalled(x.part) ? '<span class="fitted">' + esc(x.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn fit"' + fit(x.stock ? '' : x.part.uuid) + '>Fit ' + esc(x.part.name) + '</button>') +
-      '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + weaker(x) + '</span></div>').join('') +
+      '<span class="muted small">' + spec.does(x.part) + (x.part.price && !x.stock ? ', from ' + short(x.part.price.price) : '') + weaker(x) + w.link + '</span></div>' + w.list; }).join('') +
       // The same on the main figure, dearer, with something extra: said in full so the choice is yours.
       (() => {
         const alt = recos.length && KIND_SPEC[kind].title && !['laser', 'module', 'head', 'scraper'].includes(kind) ? loadout.alternativeFor(row, recos[0].part) : null;
         if (!alt) return '';
         const sturdier = alt.sturdier;
+        const w = placesLink('placesR:' + row.key + ':' + alt.part.uuid, alt.part, ctx);
         return '<div class="reco"><span class="col-label">' + (sturdier ? 'Same, but sturdier' : 'Same, but harder to detect') + '</span>' +
           (isInstalled(alt.part) ? '<span class="fitted">' + esc(alt.part.name) + (row.choice && !row.owned ? ' is planned' : ' is fitted') + '</span>' : '<button class="btn small-btn back"' + fit(isStock(alt.part) ? '' : alt.part.uuid) + '>Fit ' + esc(alt.part.name) + '</button>') +
-          '<span class="muted small">' + (alt.part.grade ? 'Grade ' + esc(alt.part.grade) + '. ' : '') + alt.why.map(esc).join('. ') + '.' + (alt.extra > 0 ? ' ' + short(alt.extra) + ' more.' : '') + '</span></div>';
+          '<span class="muted small">' + (alt.part.grade ? 'Grade ' + esc(alt.part.grade) + '. ' : '') + alt.why.map(esc).join('. ') + '.' + (alt.extra > 0 ? ' ' + short(alt.extra) + ' more.' : '') + w.link + '</span></div>' + w.list;
       })();
 
     // A part that is not the stock one is planned until you confirm it is fitted. Planned parts show where to buy.
@@ -1889,17 +2183,30 @@
         : close && close.items[0].priceEach === cheap.items[0].priceEach ? shopLine('Cheapest and closest', close)
           : shopLine('Cheapest', cheap) + (close ? shopLine('Closest', close)
             : '<div class="shop"><span class="col-label">Closest</span><span class="muted">' + (stale ? 'Press Refresh.' : !state.locations.length ? 'Sync in Settings first.' : 'Choose where you are.') + '</span></div>')) +
-        '<div class="row" style="gap:8px;margin-top:6px"><button class="btn small-btn fit" data-action="build-equip" data-id="' + esc(row.key) + '">I have fitted it</button><button class="btn small-btn back"' + fit('') + '>' + putBack + '</button></div></div>';
+        '<div class="row" style="gap:8px;margin-top:6px">' + (cheap ? '<button class="btn small-btn back" data-action="build-bought" data-id="' + esc(row.choice.uuid) + '">' + (rowState(row) === 'bought' ? 'Not bought yet' : 'I have bought it') + '</button>' : '') + '<button class="btn small-btn fit" data-action="build-equip" data-id="' + esc(row.key) + '">I have fitted it</button><button class="btn small-btn back"' + fit('') + '>' + putBack + '</button></div></div>';
     }
 
     // Everything that fits, one level further down.
     const allKey = 'all:' + row.key;
-    const allOpen = ui.open.has(allKey);
-    let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' All ' + listed.length + ' ' + spec.plural + ' that fit</button>';
+    // Where nothing is recommended, the list is the choice, so it starts open.
+    const ownCall = loadout.SUBJECTIVE[kind] || kind === 'laser' || kind === 'module';
+    const allOpen = ownCall ? !ui.open.has(allKey) : ui.open.has(allKey);
+    let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' Try any part: all ' + listed.length + ' ' + spec.plural + ' that fit</button>';
     if (allOpen) {
-      const body = listed.map((p) => '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + esc(p.name) + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
-        '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>').join('');
-      all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      // Click a part's name to see every place that sells it.
+      const body = listed.map((p) => {
+        const key = 'places:' + row.key + ':' + p.uuid;
+        const sold = Array.isArray(p.offers) && p.offers.length;
+        const open = sold && ui.open.has(key);
+        // The button comes first so it is never off the edge. Add plans the part; Remove on a planned one goes back to stock.
+        const button = row.choice && p.uuid === row.choice.uuid ? '<button class="btn try added"' + fit('') + '>Remove</button>'
+          : isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Add</button>';
+        return '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td class="act">' + button + '</td><td><div class="clip">' + (sold ? '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' : '') + esc(p.name) + (sold ? '</button>' : '') + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
+          '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td></tr>' +
+          (p.mining ? '<tr class="traits-row"><td colspan="' + (spec.widths.length + 2) + '">' + esc(loadout.miningTraits(p, listed).join('. ')) + '</td></tr>' : '') +
+          (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 2) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
+      }).join('');
+      all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts pick">' + pickCols(spec.widths) + '<thead><tr><th></th>' + spec.head + '<th class="num">From</th></tr></thead><tbody>' + body + '</tbody></table></div>';
     }
     return about + (recoHTML ? '<div class="recos">' + recoHTML + '</div>' : '') + buy + all;
   }
@@ -1919,6 +2226,49 @@
       '<div class="row" style="margin-top:12px;gap:8px"><button class="btn small-btn solid" data-action="build-equip-all">I have fitted all of these</button><button class="btn small-btn" data-action="build-reset">Put everything back to stock</button></div></div>';
   }
 
+  // Everything still to buy across every ship with planned parts, grouped by where to buy it.
+  function allShoppingHTML(ctx) {
+    if (!state.weapons.length) return '';
+    const parts = { guns: state.weapons, missiles: state.missiles, components: state.components, lasers: state.lasers, modules: state.modules, heads: state.heads, scrapers: state.scrapers };
+    const distanceTo = ctx.distanceTo || (hereLocationID() ? (placeID) => locations.distanceBetween(hereLocationID(), placeID, state.locations, allJumps()) : null);
+    const wanted = [], info = new Map(), ships = new Set();
+    for (const shipID of Object.keys(state.builds || {})) {
+      const lo = state.loadouts[shipID];
+      const build = buildFor(shipID);
+      if (!lo || !lo.known || !Object.keys(build.picks).length) continue;
+      const r = loadout.evaluate(lo, parts, build.picks, { soldOnly: true, buy: 'cheapest', owned: build.equipped });
+      if (r.needsRefresh) continue;
+      const ship = state.ships.find((s) => s.id === shipID);
+      const shipName = (ship && ship.name) || lo.shipName || 'Ship';
+      for (const row of r.rows) {
+        if (!row.choice || row.owned) continue;
+        const id = shipID + '::' + row.choice.uuid;
+        if (info.has(id)) { info.get(id).want.count += row.count; continue; }
+        const want = { gun: Object.assign({}, row.choice, { uuid: id }), count: row.count };
+        wanted.push(want); ships.add(shipID);
+        info.set(id, { want, part: row.choice, shipName, bought: !!build.bought[row.choice.uuid] });
+      }
+    }
+    if (!wanted.length) return '';
+    const s = loadout.shop(wanted, { buy: state.buyFrom, distanceTo });
+    let left = 0;
+    const stops = s.visits.map((v) => v.items.map((i, n) => {
+      const x = info.get(i.uuid);
+      if (!x.bought) left += i.count * i.priceEach;
+      const key = 'placesT:' + i.uuid, open = ui.open.has(key);
+      return '<tr class="' + (n ? 'same' : '') + (x.bought ? ' ticked-off' : '') + '"><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td>' +
+        '<td><div class="clip"><button class="tickbox' + (x.bought ? ' on' : '') + '" data-action="build-bought" data-id="' + esc(i.uuid) + '" title="' + (x.bought ? 'Bought' : 'Tick when bought') + '">' + (x.bought ? '✓' : '') + '</button>' +
+        '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '">' + i.count + ' × ' + esc(i.name) + '</button></div></td><td><div class="clip">' + esc(x.shipName) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td>' +
+        '<td class="num"><button class="btn try" data-action="build-fitted-part" data-id="' + esc(i.uuid) + '">Fitted</button></td></tr>' +
+        (open ? '<tr class="places-row"><td colspan="7">' + partPlaces(x.part, ctx) + '</td></tr>' : '');
+    }).join('')).join('');
+    const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
+    return '<div class="tile fog on-colour span-4"><div class="row"><h2>Shopping list, all ships</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+      (stops ? '<div class="scroll-x"><table class="shops">' + cols([22, 11, 27, 16, 8, 8, 8]) + '<thead><tr><th>Where</th><th></th><th>Bought, part</th><th>For</th><th class="num">Each</th><th class="num">Cost</th><th></th></tr></thead><tbody>' + stops +
+        '<tr class="sum"><td colspan="5">' + (left < s.cost ? 'Still to buy' : 'Total') + '</td><td class="num"><b>' + short(left) + '</b></td><td></td></tr></tbody></table></div>' : '<p style="margin:10px 0 0">No shop lists these parts.</p>') +
+      (s.unpriced && s.unpriced.length ? '<p class="small note">No shop price for: ' + esc(s.unpriced.join(', ')) + '.</p>' : '') + '</div>';
+  }
+
   function viewLoadout() {
     const ship = state.ships.find((s) => s.id === ui.loadoutShipID);
     const lo = ui.loadoutShipID ? state.loadouts[ui.loadoutShipID] : null;
@@ -1932,6 +2282,11 @@
     }
     if (!lo) return controls + '<div class="tile outline"><div class="empty"><strong>' + (ui.loadoutBusy ? 'Getting the ' + esc(name) + ' loadout' : 'No loadout for the ' + esc(name) + ' yet.') + '</strong>' + (ui.loadoutBusy ? '' : 'Press Get loadout to try again.') + '</div></div>';
     if (!lo.known) return controls + '<div class="tile outline"><div class="empty"><strong>No weapon data for this ship.</strong></div></div>';
+    // A ship saved before the app read radars and flight blades is fetched again, once, without being asked.
+    if (lo.mapped !== loadout.MAPPED && !ui.loadoutBusy && !(ui.refetched = ui.refetched || new Set()).has(ui.loadoutShipID)) {
+      ui.refetched.add(ui.loadoutShipID);
+      setTimeout(() => actions['loadout-sync']('auto'), 0);
+    }
 
     const ctx = buildContext(lo);
     buildCtx = ctx;
@@ -1969,15 +2324,8 @@
     const miningHTML = (() => {
       if (!lo.mining || !lo.mining.length) return '';
       const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'laser' || row.kind === 'module') : [];
-      const ore = state.ores.find((o) => o.name === state.ore) || null;
-      const picker = state.ores.length ? '<label class="push ore">Mining for<select data-bind="ore">' + options([['', 'Anything']].concat(state.ores.map((o) => [o.name, oreLabel(o.name)])), ore ? ore.name : '') + '</select></label>' : '';
-      // The ore in plain words, from the wiki's two figures for it.
-      const rule = ore ? loadout.oreRule(ore, state.ores) : '';
-      const oreLine = ore ? '<p class="muted small" style="margin:8px 0 0">' + esc(oreLabel(ore.name)) + ': ' +
-        (rule === 'control' ? 'unstable rock, so a steady laser helps most.' : rule === 'soften' ? 'hard rock, so a laser that softens it helps most.' : 'soft, steady rock, so raw power helps most.') +
-        (ore.systems.length ? ' Found in ' + esc(ore.systems.join(', ')) + '.' : '') + '</p>' : '';
       const body = !ctx.ready || !state.lasers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see mining parts.</p>' : '<div class="slots">' + rows.map(miningLine).join('') + '</div>';
-      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2>' + picker + '</div>' + oreLine + body + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2></div>' + body + '</div>';
     })();
     // Salvage: only on a ship with a salvage head. Each head, and under it the modules it holds.
     const salvageHTML = (() => {
@@ -2004,14 +2352,15 @@
       '<div class="lo-c">' + miningHTML + salvageHTML + '</div>' +
       '<div class="tile ink span-4 lo-list lo-e"><div class="row"><h2>' + esc(name) + ' components</h2></div>' + componentsHTML + '</div>' +
       '</div>' +
+      '<div class="lo-all">' + allShoppingHTML(ctx) + '</div>' +
       '<div class="tile outline span-4 lo-notes"><details class="fold"><summary>Notes</summary><ul class="reasons" style="max-width:86ch">' +
       '<li><b>Pilot, Gunner, Crew:</b> who fires a weapon. A gunner sits in the turret; crew fire it from a station.</li>' +
-      '<li><b>Stock, Planned and Equipped:</b> Stock is the part the ship is sold with. A part you choose is Planned and goes on the shopping list. Press "I have fitted it" once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
+      '<li><b>Stock, Planned and Equipped:</b> Stock is the part the ship is sold with. A part you choose is Planned and goes on To buy for that ship and on the shopping list for all ships at the bottom. Tick it there when you have bought it. Press Fitted once it is on the ship and it becomes Equipped, is saved, and leaves the list.</li>' +
       '<li><b>Not checked:</b> whether the ship can power and cool the parts you fit.</li>' +
       '<li><b>Not covered yet:</b> racks, mounts, turrets, torpedoes, radar, life support, jump modules and tools.</li>' +
       '<li><b>What fits:</b> a part is offered when the slot is open and untagged, the part is not made for one ship, and its size and kind match.</li>' +
       '<li><b>Same, but sturdier or harder to detect:</b> a dearer part that matches the recommended one on its main number and beats it on its own hit points, the distortion it takes, or how hard it is to detect.</li>' +
-      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed.</li>' +
+      '<li><b>Recommended:</b> the part that does the most of one thing. Gun: sustained damage. Missile: damage. Shield: health, then how fast it regains. Power plant: power. Cooler: cooling. Quantum drive: speed. Between equals, the cheaper one. Distortion guns are left out, and what a missile homes on is not weighed. Radars and flight blades get no recommendation: each has its own description, so the call is yours.</li>' +
       (lo.mining && lo.mining.length ? '<li><b>Mining lasers:</b> Most power is the highest laser power. Easiest to control is the lowest instability, then the widest window. For an ore, the app uses its own rule of thumb from the wiki\'s two figures for that ore: unstable rock gets the steadiest laser, hard rock the one that lowers resistance most, anything else the most power. Treat it as a starting point.</li>' +
         '<li><b>Mining modules:</b> they slot into the laser, so the number of slots changes with the laser. No module is recommended, because the wiki gives one power figure where the game has two.</li>' +
         '<li><b>Instability, resistance, window:</b> lower instability is a steadier rock. Lower resistance is a rock that cracks with less power. A wider window is a bigger safe zone to hold the charge in.</li>' : '') +
@@ -2293,7 +2642,7 @@
     const anywhere = !endID && state.tradeScope === 'anywhere';
     const hereOnly = endID || (state.tradeScope === 'here' && fromID ? fromID : null);
     const stock = stockHere(fromID);
-    const key = [JSON.stringify(stock), state.tradeStops, hereOnly, state.tradeBoxSeconds, state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, [...systems].join(','), anywhere, state.tradeSort, state.locations.length].join('|');
+    const key = [JSON.stringify(stock), state.tradeStops, hereOnly, state.tradeBoxSeconds, state.trade.fetchedAt, ship && ship.id, fromID, state.tradeBudget, [...systems].join(','), anywhere, state.tradeSort, state.tradeRefineYield, state.locations.length].join('|');
     if (ui.tradeCache && ui.tradeCache.key === key) return ui.tradeCache;
     if (!ui.tradePlaces || ui.tradePlaces.key !== state.trade.fetchedAt + '|' + state.locations.length) {
       const bySystem = new Map();
@@ -2303,7 +2652,12 @@
         const m = locations.matchLocation(text, bySystem.get(system));
         return m && m.how !== 'region' ? m.location : null;
       };
-      ui.tradePlaces = { key: state.trade.fetchedAt + '|' + state.locations.length, places: trade.placeTerminals(state.trade.terminals, match) };
+      // Refineries with a yield bonus, placed the same way as terminals.
+      const yields = (state.trade.yields || []).map((y) => {
+        const where = [y.place, y.moon && y.moon !== y.place ? 'on ' + y.moon : y.planet && y.planet !== y.place ? 'on ' + y.planet : ''].join(' ').trim();
+        return { name: y.name, value: y.value, loc: match(where, y.system) || match(y.place, y.system) };
+      }).filter((y) => y.loc);
+      ui.tradePlaces = { key: state.trade.fetchedAt + '|' + state.locations.length, places: trade.placeTerminals(state.trade.terminals, match), yields };
     }
     const places = ui.tradePlaces.places;
     // Stock you typed in for where you are replaces what UEX reported there (0: none left to buy).
@@ -2337,7 +2691,10 @@
     const items = runs.map((r, i) => ({ id: 'r' + i, kind: 'run', hops: [r], profit: r.profit, minutes: r.minutes, rate: r.rate, boxes: r.boxes.count, toStart: toStart(r.buy.loc.id) }))
       .concat(chains.map((c, i) => ({ id: 'c' + i, kind: 'chain', hops: c.hops, profit: c.profit, minutes: c.minutes, rate: c.rate, boxes: c.boxes, toStart: toStart(c.hops[0].buy.loc.id) })))
       .concat(stacks.map((k, i) => ({ id: 'k' + i, kind: 'stack', hops: [k.goods[0]], goods: k.goods, units: k.units, profit: k.profit, minutes: k.minutes, rate: k.rate, boxes: k.boxes, toStart: 0 })));
-    ui.tradeCache = { key, ship, fromID, anywhere, hereOnly, items, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
+    // Refine: ore bought, left at a refinery in a system that is switched on, sold as metal.
+    const refineries = ui.tradePlaces.yields.filter((y) => systems.has(String(y.loc.system || '').toLowerCase()) && tradeStopOK(y.loc, ship));
+    const refine = trade.refineOptions(Object.assign({}, input, { fromID: tradeFromID() || null, yields: refineries, yieldPct: Number(state.tradeRefineYield) || 0 }));
+    ui.tradeCache = { key, ship, fromID, anywhere, hereOnly, items, refine, refineries: refineries.length, overview: trade.overview(offers), placed: places.size, terminals: state.trade.terminals.length };
     return ui.tradeCache;
   }
 
@@ -2719,6 +3076,14 @@
     const mins = Math.round((Date.now() - run.startedAt) / 60000);
     const finished = all.every((k) => run.done.includes(k));
     const item = { hops: liveHops(run) };
+    // From game telemetry: the quantum target, flagged when it is not the next stop.
+    let heading = '';
+    if (ui.teleHeading && nextStop >= 0 && ui.tele && ui.tele.status === 'connected') {
+      const want = runLoc(stops[nextStop].loc);
+      const m = locations.matchLocation(ui.teleHeading, state.locations);
+      const same = want && m && m.how !== 'region' && m.location.id === want.id;
+      heading = '<p class="heading-note' + (same ? '' : ' bad') + '">Quantum to ' + esc(ui.teleHeading) + (same ? '' : '. Next stop is ' + esc(want ? want.name : '') + '.') + '</p>';
+    }
     const rows = stops.map((st, i) => '<li class="' + (i === nextStop ? 'next' : '') + '"><span class="n ' + (i === 0 ? 'pick' : i === stops.length - 1 ? 'drop' : 'both') + '">' + (i + 1) + '</span><span>' +
       tradePlace(runLoc(st.loc)) + (i === nextStop ? ' <span class="here">Next</span>' : '') + guideLine(runLoc(st.loc)) +
       st.jobs.map((j) => jobLine(run, j) +
@@ -2729,7 +3094,7 @@
     return '<div class="tile ink full trade-active"><div class="row"><h2>Run in progress: +' + fmt(made) + ' of +' + fmt(runExpected(run)) + ' aUEC</h2>' +
       '<span class="muted small push">' + run.done.length + ' of ' + all.length + '</span>' +
       (finished ? '<button class="btn small-btn toggle on" data-action="trade-finish">Finish run</button>' : '<button class="btn small-btn" data-action="trade-end">End run</button>') + '</div>' +
-      '<div class="trade-detail"><div class="trade-steps"><ol class="map-key trade-key">' + rows + '</ol>' + runFillTile(run, stops[nextStop]) +
+      '<div class="trade-detail"><div class="trade-steps">' + heading + '<ol class="map-key trade-key">' + rows + '</ol>' + runFillTile(run, stops[nextStop]) +
       '</div>' +
       (nextStop >= 0 ? '<div class="trade-local">' + localMapSVG(runLoc(stops[nextStop].loc)) + '</div>' : '') +
       '<div class="trade-map">' + tradeMapTile(item, null) + '</div></div></div>';
@@ -2856,6 +3221,159 @@
         '</div><div class="trade-map">' + tradeMapTile(mapItem, fromID) + '</div></div>' : '') + '</div>';
   }
 
+  // Refine: where to take ore you have, and whether any of it is worth buying to refine.
+  // Refining runs while you are logged off, so only the flying is counted as time.
+  // Mining: what each ore is like and worth, then every laser and module with what sets it apart.
+  function viewMining() {
+    const busy = ui.mineBusy;
+    if (!state.lasers.length || !state.ores.length) {
+      return '<div class="bento"><div class="tile outline full"><div class="empty"><strong>' + (busy ? 'Getting mining data' : 'No mining data yet.') + '</strong>' +
+        (busy ? '' : '<button class="btn light" data-action="mine-sync" style="margin-top:10px">Get it</button>') + '</div></div></div>';
+    }
+    const hereID = hereLocationID();
+    const ctx = { hereID, distanceTo: hereID && state.locations.length ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, allJumps()) : null };
+    const tried = (ui.refetched = ui.refetched || new Set());
+    if (!(state.gadgets || []).length && !busy && !tried.has('gadgets')) { tried.add('gadgets'); setTimeout(() => actions['mine-sync'](), 0); }
+    const gadgets = state.gadgets || [];
+    const mineWants = state.mineWants || {};
+    // The ship being fitted. Its slots are the same ones Loadout shows, so a part fitted here is fitted there.
+    const owned = new Set(state.ownedShipIDs);
+    const miners = state.ships.filter((s) => /mining/i.test(String(s.role || '') + ' ' + String(s.career || '')) || /prospector|mole|golem|\broc\b/i.test(s.name)).sort((x, y) => Number(owned.has(y.id)) - Number(owned.has(x.id)) || x.name.localeCompare(y.name));
+    const ship = miners.find((s) => s.id === state.mineShipID) || null;
+    const lo = ship ? state.loadouts[ship.id] : null;
+    if (ship) {
+      ui.loadoutShipID = ship.id;
+      if ((!lo || (lo.known && lo.mapped !== loadout.MAPPED)) && !ui.loadoutBusy && !tried.has(ship.id)) { tried.add(ship.id); setTimeout(() => actions['loadout-sync']('auto'), 0); }
+    }
+    const picker = '<label class="push ore">Ship<select data-bind="mineShipID">' + options([['', 'Choose a mining ship']].concat(miners.map((s) => [s.id, s.name])), ship ? ship.id : '') + '</select></label>';
+    const build = ship && lo && lo.known ? buildContext(lo) : null;
+    if (build) buildCtx = build;
+    const rows = build && build.ready ? build.r.rows.filter((row) => row.kind === 'laser' || row.kind === 'module') : [];
+    // Each laser with its always-on modules added on.
+    const sums = rows.filter((row) => row.kind === 'laser').map((row) => {
+      const laser = row.choice || row.fitted;
+      if (!laser || !laser.mining) return '';
+      const mods = rows.filter((m) => m.kind === 'module' && m.laserKey === row.key).map((m) => m.choice || m.fitted).filter(Boolean);
+      const sum = loadout.miningSum(laser, mods);
+      const said = MOD_WORDS.filter(([, key]) => sum[key]).map(([label, key]) => label + ' ' + pct(sum[key])).join(', ');
+      return '<p class="small sum-line"><b>' + esc(laser.name) + (mods.length ? ' with ' + mods.map((m) => esc(m.name.replace(/ Module$/, ''))).join(', ') : '') + '</b> ' + fmt(laser.mining.power) + ' power' + (said ? ', ' + said : '') + '</p>';
+    }).join('');
+    const buildBody = !ship ? '<p class="muted small" style="margin:10px 0 0">Choose a ship to fit lasers and modules.</p>'
+      : !lo ? '<p class="muted small" style="margin:10px 0 0">' + (ui.loadoutBusy ? 'Getting the ' + esc(ship.name) : 'Could not get the ' + esc(ship.name) + '. Check your connection.') + '</p>'
+        : !rows.length ? '<p class="muted small" style="margin:10px 0 0">No mining laser slot found on this ship.</p>'
+          : '<div class="slots">' + rows.map(miningLine).join('') + '</div>' + sums + (sums ? '<p class="muted small" style="margin:4px 0 0">Always-on parts added together. Modules you switch on are left out.</p>' : '');
+    const buildHTML = '<div class="tile ink full"><div class="row"><h2>' + (ship ? esc(ship.name) : 'Fit a ship') + '</h2>' + picker + '</div>' + buildBody + '</div>';
+    // To buy: the ship's planned mining parts, and any gadgets wanted.
+    const wants = rows.filter((row) => row.choice && !row.owned).map((row) => ({ gun: row.choice, count: row.count }))
+      .concat(state.lasers.concat(state.modules, gadgets).filter((g) => mineWants[g.uuid]).map((g) => ({ gun: g, count: 1 })));
+    // The button on each laser and module below: Fit puts it in the first slot of the chosen ship that takes it.
+    // With no ship, or a part that ship can't take, Add puts it straight on To buy.
+    const fitButton = (p) => {
+      const kind = p.mining.kind;
+      const mine = rows.filter((row) => row.kind === kind);
+      const has = mine.find((row) => row.choice && row.choice.uuid === p.uuid);
+      if (has) return '<button class="btn try added" data-action="build-pick" data-id="' + esc(has.key + '@@') + '">Remove</button>';
+      if (mine.some((row) => !row.choice && row.fitted && row.fitted.uuid === p.uuid)) return '<span class="muted small">Fitted</span>';
+      const takes = mine.filter((row) => row.open && (row.candidates || []).some((c) => c.uuid === p.uuid));
+      const slot = takes.find((row) => !row.choice && !row.fitted) || takes.find((row) => !row.choice) || takes[0];
+      if (slot) return '<button class="btn try" data-action="build-pick" data-id="' + esc(slot.key + '@@' + p.uuid) + '">Add</button>';
+      return '<button class="btn try' + (mineWants[p.uuid] ? ' added' : '') + '" data-action="mine-want" data-id="' + esc(p.uuid) + '">' + (mineWants[p.uuid] ? 'Remove' : 'Add') + '</button>';
+    };
+    const how = ship && rows.length ? 'Add puts it on the ' + esc(ship.name) + ' and on To buy' : 'Add puts it on To buy. Choose a ship at the top to try parts on';
+    const buyHTML = (() => {
+      if (!wants.length) return '';
+      const s = loadout.shop(wants, { buy: state.buyFrom, distanceTo: ctx.distanceTo });
+      const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
+      const stops = s.visits.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td><td><div class="clip">' + i.count + ' × ' + esc(i.name) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
+      return '<div class="tile fog on-colour full"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+        '<div class="scroll-x"><table class="shops">' + cols([30, 14, 34, 10, 12]) + '<tbody>' + stops + '<tr class="sum"><td colspan="4">Total</td><td class="num"><b>' + short(s.cost) + '</b></td></tr></tbody></table></div></div>';
+    })();
+    // Ore. Worth comes from the Refine list, so it follows the systems and "comes back" figure set there.
+    const res = state.trade ? tradeResults() : null;
+    const worth = new Map(((res && res.refine) || []).map((r) => [String(r.metal).toLowerCase(), r]));
+    const ores = state.ores.map((o) => ({ o, rule: loadout.oreRule(o, state.ores), r: worth.get(String(trade.refinedName(o.name) || oreLabel(o.name)).toLowerCase()) || null }))
+      .sort((x, y) => ((y.r && y.r.sell ? y.r.sell.price : 0) - (x.r && x.r.sell ? x.r.sell.price : 0)) || x.o.name.localeCompare(y.o.name));
+    const ROCK = { control: 'Unstable. A steady laser helps most.', soften: 'Hard. A laser that softens rock helps most.', power: 'Soft and steady. Raw power is enough.' };
+    const oreRows = ores.map(({ o, rule, r }) => '<tr><td>' + esc(oreLabel(o.name)) + '</td><td>' + ROCK[rule] + '</td>' +
+      '<td>' + (o.systems || []).map((sys) => '<span class="sys-tag"><i class="sysdot ' + sysClass(sys) + '"></i>' + esc(sys) + '</span>').join(' ') + '</td>' +
+      '<td class="buy-from">' + (r && r.sell ? tradePlace(r.sell.loc) + ' <span class="muted small">' + fmt(r.sell.price) + '</span>' : '') + '</td>' +
+      '<td class="buy-from">' + (r && r.refinery ? tradePlace(r.refinery.loc) + ' <span class="muted small ' + (r.refinery.bonus > 0 ? 'good' : r.refinery.bonus < 0 ? 'bad' : '') + '">' + (r.refinery.bonus > 0 ? '+' : '') + fmt(r.refinery.bonus) + '%</span>' : '') + '</td></tr>').join('');
+    const oreHTML = '<div class="tile full trade-runs-tile">' + foldHead('mine-ore', 'Ore', worth.size ? 'Refined price per SCU, best first' : 'Press Refresh on Refine for prices') +
+      (tradeShut('mine-ore') ? '' : '<table class="sheet trade-runs refine-table mine-table"><colgroup><col style="width:14%"><col style="width:30%"><col style="width:18%"><col style="width:19%"><col style="width:19%"></colgroup>' +
+        '<thead><tr><th>Ore</th><th>The rock</th><th>Found in</th><th class="buy-from">Sells best at</th><th class="buy-from">Refine at</th></tr></thead><tbody>' + oreRows + '</tbody></table>') + '</div>';
+    // Parts. One size of laser at a time, so like is compared with like.
+    const sizes = [...new Set(state.lasers.map((p) => p.size))].sort((x, y) => x - y);
+    const size = sizes.includes(state.mineSize) ? state.mineSize : (sizes.includes(1) ? 1 : sizes[0]);
+    const SIZE_WORDS = { 0: 'Hand and vehicle', 1: 'Size 1', 2: 'Size 2' };
+    const sizeBar = '<span class="push seg">' + sizes.map((s) => '<button class="btn small-btn toggle' + (s === size ? ' on' : '') + '" data-action="mine-size" data-id="' + s + '">' + (SIZE_WORDS[s] || 'Size ' + s) + '</button>').join('') + '</span>';
+    const table = (kind, parts, last) => {
+      const spec = KIND_SPEC[kind];
+      const sold = parts.filter((p) => p.price);
+      const rows = sold.map((p) => {
+        const key = 'mine:' + p.uuid;
+        const open = ui.open.has(key);
+        return '<tr><td class="act">' + last(p) + '</td><td><div class="clip"><button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' + esc(p.name) + '</button></div></td>' + spec.cells(p) + '<td class="num">' + short(p.price.price) + '</td></tr>' +
+          '<tr class="traits-row"><td colspan="' + (spec.widths.length + 1) + '">' + esc(loadout.miningTraits(p, sold).join('. ')) + '</td></tr>' +
+          (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 1) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
+      }).join('');
+      return '<div class="scroll-x"><table class="parts pick">' + pickCols(spec.widths) + '<thead><tr><th></th>' + spec.head + '<th class="num">From</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    };
+    const lasers = state.lasers.filter((p) => p.size === size && p.price).sort((x, y) => (y.mining.power || 0) - (x.mining.power || 0) || x.name.localeCompare(y.name));
+    // Two lasers can share a name (a ship's built-in copy and the shop one). The stronger is the one sold.
+    for (let i = lasers.length - 1; i > 0; i--) if (lasers.slice(0, i).some((p) => p.name === lasers[i].name)) lasers.splice(i, 1);
+    const laserHTML = '<div class="tile ink full">' + '<div class="row sec-head' + (tradeShut('mine-laser') ? ' shut' : '') + '"><h2 class="twirl" data-action="trade-fold" data-id="mine-laser"><i>' + (tradeShut('mine-laser') ? '▸' : '▾') + '</i>Lasers</h2>' + (tradeShut('mine-laser') ? '' : sizeBar) + '</div>' +
+      (tradeShut('mine-laser') ? '' : '<p class="muted small" style="margin:6px 0 0">' + how + '.</p>' + table('laser', lasers, fitButton)) + '</div>';
+    const modules = state.modules.slice().sort((x, y) => Number(y.mining.active) - Number(x.mining.active) || x.name.localeCompare(y.name));
+    const moduleHTML = '<div class="tile ink full">' + foldHead('mine-module', 'Modules', 'Slot into a laser') + (tradeShut('mine-module') ? '' : table('module', modules, fitButton)) + '</div>';
+    const gadgetHTML = !gadgets.length ? '' : '<div class="tile ink full">' + foldHead('mine-gadget', 'Gadgets', 'Stuck on the rock by hand. One per rock') +
+      (tradeShut('mine-gadget') ? '' : table('gadget', gadgets, fitButton)) + '</div>';
+    return '<div class="bento">' + buildHTML + buyHTML + oreHTML + laserHTML + moduleHTML + gadgetHTML + '</div>';
+  }
+
+  function viewRefine() {
+    const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
+    const res = tradeResults();
+    const ship = res ? res.ship : tradeShip();
+    const now = Math.floor(Date.now() / 1000);
+    const fromID = tradeFromID();
+    const on = tradeSystemsOn();
+    const fromLoc = fromID ? state.locations.find((l) => l.id === fromID) : null;
+    const fromList = '<datalist id="trade-places">' + state.locations.filter((l) => /station|outpost|landingzone|city|settlement|manmade/i.test(String(l.type || '').replace(/[^a-z]/gi, ''))).map((l) => '<option value="' + esc(tradePlaceLabel(l)) + '"></option>').join('') + '</datalist>';
+    const typed = Number(state.tradeRefineYield) > 0;
+    const controls =
+      '<div class="tile full trade-controls"><div class="row">' +
+      '<label class="field"><span class="muted small">Ship</span><select data-bind="tradeShipID">' + ships.map((s) => '<option value="' + esc(s.id) + '"' + (ship && s.id === ship.id ? ' selected' : '') + '>' + esc(s.name) + ' (' + fmt(s.cargoCapacity) + ' SCU)</option>').join('') + '</select></label>' +
+      '<div class="field"><span class="muted small">I am at</span><div class="row tight">' +
+        (fromLoc ? '<span class="from-dot"><i class="sysdot ' + sysClass(fromLoc.system) + '"></i></span>' : '') +
+        '<input type="text" id="trade-from" class="trade-from" list="trade-places" autocomplete="off" placeholder="Type a place" value="' + esc(fromLoc ? fromLoc.name : '') + '">' + fromList + '</div></div>' +
+      '<div class="field"><span class="muted small">Systems</span><div class="row tight">' +
+        TRADE_SYSTEMS.map(([id, label, cls]) => '<button class="btn small-btn toggle sys' + (on.has(id) ? ' on' : '') + '" data-action="trade-system" data-id="' + id + '"><i class="sysdot ' + cls + '"></i>' + label + '</button>').join('') + '</div></div>' +
+      '<label class="field" title="Of 100 SCU of ore, how many come back refined at a refinery with no bonus. The refinery\'s quote shows it."><span class="muted small">Comes back (%)</span><input type="number" min="0" max="100" step="any" placeholder="?" data-bind="tradeRefineYield" value="' + (typed ? esc(state.tradeRefineYield) : '') + '"></label>' +
+      '<label class="field"><span class="muted small">To buy ore (aUEC)</span><input type="number" min="0" step="1000" data-bind="tradeBudget" value="' + esc(state.tradeBudget) + '"></label>' +
+      '<div class="field push"><span class="muted small">' + (state.trade ? 'Prices ' + esc(trade.ageText(Math.floor(state.trade.fetchedAt / 1000), now)) : 'No prices yet') + '</span><button class="btn small-btn" data-action="trade-sync"' + (ui.tradeBusy ? ' disabled' : '') + '>' + (ui.tradeBusy ? 'Fetching' : 'Refresh') + '</button></div>' +
+      '</div>' + (ui.tradeError ? '<div class="warn">' + esc(ui.tradeError) + '</div>' : '') + '</div>';
+    const empty = (strong, rest) => '<div class="bento">' + controls + '<div class="tile outline full"><div class="empty"><strong>' + strong + '</strong>' + rest + '</div></div></div>';
+    if (!state.trade) return empty(ui.tradeBusy ? 'Getting prices from UEX' : 'No prices yet.', ui.tradeBusy ? '' : 'Press Refresh.');
+    if (!res) return empty('Places not loaded.', 'Sync data in Settings first.');
+    const list = res.refine || [];
+    if (!list.length) return empty((state.trade.yields || []).length ? 'Nothing to refine with these settings.' : 'No refinery data yet.', (state.trade.yields || []).length ? '' : 'Press Refresh.');
+    const price = (e) => ' <span class="muted small">' + fmt(e.price) + '</span>';
+    const time = (m) => (m == null ? '' : m >= 90 ? (m / 60).toFixed(1).replace(/\.0$/, '') + ' h' : Math.round(m) + ' min');
+    const rows = list.map((r) => '<tr><td>' + esc(r.metal) + '</td>' +
+      '<td>' + tradePlace(r.refinery.loc) + '</td><td class="num ' + (r.refinery.bonus > 0 ? 'good' : r.refinery.bonus < 0 ? 'bad' : '') + '">' + (r.refinery.bonus > 0 ? '+' : '') + fmt(r.refinery.bonus) + '%</td>' +
+      '<td class="buy-from">' + tradePlace(r.sell.loc) + price(r.sell) + '</td>' +
+      '<td class="num">' + (fromID ? time(r.minutes) : '') + '</td>' +
+      '<td class="num">' + (r.perScu == null ? '' : fmt(Math.round(r.perScu))) + '</td>' +
+      '<td class="buy-from">' + (r.buy ? tradePlace(r.buy.offer.loc) + price(r.buy.offer) : '') + '</td>' +
+      '<td class="num">' + (r.buy && r.buy.units > 0 ? fmt(r.buy.units) : '') + '</td>' +
+      '<td class="num ' + (!r.buy || r.buy.profit == null ? '' : r.buy.profit >= 0 ? 'good' : 'bad') + '">' + (!r.buy || r.buy.profit == null ? '' : (r.buy.profit >= 0 ? '+' : '') + fmt(r.buy.profit)) + '</td>' +
+      '<td class="num">' + (r.buy ? Math.ceil(r.buy.breakEven) + '%' : '') + '</td></tr>').join('');
+    return '<div class="bento">' + controls + '<div class="tile full trade-runs-tile">' +
+      '<table class="sheet trade-runs refine-table"><colgroup><col style="width:10%"><col style="width:16%"><col style="width:6%"><col style="width:19%"><col style="width:6%"><col style="width:8%"><col style="width:16%"><col style="width:5%"><col style="width:8%"><col style="width:6%"></colgroup>' +
+      '<thead><tr><th>Ore</th><th>Refine at</th><th class="num" title="The refinery\'s yield bonus for this ore">Bonus</th><th class="buy-from">Sell at</th><th class="num">Flying</th><th class="num" title="What one SCU of ore is worth once refined and sold">Per SCU</th><th class="buy-from">For sale at</th><th class="num" title="How much of it your money and hold allow">Buy SCU</th><th class="num">Profit</th><th class="num" title="The share of bought ore that has to come back refined to cover what it cost">Even at</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      '<p class="muted small refine-note">' + (typed ? 'Before the refinery\'s fee.' : 'Type what comes back to see what the ore is worth.') + '</p></div></div>';
+  }
+
   function viewTrade() {
     const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
     const res = tradeResults();
@@ -2975,7 +3493,7 @@
       '<div class="row"><button class="btn" data-action="export">Export</button><button class="btn" data-action="import">Import</button></div></div>' +
       '<div class="tile"><h2>Start over</h2>' +
       '<div class="row"><button class="btn" data-action="clear-all">Clear job data</button><button class="btn" data-action="clear-trade">Clear trade data</button><button class="btn" data-action="clear-ships">Clear ship data</button></div></div>' +
-      viewGameLog() +
+      viewGameLog() + viewTelemetry() +
       '<div class="tile span-4"><h2>Appearance</h2><div class="filters" style="margin:12px 0 0"><label>Ground<select data-bind="ground">' + options([['light', 'Light'], ['dark', 'Dark']], state.ground) + '</select></label>' +
         '<label>Size<select data-bind="size">' + options([['normal', 'Normal'], ['big', 'Big']], state.size) + '</select></label></div>' +
       // Keep game focused and Debug mode need the desktop app.
@@ -3004,10 +3522,10 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', 'Deliveries'], ['trade', 'Trade'], ['loadout', 'Loadout'], ['settings', 'Settings']];
+    const tabs = [['plan', 'Deliveries'], ['trade', 'Trade'], ['refine', 'Refine'], ['mining', 'Mining'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewDeliveries, trade: viewTrade, loadout: viewLoadout, settings: viewSettings };
+    const views = { plan: viewDeliveries, trade: viewTrade, refine: viewRefine, mining: viewMining, loadout: viewLoadout, settings: viewSettings };
     // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
     // What changed is found by comparing the watched pieces (data-m) before and after the redraw.
     const view = $('#view');
@@ -3523,7 +4041,7 @@
     if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
     if (Array.isArray(result.components) && result.components.length) state.components = result.components;
     const gotMining = !!(result.mining && result.mining.lasers && result.mining.lasers.length);
-    if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; }
+    if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; if ((result.mining.gadgets || []).length) state.gadgets = result.mining.gadgets; }
     if (Array.isArray(result.ores) && result.ores.length) state.ores = result.ores;
     const gotSalvage = !!(result.salvage && result.salvage.scrapers && result.salvage.scrapers.length);
     if (gotSalvage) { state.heads = result.salvage.heads || []; state.scrapers = result.salvage.scrapers; }
@@ -3535,13 +4053,16 @@
   }
 
   const actions = {
-    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if (id === 'trade' && tradeStale()) actions['trade-sync'](); },
+    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if ((id === 'trade' || id === 'refine' || id === 'mining') && tradeStale()) actions['trade-sync'](); },
+    'mine-want': (id) => { state.mineWants = state.mineWants || {}; if (state.mineWants[id]) delete state.mineWants[id]; else state.mineWants[id] = true; save(); render(); },
+    'mine-size': (id) => { state.mineSize = Number(id); save(); render(); },
+    'mine-sync': async () => { ui.mineBusy = true; render(); const ok = await fetchWeapons(); ui.mineBusy = false; setStatus(ok ? 'Mining parts updated' : 'Couldn\'t reach the wiki. Check your connection.'); render(); },
     'trade-sync': async () => {
       if (ui.tradeBusy || !api.syncTrade) return;
       ui.tradeBusy = true; ui.tradeError = ''; render();
       const result = await api.syncTrade();
       ui.tradeBusy = false;
-      if (result && result.ok) { state.trade = { prices: result.prices, terminals: result.terminals, fetchedAt: result.fetchedAt }; ui.tradeCache = null; save(); }
+      if (result && result.ok) { state.trade = { prices: result.prices, terminals: result.terminals, yields: result.yields || [], fetchedAt: result.fetchedAt }; ui.tradeCache = null; save(); }
       else ui.tradeError = (result && result.error) || 'Could not reach UEX.';
       render();
     },
@@ -3819,6 +4340,15 @@
     },
     'build-equip': (key) => { const build = buildFor(ui.loadoutShipID); if (build.picks[key]) build.equipped[key] = build.picks[key]; state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
     'build-unequip': (key) => { const build = buildFor(ui.loadoutShipID); delete build.equipped[key]; state.builds[ui.loadoutShipID] = build; save(); render(); },
+    // id is a part's uuid on the ship on screen, or "shipID::uuid" from the list for all ships.
+    'build-bought': (id) => { const [shipID, uuid] = String(id).includes('::') ? String(id).split('::') : [ui.loadoutShipID, id]; const build = buildFor(shipID); if (build.bought[uuid]) delete build.bought[uuid]; else build.bought[uuid] = true; state.builds[shipID] = build; save(); render(); },
+    'build-fitted-part': (id) => {
+      const [shipID, uuid] = String(id).includes('::') ? String(id).split('::') : [ui.loadoutShipID, id];
+      const build = buildFor(shipID);
+      Object.keys(build.picks).forEach((key) => { if (build.picks[key] === uuid) build.equipped[key] = uuid; });
+      delete build.bought[uuid];
+      state.builds[shipID] = build; save(); setStatus('Saved as equipped'); render();
+    },
     'build-equip-all': () => { const build = buildFor(ui.loadoutShipID); build.equipped = Object.assign({}, build.picks); state.builds[ui.loadoutShipID] = build; save(); setStatus('Saved as equipped'); render(); },
     'map-panel': (id) => { if (ui.mapPick) ui.mapPick.index = Number(id) || 0; render(); },
     'toggle-debug': () => { state.debug = !state.debug; save(); render(); },
@@ -3834,12 +4364,13 @@
       setStatus(!ok ? "Couldn't reach the wiki. Check your connection." : ui.missilesError ? 'Parts saved, but not ' + ui.missilesError + '. Try Refresh again.' : 'Parts saved for offline use');
       render();
     },
-    'loadout-sync': async () => {
+    'loadout-sync': async (how) => {
       const id = ui.loadoutShipID;
       if (!id || ui.loadoutBusy) return;
       ui.loadoutBusy = true; setStatus('Getting the loadout from the wiki'); render();
       const result = await api.syncLoadout(id);
-      await fetchWeapons(); // Refresh also brings the latest guns, missiles and shop prices
+      // Refresh also brings the latest parts and shop prices. The automatic fetch skips that once flight blades are in the list.
+      if (how !== 'auto' || !state.components.some((p) => p.comp && p.comp.kind === 'blade')) await fetchWeapons();
       ui.loadoutBusy = false;
       if (result && result.ok) {
         state.loadouts[id] = result.loadout;
@@ -3982,6 +4513,7 @@
     }
     if (el.dataset.bind) {
       state[el.dataset.bind] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(0, Number(el.value) || 0) : el.value;
+      if (/^telemetry/.test(el.dataset.bind)) startTelemetry();
       save(); render();
     } else if (el.dataset.field && ui.draft) {
       draftRowEdited(el, true);
@@ -4131,6 +4663,8 @@
         savedAt: new Date().toISOString(),
         note: 'Citizen Ship debug report. Holds your real jobs. Stays in this folder.',
         window: { width: window.innerWidth, height: window.innerHeight, status: ui.status },
+        telemetry: api.telemetrySample ? await api.telemetrySample().catch(() => null) : null,
+        trackedContract: { now: ui.tracked || null, trail: state.trackedTrail || [] },
         gameLog: { status: ui.log && ui.log.status, path: ui.log && ui.log.path, autoCapture: !!state.autoCapture, liveView: !!state.liveView, accepts: ui.acceptLog || [] },
         settings: { priority: state.priority, planStyle: state.planStyle, selectedShip: state.selectedShipID, considerAllShips: state.considerAllShips, whereIAm: state.currentLocationID === 'auto' ? null : place(state.currentLocationID),
           systemIAmIn: hereSystem(), whereConfirmedAt: state.hereConfirmedAt, askingIfStillHere: hereStale(), minutesExternalStop: state.minutesExternalStop, minutesHangarStop: state.minutesHangarStop, defaultStatus: state.defaultStatus, ground: state.ground, size: state.size, keepGameFocus: !!state.keepGameFocus,
@@ -4147,7 +4681,7 @@
       // Pictures: each tab from the top, one picture per screenful, eight at most.
       const settle = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 250)));
       // Every tab: Deliveries (jobs, plan or the run), Loadout for the ship picked there, and Settings.
-      for (const [tab, label] of [['plan', 'deliveries'], ['trade', 'trade'], ['loadout', 'loadout'], ['settings', 'settings']]) {
+      for (const [tab, label] of [['plan', 'deliveries'], ['trade', 'trade'], ['mining', 'mining'], ['loadout', 'loadout'], ['settings', 'settings']]) {
         ui.tab = tab; render(); window.scrollTo(0, 0); await settle();
         const step = Math.max(200, window.innerHeight - 80);
         for (let n = 1; n <= 8; n++) {
@@ -4388,6 +4922,7 @@
     if (api.appVersion) api.appVersion().then((version) => { $('header .role').textContent = version ? 'v' + version : ''; }).catch(() => {});
     if (api.onGameLog) {
       api.onGameLog(onGameLog);
+      if (api.onTelemetry && api.hasTelemetry) api.hasTelemetry().then((yes) => { ui.teleAvailable = !!yes; if (!yes) return; api.onTelemetry(onTelemetry); startTelemetry(); if (ui.tab === 'settings') render(); }).catch(() => {});
       if (api.onTrayFocusToggle) api.onTrayFocusToggle(() => { state.keepGameFocus = !state.keepGameFocus; save(); render(); });
       startGameLog().then(() => { if (ui.tab === 'settings') render(); });
       keepFeed();

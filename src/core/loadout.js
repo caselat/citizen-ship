@@ -110,7 +110,7 @@
       if (!it) {
         const kinds = [...new Set(list(port.compatible_types).map((t) => COMPONENT_KINDS[t && t.type]).filter(Boolean))];
         const slot = mapSlot(port);
-        if (kinds.length === 1 && componentSlotOpen(slot)) components.push({ id: text(port.port_id), kind: kinds[0], uuid: '', name: '', size: null, grade: '', partClass: '', empty: true, slot });
+        if (kinds.length === 1 && componentSlotOpen(slot, kinds[0])) components.push({ id: text(port.port_id), kind: kinds[0], uuid: '', name: '', size: null, grade: '', partClass: '', empty: true, slot });
       }
     }
     components.sort((a, b) => COMPONENT_ORDER.indexOf(a.kind) - COMPONENT_ORDER.indexOf(b.kind));
@@ -138,6 +138,7 @@
     const itemIDs = [...new Set(mounts.flatMap((m) => m.items.map((i) => i.uuid)).filter(Boolean))];
     return {
       known: true,
+      mapped: MAPPED,
       shipName: text(v.name),
       version: text(v.version),
       totals: {
@@ -185,10 +186,14 @@
   }
 
   // Ship components this app covers, by the wiki's item type.
-  const COMPONENT_KINDS = { Shield: 'shield', PowerPlant: 'power', Cooler: 'cooler', QuantumDrive: 'quantum' };
-  const COMPONENT_ORDER = ['shield', 'power', 'cooler', 'quantum'];
+  const COMPONENT_KINDS = { Shield: 'shield', PowerPlant: 'power', Cooler: 'cooler', QuantumDrive: 'quantum', Radar: 'radar', FlightController: 'blade' };
+  // Kinds with no single best part: no recommendation is made, each part carries its own description.
+  const SUBJECTIVE = { radar: true, blade: true };
+  // Raised when mapLoadout reads more from a ship, so ships saved before it are fetched again.
+  const MAPPED = 3;
+  const COMPONENT_ORDER = ['shield', 'power', 'cooler', 'quantum', 'radar', 'blade'];
   // The one figure each kind is judged by.
-  const MAIN_FIGURE = { shield: 'hp', power: 'power', cooler: 'cooling', quantum: 'speed' };
+  const MAIN_FIGURE = { shield: 'hp', power: 'power', cooler: 'cooling', quantum: 'speed', radar: 'range', blade: 'scm' };
 
   // What a component does, from its item record. Field names are the wiki's:
   //   shield.max_health, shield.regen_rate
@@ -202,6 +207,20 @@
     if (kind === 'shield') { const sh = it.shield || {}; return { kind, hp: num(sh.max_health), regen: num(sh.regen_rate) }; }
     if (kind === 'power') return { kind, power: num((it.power_plant || {}).power_segment_generation) };
     if (kind === 'cooler') return { kind, cooling: num((it.cooler || {}).coolant_segment_generation) };
+    if (kind === 'radar') {
+      // radar.sensitivity.infrared / electromagnetic / cross_section are 0 to 1: how well it picks up each kind of signature.
+      // radar.aim_assist.distance_max_assignment is how far out aim assist reaches, in metres.
+      const r = it.radar || {};
+      const s = r.sensitivity || {};
+      const each = [num(s.infrared), num(s.electromagnetic), num(s.cross_section)];
+      const have = each.filter((v) => v != null);
+      return { kind, sens: have.length ? Math.round((have.reduce((x, y) => x + y, 0) / have.length) * 100) : null, ir: each[0], em: each[1], cs: each[2], range: num(r.aim_assist && r.aim_assist.distance_max_assignment) };
+    }
+    if (kind === 'blade') {
+      // flight_controller.scm_speed / boost_speed_forward / max_speed in m/s, pitch / yaw / roll in degrees a second.
+      const f = it.flight_controller || {};
+      return { kind, scm: num(f.scm_speed), boost: num(f.boost_speed_forward), max: num(f.max_speed), pitch: num(f.pitch), yaw: num(f.yaw), roll: num(f.roll) };
+    }
     const q = it.quantum_drive || {};
     const jump = q.standard_jump || {};
     return { kind, speed: num(jump.drive_speed), spool: num(jump.spool_up_time), cooldown: num(jump.cooldown_time), fuel: num(q.quantum_fuel_requirement), time10Gm: num(q.travel_time_10gm && q.travel_time_10gm.seconds) };
@@ -218,13 +237,18 @@
     const mods = (map) => {
       const m = map && !Array.isArray(map) ? map : {};
       const v = (key) => (typeof m[key] === 'number' ? m[key] : 0);
-      return { resistance: v('resistance'), instability: v('laser_instability'), window: v('optimal_charge_window_size'), chargeRate: v('optimal_charge_rate'), inert: v('inert_materials'), shatter: v('shatter_damage'), overcharge: v('overcharge_rate') };
+      return { resistance: v('resistance'), instability: v('laser_instability'), window: v('optimal_charge_window_size'), chargeRate: v('optimal_charge_rate'), inert: v('inert_materials'), shatter: v('shatter_damage'), overcharge: v('overcharge_rate'), cluster: v('cluster_factor') };
     };
     if (it && it.type === 'WeaponMining' && it.mining_laser) {
       const l = it.mining_laser;
       const power = l.laser_power || {};
       return { kind: 'laser', power: num(power.max != null ? power.max : power.maximum), powerMin: num(power.min != null ? power.min : power.minimum), extract: num(l.extraction_throughput), slots: num(l.module_slots) || 0,
         optimalRange: num(l.optimal_range), maxRange: num(l.maximum_range), mods: mods(l.modifier_map) };
+    }
+    // A gadget is stuck on the rock by hand. Its figures sit in the same map as a module's.
+    if (it && it.type === 'Gadget' && it.mining_modifier) {
+      const map = it.mining_modifier.modifier_map && !Array.isArray(it.mining_modifier.modifier_map) ? it.mining_modifier.modifier_map : {};
+      return { kind: 'gadget', blank: !Object.keys(map).length, mods: mods(map) };
     }
     if (it && it.type === 'MiningModifier' && it.mining_modifier) {
       const m = it.mining_modifier;
@@ -401,16 +425,26 @@
     return [...byName.values()].sort((a, b) => a.size - b.size || a.name.localeCompare(b.name));
   }
 
-  // Every shield, power plant, cooler and quantum drive, from
+  // The last paragraph of a wiki description (the ones before it repeat maker, size and grade), cut to two sentences.
+  function blurb(description) {
+    const para = String(description || '').split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean).pop() || '';
+    if (/^[\w ]+:/.test(para) && !/[.!?]\s/.test(para)) return '';
+    const two = (para.match(/[^.!?]+[.!?]+/g) || [para]).slice(0, 2).join('').trim();
+    return two.length > 260 ? two.slice(0, 257).trimEnd() + '...' : two;
+  }
+
+  // Every shield, power plant, cooler, quantum drive and radar, from
   // GET /api/items?filter[classification]=Ship.Shield (and Ship.PowerPlant.Power, Ship.Cooler, Ship.QuantumDrive).
   // Unsold parts are kept so a ship's stock part can always be looked up; parts with no figure are dropped.
   function componentCatalogue(items) {
     const seen = new Map();
     for (const raw of list(items)) {
       const c = mapItem(raw);
-      if (!c.comp || !(c.comp[MAIN_FIGURE[c.comp.kind]] > 0) || c.tags.length) continue;
-      c.description = '';
-      const key = c.comp.kind + '|' + c.size + '|' + c.name;
+      // A flight blade is made for one ship, so it alone is kept with its tag.
+      if (!c.comp || !(c.comp[MAIN_FIGURE[c.comp.kind]] > 0) || (c.tags.length && c.comp.kind !== 'blade')) continue;
+      // A radar or flight blade is a judgement call, so its own description is kept, short. Other kinds are judged by one figure.
+      c.description = SUBJECTIVE[c.comp.kind] ? blurb(c.description) : '';
+      const key = c.comp.kind + '|' + c.size + '|' + c.name + '|' + c.tags.join(',');
       const have = seen.get(key);
       if (!have || (!have.price && c.price)) seen.set(key, c);
     }
@@ -420,8 +454,10 @@
   // A component fits a slot of its own kind when the slot is editable and untagged
   // and the part's size is inside the slot's range. Slots list sub-kinds
   // inconsistently ("PowerPlant.$editable", or none), so only the kind is matched.
-  const componentSlotOpen = (slot) => !!(slot && slot.editable && !slot.tags.length && slot.minSize != null && slot.maxSize != null);
-  const componentFits = (slot, part, kind) => componentSlotOpen(slot) && !!part && !!part.comp && part.comp.kind === kind && !(part.tags || []).length && part.size >= slot.minSize && part.size <= slot.maxSize;
+  // A flight blade's slot carries its ship's tag, and takes only blades with that tag.
+  const componentSlotOpen = (slot, kind) => !!(slot && slot.editable && (kind === 'blade' || !slot.tags.length) && slot.minSize != null && slot.maxSize != null);
+  const componentFits = (slot, part, kind) => componentSlotOpen(slot, kind) && !!part && !!part.comp && part.comp.kind === kind && part.size >= slot.minSize && part.size <= slot.maxSize &&
+    (kind === 'blade' ? list(part.tags).length > 0 && list(part.tags).every((tag) => slot.tags.includes(tag)) : !(part.tags || []).length);
   // Best first: the kind's main figure, then for shields the faster regeneration, then the lower price.
   const byComponent = (a, b) => {
     const f = MAIN_FIGURE[a.comp.kind];
@@ -437,13 +473,14 @@
   // Mining lasers and modules, from GET /api/items?filter[classification]=Ship.Mining.Gun and =Mining.Module.
   // Every record is kept by its own id: two lasers share the name "Arbor MH1" with different figures,
   // and Erkul lists both. Modules with no modifiers at all (placeholders) are dropped.
-  function miningCatalogue(laserItems, moduleItems) {
+  function miningCatalogue(laserItems, moduleItems, gadgetItems) {
     const tidy = (raw) => { const p = mapItem(raw); p.description = ''; return p; };
     const lasers = list(laserItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'laser' && p.mining.power > 0);
     const modules = list(moduleItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'module' && !p.mining.blank);
     lasers.sort((a, b) => a.size - b.size || (b.mining.power || 0) - (a.mining.power || 0) || a.name.localeCompare(b.name));
     modules.sort((a, b) => a.name.localeCompare(b.name));
-    return { lasers, modules };
+    const gadgets = list(gadgetItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'gadget' && !p.mining.blank && p.price).sort((a, b) => a.name.localeCompare(b.name));
+    return { lasers, modules, gadgets };
   }
 
   // Salvage heads and their modules, from GET /api/items?filter[type]=SalvageHead and =SalvageModifier.
@@ -511,6 +548,67 @@
     control: (a, b) => a.mining.mods.instability - b.mining.mods.instability || b.mining.mods.window - a.mining.mods.window || (b.mining.power || 0) - (a.mining.power || 0),
     soften: (a, b) => a.mining.mods.resistance - b.mining.mods.resistance || (b.mining.power || 0) - (a.mining.power || 0),
   };
+  // What sets a mining laser or module apart from the others it is listed with, in plain words.
+  // A figure every part in the list shares is left out, so only the differences are said.
+  const TRAITS = [
+    ['instability', 'Steadier', 'Shakier', 'instability'],
+    ['resistance', 'Softens the rock', 'Rock fights back more', 'resistance'],
+    ['window', 'Wider sweet spot', 'Narrower sweet spot', ''],
+    ['chargeRate', 'Fills faster', 'Fills slower', ''],
+    ['inert', 'Less waste rock', 'More waste rock', ''],
+    ['shatter', 'More shatter damage', 'Gentler when it shatters', ''],
+    ['overcharge', 'Overcharges faster', 'Overcharges slower', ''],
+  ];
+  function miningTraits(part, peers) {
+    const m = part && part.mining;
+    if (!m) return [];
+    const others = list(peers).filter((p) => p && p.mining && p.mining.kind === m.kind);
+    const differs = (get) => others.length < 2 || others.some((p) => get(p) !== get(part));
+    const top = (get) => others.length > 1 && differs(get) && others.every((p) => get(p) <= get(part));
+    const bottom = (get) => others.length > 1 && differs(get) && others.every((p) => get(p) >= get(part));
+    const signed = (v) => (v > 0 ? '+' : '') + Math.round(v * 10) / 10 + '%';
+    const out = [];
+    if (m.kind === 'laser') {
+      const power = (p) => p.mining.power || 0;
+      const pull = (p) => p.mining.extract || 0;
+      if (top(power)) out.push('Most power');
+      else if (bottom(power)) out.push('Least power');
+      if (top(pull)) out.push('Pulls ore fastest');
+      else if (bottom(pull)) out.push('Pulls ore slowest');
+    }
+    for (const [key, less, more, word] of TRAITS) {
+      const v = m.mods[key];
+      if (!v || !differs((p) => p.mining.mods[key])) continue;
+      // Less instability and less resistance are the good direction, so "less" is said first for those.
+      // A module's waste rock figure is how much it filters out, whichever way the data signs it.
+      if (key === 'inert' && m.kind === 'module') { out.push('Filters out waste rock (' + Math.abs(Math.round(v * 10) / 10) + '%)'); continue; }
+      const lowIsGood = key === 'instability' || key === 'resistance' || key === 'inert';
+      const label = lowIsGood ? (v < 0 ? less : more) : key === 'shatter' || key === 'overcharge' ? (v > 0 ? less : more) : (v > 0 ? less : more);
+      out.push(label + ' (' + signed(v) + (word ? ' ' + word : '') + ')');
+    }
+    if (m.mods.cluster && differs((p) => p.mining.mods.cluster)) out.push('Cluster factor ' + signed(m.mods.cluster));
+    if (m.kind === 'laser') {
+      const slots = (p) => p.mining.slots || 0;
+      if (differs(slots)) out.push(m.slots ? m.slots + ' module slot' + (m.slots > 1 ? 's' : '') : 'No module slots');
+      const reach = (p) => p.mining.optimalRange || 0;
+      if (top(reach)) out.push('Works from furthest back (' + m.optimalRange + ' m)');
+      else if (bottom(reach)) out.push('Has to be close (' + m.optimalRange + ' m)');
+    } else if (m.kind === 'gadget') out.push('One per rock');
+    else if (m.active) out.push('You switch it on: ' + (m.charges || '?') + ' uses of ' + (m.duration || '?') + ' s');
+    else out.push('Always on');
+    return out;
+  }
+
+  // A laser's figures with its always-on modules added on. A plain sum: the game's own maths is not published.
+  function miningSum(laser, modules) {
+    const sum = {};
+    for (const p of [laser].concat(list(modules).filter((m) => m && m.mining && !m.mining.active))) {
+      if (!p || !p.mining) continue;
+      for (const key of Object.keys(p.mining.mods)) sum[key] = Math.round(((sum[key] || 0) + (p.mining.mods[key] || 0)) * 10) / 10;
+    }
+    return sum;
+  }
+
   // Which rule suits an ore. These are the app's own rules of thumb, built only from the wiki's two figures
   // for the ore, and no formula is applied to the laser's numbers:
   //   an ore whose instability is above the middle of all ship-mined ores -> control
@@ -659,7 +757,7 @@
       groups.get(key).count += 1;
     }
     for (const entry of groups.values()) {
-      const open = componentSlotOpen(entry.slot);
+      const open = componentSlotOpen(entry.slot, entry.kind);
       const candidates = open ? components.filter((p) => componentFits(entry.slot, p, entry.kind) && (!soldOnly || p.price)).sort(byComponent) : [];
       const others = candidates.filter((p) => p.uuid !== entry.item.uuid && p.name !== entry.item.name);
       out.slots.push(Object.assign(entry, { open, candidates, why: !entry.slot ? 'Press Refresh.' : !open ? 'Locked.' : !others.length ? 'Nothing else fits.' : '' }));
@@ -675,6 +773,7 @@
     if (!goal.accepts || !slot.open) return null;
     const fitted = slot.fitted;
     let best;
+    if (SUBJECTIVE[slot.kind]) return null;
     if (MAIN_FIGURE[slot.kind]) {
       // A component: the best that fits, when it does more than the one fitted.
       best = slot.candidates[0];
@@ -810,7 +909,7 @@
       const r = rank(offer);
       if (!visits.has(key)) visits.set(key, { placeID: offer.placeID, place: offer.place || offer.shop || 'Unknown place', system: offer.system, distance: r ? r.distance : null, jumps: r ? r.jumps : null, items: [], subtotal: 0 });
       const visit = visits.get(key);
-      visit.items.push({ name: b.gun.name, count: b.count, priceEach: offer.price, shop: offer.shop });
+      visit.items.push({ name: b.gun.name, uuid: b.gun.uuid, count: b.count, priceEach: offer.price, shop: offer.shop });
       visit.subtotal += b.count * offer.price;
       out.priceOf[b.gun.name] = offer.price;
       out.cost += b.count * offer.price;
@@ -933,7 +1032,7 @@
     return out;
   }
 
-  const api = { mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
+  const api = { blurb, miningTraits, miningSum, SUBJECTIVE, MAPPED, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;

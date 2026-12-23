@@ -1180,9 +1180,9 @@ test('components: shields, power plants, coolers and quantum drives are read fro
     { port_id: 'loadout.10', editable: true, sizes: { min: 2, max: 2 }, compatible_types: [{ type: 'Shield', sub_types: [] }], required_tags: null, equipped_item: { uuid: 's', name: "5MA 'Chimalli'", type: 'Shield', sub_type: 'UNDEFINED', size: 2, grade: 'C', class: 'Civilian' } },
     { port_id: 'loadout.105', editable: false, sizes: { min: 1, max: 1 }, ports: [
       { port_id: 'loadout.105.loadout.0', editable: true, sizes: { min: 3, max: 3 }, compatible_types: [{ type: 'Cooler', sub_types: [] }], equipped_item: { uuid: 'c', name: 'Blizzard', type: 'Cooler', size: 3, grade: 'A', class: 'Military' } }] },
-    { port_id: 'loadout.18', editable: true, sizes: { min: 2, max: 2 }, equipped_item: { uuid: 'r', name: 'Chernykh', type: 'Radar', size: 2 } }, // not covered
+    { port_id: 'loadout.18', editable: true, sizes: { min: 2, max: 2 }, equipped_item: { uuid: 'r', name: 'Chernykh', type: 'Radar', size: 2 } }, // a radar, as on the live M80
   ] });
-  assert.deepStrictEqual(lo.components.map((c) => [c.id, c.kind, c.name, c.size, c.partClass, c.slot.editable]), [['loadout.10', 'shield', "5MA 'Chimalli'", 2, 'Civilian', true], ['loadout.105.loadout.0', 'cooler', 'Blizzard', 3, 'Military', true]]);
+  assert.deepStrictEqual(lo.components.map((c) => [c.id, c.kind, c.name, c.size, c.partClass, c.slot.editable]), [['loadout.10', 'shield', "5MA 'Chimalli'", 2, 'Civilian', true], ['loadout.105.loadout.0', 'cooler', 'Blizzard', 3, 'Military', true], ['loadout.18', 'radar', 'Chernykh', 2, '', true]]);
   // Item records, with the wiki's field names.
   const parts = loadout.componentCatalogue([
     { uuid: 'a', name: 'Lorica', type: 'Shield', size: 2, class: 'Civilian', shield: { max_health: 10000, regen_rate: 2200 } },
@@ -2253,6 +2253,100 @@ test('Pyro rest stops in the log: orbit stations by planet number, L points by t
   assert.strictEqual(at('RR_P6_L4'), 'dd');
   assert.strictEqual(at('RR_P6_L1'), null); // no station there
   assert.strictEqual(at('RR_P6_L2'), null); // point not in the list
+});
+
+test('refine: where to take ore, with what buying it would make when a terminal sells it', () => {
+  const tr = require('../src/core/trade.js');
+  const L = (id) => ({ id, name: id, system: 'stanton' });
+  const offers = new Map([
+    ['Borase (Ore)', { name: 'Borase (Ore)', buys: [{ loc: L('mine'), price: 5500, scu: 0, sizes: [] }, { loc: L('dear'), price: 9000, scu: 0, sizes: [] }], sells: [] }],
+    ['Borase', { name: 'Borase', buys: [], sells: [{ loc: L('l1'), price: 31500, scu: 0 }, { loc: L('far'), price: 20000, scu: 0 }] }],
+    ['Gold', { name: 'Gold', buys: [], sells: [{ loc: L('l1'), price: 6000, scu: 0 }] }],
+    ['Quartz', { name: 'Quartz', buys: [{ loc: L('mine'), price: 3000, scu: 0, sizes: [] }], sells: [{ loc: L('l1'), price: 4000, scu: 0 }] }],
+  ]);
+  const yields = [{ name: 'Borase', loc: L('l5'), value: 9 }, { name: 'Borase', loc: L('l1'), value: 1 }, { name: 'Gold (Raw)', loc: L('l5'), value: -2 }, { name: 'Unsold', loc: L('l5'), value: 5 }];
+  const input = { offers, yields, budget: 660000, cargo: 696, minutes: (a, b) => (a === b ? 0 : 10), stopMinutes: 8, fromID: 'mine' };
+  assert.strictEqual(tr.refinedName('Borase (Ore)'), 'Borase');
+  assert.strictEqual(tr.refinedName('Quartz'), null);
+  const blank = tr.refineOptions(input);
+  assert.deepStrictEqual(blank.map((r) => r.metal), ['Borase', 'Gold']); // no yield figure for Quartz, nobody buys Unsold
+  assert.strictEqual(blank[0].refinery.loc.id, 'l5'); // the bigger bonus pays more per SCU
+  assert.strictEqual(blank[0].sell.loc.id, 'l1');
+  assert.strictEqual(blank[0].perScu, null);
+  assert.strictEqual(blank[0].minutes, 10 + 10 + 16);
+  assert.strictEqual(blank[0].buy.offer.loc.id, 'mine'); // the cheaper of the two sellers
+  assert.strictEqual(blank[0].buy.profit, null);
+  assert.strictEqual(Math.ceil(blank[0].buy.breakEven), 17);
+  assert.strictEqual(blank[1].buy, null); // gold ore is not for sale
+  assert.strictEqual(blank[1].refinery.bonus, -2);
+  const typed = tr.refineOptions(Object.assign({ yieldPct: 44.4 }, input))[0];
+  assert.strictEqual(typed.buy.units, 120);
+  assert.strictEqual(typed.buy.out, 58); // 120 x 44.4% x 1.09
+  assert.strictEqual(typed.buy.profit, 58 * 31500 - 660000);
+  assert.strictEqual(Math.round(typed.perScu), Math.round(0.444 * 1.09 * 31500));
+  assert.deepStrictEqual(tr.trimYields([{ commodity_name: 'Borase', star_system_name: 'Stanton', space_station_name: 'MIC-L5', value: 9 }, { commodity_name: '', value: 3 }]), [{ name: 'Borase', system: 'stanton', place: 'MIC-L5', moon: '', planet: '', value: 9 }]);
+});
+
+test('Alpha 5.0 objective wording: "Deliver Carbon to <place>: 0/290 SCU", read on Casey\'s PC on 20 Dec', () => {
+  const lines = [{"text": "Reward", "x": 0.592, "y": 0.179, "w": 0.015, "h": 0.012}, {"text": "PRIMARY OBJECTIVES", "x": 0.572, "y": 0.29, "w": 0.069, "h": 0.017}, {"text": "\u00c4 301.250", "x": 0.685, "y": 0.179, "w": 0.021, "h": 0.014}, {"text": "Junior Hauler Needed for Direct Medium", "x": 0.427, "y": 0.193, "w": 0.122, "h": 0.025}, {"text": "Shipment", "x": 0.428, "y": 0.225, "w": 0.029, "h": 0.031}, {"text": "DETAILS", "x": 0.428, "y": 0.29, "w": 0.026, "h": 0.016}, {"text": "that can handle containers up to 8 SCU in size.", "x": 0.428, "y": 0.437, "w": 0.081, "h": 0.014}, {"text": "O Deliver Carbon to The Golden Riviera on Pyro Ill: 0/290", "x": 0.572, "y": 0.327, "w": 0.12, "h": 0.016}, {"text": "SCU", "x": 0.578, "y": 0.345, "w": 0.008, "h": 0.013}, {"text": "O Collect Carbon from Checkmate.", "x": 0.579, "y": 0.371, "w": 0.073, "h": 0.013}];
+  const d = parser.parse(lines);
+  assert.strictEqual(d.lines.length, 1);
+  assert.strictEqual(d.lines[0].cargo, 'Carbon');
+  assert.strictEqual(d.lines[0].qty, 290);
+  assert.strictEqual(d.lines[0].to, 'The Golden Riviera on Pyro Ill');
+  assert.strictEqual(d.lines[0].from, 'Checkmate.');
+  // The older wording still reads.
+  const old = parser.parse(lines.map((l) => (/Deliver/.test(l.text) ? Object.assign({}, l, { text: 'O Deliver 0/290 SCU of Carbon to The Golden Riviera on' }) : l.text === 'SCU' ? Object.assign({}, l, { text: 'Pyro Ill.' }) : l)));
+  assert.strictEqual(old.lines[0].qty, 290);
+  assert.strictEqual(old.lines[0].cargo, 'Carbon');
+});
+
+test('radars are kept as components, with a short description', () => {
+  const item = { uuid: 'r1', name: 'Abetti', type: 'Radar', sub_type: 'MidRangeRadar', size: 1, grade: 'A', class: 'Civilian', required_tags: [],
+    description: { en_EN: 'Item Type: Radar\nManufacturer: WillsOp\nSize: 1\n\nThe Abetti is a mid-range radar. It is quick. It has a third sentence.' },
+    radar: { sensitivity: { infrared: 0.8, electromagnetic: 0.8, cross_section: 0.8 }, aim_assist: { distance_max_assignment: 1173 } },
+    uex_prices: { purchase: [{ price_buy: 35200, terminal_name: 'Omega New Babbage', starmap_location: { name: 'New Babbage', uuid: 'nb', star_system_name: 'Stanton' } }] } };
+  const [r] = loadout.componentCatalogue([item]);
+  assert.strictEqual(r.comp.kind, 'radar');
+  assert.strictEqual(r.comp.sens, 80);
+  assert.strictEqual(r.comp.range, 1173);
+  assert.strictEqual(r.price.price, 35200);
+  assert.strictEqual(r.description, 'The Abetti is a mid-range radar. It is quick.');
+});
+
+test('flight blades fit only the ship whose tag they carry, and nothing is recommended', () => {
+  const blade = (uuid, name, tag, scm, price) => ({ uuid, name, type: 'FlightController', size: 1, grade: 'A', required_tags: [tag], flight_controller: { scm_speed: scm, boost_speed_forward: 400, max_speed: 1000, pitch: 30, yaw: 28, roll: 90 },
+    uex_prices: { purchase: price ? [{ price_buy: price, terminal_name: 'Shop', starmap_location: { name: 'Orison', uuid: 'o', star_system_name: 'Stanton' } }] : [] } });
+  const parts = loadout.componentCatalogue([blade('s', 'Arrow Standard Flight Blade', 'ANVL_Arrow_Blade', 200, 0), blade('p', 'Arrow PHB Flight Blade', 'ANVL_Arrow_Blade', 180, 5000), blade('x', 'Carrack PHB Flight Blade', 'ANVL_Carrack_Blade', 150, 9000)]);
+  assert.strictEqual(parts.length, 3);
+  // The port as on the live Arrow record: editable, tagged for the ship.
+  const lo = loadout.mapLoadout({ name: 'Arrow', mounting_positions: [], ports: [{ port_id: 'loadout.37', editable: true, sizes: { min: 1, max: 1 }, required_tags: ['ANVL_Arrow_Blade'], compatible_types: [{ type: 'FlightController', sub_types: [] }], equipped_item: { uuid: 's', name: 'Arrow Standard Flight Blade', type: 'FlightController', size: 1 } }] });
+  assert.strictEqual(lo.mapped, loadout.MAPPED);
+  const slot = loadout.slotsOf(lo, { guns: [], missiles: [], components: parts }, { soldOnly: true }).slots.find((s) => s.kind === 'blade');
+  assert.strictEqual(slot.open, true);
+  assert.deepStrictEqual(slot.candidates.map((p) => p.name), ['Arrow PHB Flight Blade']);
+  assert.strictEqual(loadout.goalChoice(slot, 'sustained'), null);
+});
+
+test('mining traits say only what differs between the lasers listed', () => {
+  const laser = (name, power, extract, mods, slots) => ({ name, mining: { kind: 'laser', power, extract, slots, optimalRange: 30, mods: Object.assign({ resistance: 0, instability: 0, window: 0, chargeRate: 0, inert: -30, shatter: 0, overcharge: 0 }, mods) } });
+  const helix = laser('Helix I', 3900, 1850, { resistance: -30, window: -40 }, 2);
+  const hof = laser('Hofstede-S1', 2600, 1295, { resistance: -30, instability: 10, window: 60, chargeRate: 20 }, 1);
+  const arbor = laser('Arbor MH1', 2340, 1850, { resistance: 25, instability: -35, window: 40 }, 1);
+  const all = [helix, hof, arbor];
+  assert.deepStrictEqual(loadout.miningTraits(helix, all), ['Most power', 'Pulls ore fastest', 'Softens the rock (-30% resistance)', 'Narrower sweet spot (-40%)', '2 module slots']);
+  assert.deepStrictEqual(loadout.miningTraits(hof, all), ['Pulls ore slowest', 'Shakier (+10% instability)', 'Softens the rock (-30% resistance)', 'Wider sweet spot (+60%)', 'Fills faster (+20%)', '1 module slot']);
+  assert.deepStrictEqual(loadout.miningTraits(arbor, all), ['Least power', 'Pulls ore fastest', 'Steadier (-35% instability)', 'Rock fights back more (+25% resistance)', 'Wider sweet spot (+40%)', '1 module slot']);
+});
+
+test('mining gadgets are kept when sold, and a laser adds up with its always-on modules', () => {
+  const gadget = (name, price) => ({ uuid: name, name, type: 'Gadget', sub_type: 'Gadget', size: 2, mining_modifier: { type: 'Passive', item_type: 'Gadget', modifier_map: { optimal_charge_window_size: 50, optimal_charge_rate: 100, cluster_factor: -20 } },
+    uex_prices: { purchase: price ? [{ price_buy: price, terminal_name: 'Refinery', starmap_location: { name: 'Pyro Gateway', uuid: 'pg', star_system_name: 'Stanton' } }] : [] } });
+  const { gadgets } = loadout.miningCatalogue([], [], [gadget('Okunis', 22088), gadget('Unsold', 0)]);
+  assert.deepStrictEqual(gadgets.map((g) => g.name), ['Okunis']);
+  assert.deepStrictEqual([gadgets[0].mining.kind, gadgets[0].mining.mods.window, gadgets[0].mining.mods.chargeRate, gadgets[0].mining.mods.cluster], ['gadget', 50, 100, -20]);
+  const part = (mods, active) => ({ mining: { active: !!active, mods: Object.assign({ resistance: 0, window: 0 }, mods) } });
+  assert.deepStrictEqual(loadout.miningSum(part({ resistance: -30, window: 60 }), [part({ window: 40 }), part({ resistance: -15 }, true)]), { resistance: -30, window: 100 });
 });
 
 console.log('\n' + passed + ' passed');

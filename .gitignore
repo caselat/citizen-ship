@@ -18,3 +18,6 @@ ocr-trial/
 # Installers, and the script that builds them (kept on the PC only)
 dist/
 build-installer.bat
+
+# Game telemetry: kept on the PC only, not published
+telemetry/

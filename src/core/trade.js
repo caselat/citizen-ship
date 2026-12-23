@@ -285,7 +285,86 @@
     return out.sort((a, b) => key(b) - key(a)).slice(0, input.limit || 5);
   }
 
-  const api = { LAWLESS, trimPrices, trimTerminals, placeTerminals, offers, boxesFor, bestRuns, bestChains, stackRuns, overview, ageText };
+  // Refinery yield bonuses from UEX (GET refineries_yields): one row per ore per refinery.
+  // "value" is the percentage of yield bonus at that refinery (it can be negative).
+  function trimYields(rows) {
+    return (Array.isArray(rows) ? rows : []).map((r) => ({
+      name: String(r.commodity_name || ''), system: lower(r.star_system_name),
+      place: r.space_station_name || r.city_name || r.outpost_name || r.terminal_name || '',
+      moon: r.moon_name || '', planet: r.planet_name || '', value: num(r.value) || 0,
+    })).filter((r) => r.name && r.place);
+  }
+  // "Borase (Ore)" and "Borase (Raw)" both refine into "Borase".
+  const refinedName = (name) => { const m = /^(.*\S)\s*\((?:ore|raw)\)$/i.exec(String(name || '')); return m ? m[1] : null; };
+
+  // Refine: where to take ore. One line per material that some refinery has a yield figure for:
+  // the refinery and the place to sell the metal that together pay the most per SCU of ore, and,
+  // when a terminal sells the ore, what buying it there would make.
+  // input as bestRuns, plus yields: [{ name, loc, value }] (name: the ore or the metal, loc: the refinery,
+  // value: its yield bonus in %), and yieldPct: the share of ore that comes back refined at a refinery
+  // with no bonus (yours to type; the game only shows it in the refinery's quote).
+  // The refining fee is not known and not counted. minutes is flying time only: the wait runs offline.
+  // Each: { metal, refinery: { loc, bonus }, sell, perScu, minutes,
+  //         buy: null | { offer, name, units, out, cost, profit, breakEven, minutes } }
+  function refineOptions(input) {
+    const stop = Math.max(0, input.stopMinutes || 0);
+    const base = input.yieldPct > 0 ? input.yieldPct / 100 : null;
+    const refineries = new Map();
+    for (const y of input.yields || []) {
+      if (!y || !y.loc) continue;
+      const key = lower(refinedName(y.name) || y.name);
+      if (!refineries.has(key)) refineries.set(key, new Map());
+      const at = refineries.get(key);
+      if (!at.has(y.loc.id) || at.get(y.loc.id).bonus < y.value) at.set(y.loc.id, { loc: y.loc, bonus: y.value });
+    }
+    const byLower = new Map();
+    for (const c of input.offers.values()) byLower.set(lower(c.name), c);
+    const out = [];
+    for (const [key, where] of refineries) {
+      const metal = byLower.get(key);
+      if (!metal || !metal.sells.length) continue;
+      let best = null;
+      for (const refinery of where.values()) {
+        const factor = 1 + refinery.bonus / 100;
+        if (factor <= 0) continue;
+        const toRefinery = input.fromID ? input.minutes(input.fromID, refinery.loc.id) : 0;
+        if (toRefinery == null) continue;
+        for (const sell of metal.sells) {
+          const leg = input.minutes(refinery.loc.id, sell.loc.id);
+          if (leg == null) continue;
+          const worth = sell.price * factor;
+          const minutes = toRefinery + leg + stop * (sell.loc.id === refinery.loc.id ? 1 : 2);
+          if (!best || worth > best.worth || (worth === best.worth && minutes < best.minutes)) best = { refinery, sell, worth, factor, minutes };
+        }
+      }
+      if (!best) continue;
+      const row = { metal: metal.name, refinery: best.refinery, sell: best.sell, perScu: base ? base * best.worth : null, minutes: best.minutes, buy: null };
+      // Is the ore for sale anywhere? The cheapest place the ship can load from.
+      const budget = Math.max(0, input.budget || 0), cargo = Math.max(0, input.cargo || 0);
+      for (const suffix of [' (ore)', ' (raw)']) {
+        const ore = byLower.get(key + suffix);
+        if (!ore) continue;
+        for (const offer of ore.buys) {
+          const smallest = offer.sizes && offer.sizes.length ? Math.min(...offer.sizes) : null;
+          if (input.maxBox && smallest && smallest > input.maxBox) continue;
+          if (row.buy && row.buy.offer.price <= offer.price) continue;
+          let units = Math.min(cargo, Math.floor(budget / offer.price));
+          if (offer.scu > 0) units = Math.min(units, Math.floor(offer.scu));
+          const got = base ? Math.floor(units * base * best.factor) : null;
+          const cost = units * offer.price;
+          const toBuy = input.fromID ? input.minutes(input.fromID, offer.loc.id) : 0;
+          const haul = input.minutes(offer.loc.id, best.refinery.loc.id);
+          row.buy = { offer, name: ore.name, units, out: got, cost, profit: got == null || units <= 0 ? null : got * best.sell.price - cost, breakEven: offer.price / best.worth * 100,
+            minutes: toBuy == null || haul == null ? null : toBuy + haul + input.minutes(best.refinery.loc.id, best.sell.loc.id) + stop * (best.sell.loc.id === best.refinery.loc.id ? 2 : 3) };
+        }
+      }
+      out.push(Object.assign(row, { worth: best.worth }));
+    }
+    out.sort((a, b) => b.worth - a.worth || a.metal.localeCompare(b.metal));
+    return out;
+  }
+
+  const api = { LAWLESS, trimPrices, trimTerminals, trimYields, placeTerminals, offers, boxesFor, bestRuns, bestChains, stackRuns, refineOptions, refinedName, overview, ageText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.trade = api;

@@ -196,7 +196,10 @@ async function syncTrade() {
     for (const [label, body] of [['prices', prices], ['terminals', terminals]]) {
       if (!body || body.status !== 'ok' || !Array.isArray(body.data)) throw new Error('UEX ' + label + ': ' + ((body && (body.message || body.status)) || 'no data'));
     }
-    return { ok: true, prices: trade.trimPrices(prices.data), terminals: trade.trimTerminals(terminals.data), fetchedAt: Date.now(), raw: { prices: prices.data.length, terminals: terminals.data.length } };
+    // Refinery yield bonuses, for Refine. Optional: without them the rest of Trade still works.
+    let yields = [];
+    try { const body = await getJSON(UEX + 'refineries_yields'); if (body && body.status === 'ok') yields = trade.trimYields(body.data); } catch (_) { /* left empty */ }
+    return { ok: true, prices: trade.trimPrices(prices.data), terminals: trade.trimTerminals(terminals.data), yields, fetchedAt: Date.now(), raw: { prices: prices.data.length, terminals: terminals.data.length, yields: yields.length } };
   } catch (error) {
     return { ok: false, error: String((error && error.message) || error) };
   }
@@ -273,6 +276,8 @@ async function syncWeapons() {
     try {
       const raw = [];
       for (const classification of ['Ship.Shield', 'Ship.PowerPlant.Power', 'Ship.Cooler', 'Ship.QuantumDrive']) raw.push(...(await itemsOfClass(classification)));
+      // Radars and flight blades are extra: if the request fails, the other four kinds are still kept.
+      for (const extra of ['Ship.Radar', 'Ship.FlightController']) { try { raw.push(...(await itemsOfClass(extra))); } catch { /* none of this kind this time */ } }
       components = loadoutCore.componentCatalogue(raw);
     } catch (error) {
       componentsError = String((error && error.message) || error);
@@ -282,7 +287,12 @@ async function syncWeapons() {
     let ores = null;
     let miningError = '';
     try {
-      mining = loadoutCore.miningCatalogue(await itemsOfClass('Ship.Mining.Gun'), await itemsOfClass('Mining.Module'));
+      const lasersRaw = await itemsOfClass('Ship.Mining.Gun');
+      const modulesRaw = await itemsOfClass('Mining.Module');
+      // Gadgets are extra: without them the lasers and modules are still kept.
+      let gadgetsRaw = [];
+      try { gadgetsRaw = await itemsOfClass('Mining.Gadget'); } catch { /* no gadgets this time */ }
+      mining = loadoutCore.miningCatalogue(lasersRaw, modulesRaw, gadgetsRaw);
       const commodities = [];
       for (let page = 1; page <= 10; page++) {
         const body = await getJSON(COMMODITIES_URL + '?page[size]=200&page[number]=' + page);

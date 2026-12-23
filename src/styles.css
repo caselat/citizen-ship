@@ -601,7 +601,9 @@ dialog[open]::backdrop { animation: fade 180ms ease-out; }
   .loadout-grid .lo-a, .loadout-grid .lo-d { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
   .loadout-grid .lo-c:empty, .loadout-grid .lo-f:empty { display: none; }
   .loadout-grid .stat { min-height: 110px; }
-  .loadout-grid > .lo-notes { grid-column: 1 / -1; }
+  .loadout-grid > .lo-notes, .loadout-grid > .lo-all { grid-column: 1 / -1; }
+  .loadout-grid > .lo-all { display: block; }
+  .loadout-grid > .lo-all:empty { display: none; }
 }
 
 /* Wide screens, tidier rows: during a run the current stop and the progress box
@@ -971,3 +973,79 @@ input[type="number"] { appearance: textfield; }
 @media (max-width: 820px) { .trade-pick.dock.slim .dock-stats { display: none; } }
 /* System buttons: on is a soft grey fill with a full-strength outline, not a solid block. */
 .btn.toggle.sys.on, .btn.toggle.sys.on:hover { background: rgba(127, 127, 127, .2); color: var(--text); border-color: var(--text); }
+/* Refine: the slow list under Chains. */
+.refine-table td .muted.small { white-space: nowrap; }
+.refine-note { margin: 6px 0 0; }
+.refine-table .buy-from { padding-left: 18px; }
+/* Game telemetry: the passphrase box. */
+.tele-pass { display: flex; flex-direction: column; gap: 4px; max-width: 420px; margin: 12px 0 8px; }
+.tele-pass input { width: 100%; padding: 8px 10px; }
+.heading-note { margin: 0 0 10px; font-size: 14px; }
+.heading-note.bad { color: var(--red, #e5484d); font-weight: 600; }
+/* The contract the game is tracking, and time limits. */
+.tracking-line { margin-top: 6px; }
+.chip.time-left { background: transparent; color: inherit; border: 1px solid currentColor; }
+.chip.time-left.bad { color: var(--red); font-weight: 700; }
+.tracked-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+/* A step the game ticked for you: the stop panel (or the job) flashes green, then the next stop shows. */
+.check.ticked { animation: tick-flash .6s ease-in-out 4; }
+@keyframes tick-flash { 50% { background: var(--green); color: var(--ink); } }
+.tile.go { animation: go-flash .8s ease-in-out 3; }
+@keyframes go-flash { 50% { background: var(--green); color: var(--ink); } }
+/* Deliveries: "Loading docks only", and the jobs it flags. */
+.filters label.dock-check { flex-direction: row; align-items: center; gap: 8px; height: 40px; font-size: 14px; color: var(--text); cursor: pointer; padding: 0 6px; }
+.warn.bad-dock { color: var(--red); font-weight: 700; }
+/* Loadout: every place that sells a part. */
+table.places { width: 100%; margin: 6px 0 10px; font-size: 14px; font-variant-numeric: tabular-nums; }
+table.places td { padding: 5px 14px 5px 0; border-top: 1px solid var(--ink-line); white-space: nowrap; }
+table.places td:first-child { width: 40%; }
+table.places .sys { margin-left: 8px; color: var(--ink-dim); font-size: 12px; }
+.places-btn { display: block; margin-top: 4px; }
+table.parts tr.places-row td { background: transparent; padding: 0 0 6px 22px; white-space: normal; }
+table.parts .part-name { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+table.parts .part-name i { display: inline-block; width: 14px; font-style: normal; opacity: .6; }
+/* Loadout shopping list: tick when bought, Fitted when on the ship; and the small "shops" links. */
+.mark.bought { background: var(--fog); color: var(--ink); }
+.tickbox { width: 20px; height: 20px; margin-right: 10px; padding: 0; border: 2px solid currentColor; background: transparent; color: inherit; font: 700 13px/1 inherit; cursor: pointer; vertical-align: -4px; }
+.tickbox.on { background: var(--ink); color: var(--fog); border-color: var(--ink); }
+table.shops .part-name { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; }
+table.shops tr.ticked-off .part-name { text-decoration: line-through; opacity: .6; }
+table.shops tr.ticked-off td.num { opacity: .5; }
+table.shops .btn.try { padding: 3px 10px; font-size: 12px; }
+table.shops tr.places-row td { border-top: 0; padding: 0 0 6px 30px; white-space: normal; }
+table.shops table.places td { border-top-color: color-mix(in srgb, var(--ink) 14%, transparent); }
+table.shops table.places .sys { color: inherit; opacity: .7; }
+.where-link { background: none; border: 0; padding: 0; margin-left: 6px; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+.where-list { margin: 0 0 8px 150px; }
+@media (max-width: 900px) { .where-list { margin-left: 0; } }
+table.shops tr.ticked-off td.num:last-child { opacity: 1; }
+.lo-all { display: contents; } .lo-all > * { order: 6; }
+table.shops .part-name { display: inline-block; max-width: calc(100% - 30px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.says { margin: 0 0 6px; max-width: 70ch; white-space: normal; }
+tr.traits-row td { padding-top: 0; border-top: 0; color: var(--muted, #9a9a9a); font-size: 12px; white-space: normal; }
+tr.traits-row + tr td, tr:has(+ tr.traits-row) td { }
+table.parts tr:has(+ tr.traits-row) td { border-bottom: 0; padding-bottom: 2px; }
+.mine-table td { white-space: normal; }
+.sys-tag { white-space: nowrap; margin-right: 8px; }
+.sum-line { margin: 10px 0 0; }
+.sum-line b { margin-right: 8px; }
+/* Lists you pick from: the Add button leads, and the table always fits its box. No sideways scrolling to reach the button. */
+table.parts.pick { min-width: 0; width: 100%; }
+table.parts.pick th { white-space: normal; font-size: 11px; line-height: 1.2; padding-right: 8px; }
+table.parts.pick td { padding-right: 8px; }
+table.parts.pick td.act { overflow: visible; padding-right: 10px; }
+table.parts.pick .btn.try { width: 64px; padding: 5px 0; font-size: 12px; font-weight: 600; display: inline-flex; justify-content: center; text-align: center; background: var(--ink-fg, #fff); color: #000; border-color: var(--ink-fg, #fff); }
+table.parts.pick .btn.try.added { background: transparent; color: var(--ink-fg, #fff); }
+table.parts.pick tr.on td.act { box-shadow: inset 3px 0 0 var(--yellow); padding-left: 0; }
+table.parts.pick tr.on td { background: transparent; }
+table.parts.pick tr.traits-row td { white-space: normal; overflow: visible; padding-left: 84px; padding-bottom: 8px; }
+table.parts.pick tr.places-row td { padding-left: 84px; }
+/* In a narrow box the list keeps the button, the name, the main figure and the price. The rest is one click away in the part itself. */
+.scroll-x:has(> table.parts.pick) { container-type: inline-size; }
+@container (max-width: 620px) {
+  table.parts.pick { table-layout: auto; }
+  table.parts.pick colgroup { display: none; }
+  table.parts.pick :is(th, td):not(:nth-child(1)):not(:nth-child(2)):not(:nth-child(3)):not(:last-child) { display: none; }
+  table.parts.pick :is(th, td):nth-child(2) { width: 100%; max-width: 0; }
+  table.parts.pick td.act { width: 84px; }
+}

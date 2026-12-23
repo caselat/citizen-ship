@@ -103,6 +103,19 @@ function createWindow() {
 // Keep the game focused: the window can be clicked and touched without
 // taking focus, so the game keeps its sound and your controls. Typing into
 // the app does not work while it is on.
+// Game telemetry: the game's own local feed, read-only. The reader lives in the telemetry folder,
+// which is kept on the PC and is not part of the published app: without it, the setting is not shown.
+let telemetry = null;
+try { telemetry = require('./telemetry'); } catch (_) { telemetry = null; }
+let telemetryReader = null;
+ipcMain.handle('telemetry:available', () => !!telemetry);
+ipcMain.handle('telemetry:set', (_event, config) => {
+  if (!telemetry) return;
+  if (!telemetryReader) telemetryReader = telemetry.create((message) => { if (win && !win.isDestroyed()) win.webContents.send('telemetry:update', message); });
+  telemetryReader.set(config || {});
+});
+ipcMain.handle('telemetry:sample', () => (telemetryReader ? telemetryReader.sample() : null));
+
 ipcMain.handle('window:focusable', (_event, focusable) => {
   if (!win || win.isDestroyed()) return;
   win.setFocusable(!!focusable);
