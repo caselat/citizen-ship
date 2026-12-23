@@ -2339,4 +2339,14 @@ test('mining traits say only what differs between the lasers listed', () => {
   assert.deepStrictEqual(loadout.miningTraits(arbor, all), ['Least power', 'Pulls ore fastest', 'Steadier (-35% instability)', 'Rock fights back more (+25% resistance)', 'Wider sweet spot (+40%)', '1 module slot']);
 });
 
+test('mining gadgets are kept when sold, and a laser adds up with its always-on modules', () => {
+  const gadget = (name, price) => ({ uuid: name, name, type: 'Gadget', sub_type: 'Gadget', size: 2, mining_modifier: { type: 'Passive', item_type: 'Gadget', modifier_map: { optimal_charge_window_size: 50, optimal_charge_rate: 100, cluster_factor: -20 } },
+    uex_prices: { purchase: price ? [{ price_buy: price, terminal_name: 'Refinery', starmap_location: { name: 'Pyro Gateway', uuid: 'pg', star_system_name: 'Stanton' } }] : [] } });
+  const { gadgets } = loadout.miningCatalogue([], [], [gadget('Okunis', 22088), gadget('Unsold', 0)]);
+  assert.deepStrictEqual(gadgets.map((g) => g.name), ['Okunis']);
+  assert.deepStrictEqual([gadgets[0].mining.kind, gadgets[0].mining.mods.window, gadgets[0].mining.mods.chargeRate, gadgets[0].mining.mods.cluster], ['gadget', 50, 100, -20]);
+  const part = (mods, active) => ({ mining: { active: !!active, mods: Object.assign({ resistance: 0, window: 0 }, mods) } });
+  assert.deepStrictEqual(loadout.miningSum(part({ resistance: -30, window: 60 }), [part({ window: 40 }), part({ resistance: -15 }, true)]), { resistance: -30, window: 100 });
+});
+
 console.log('\n' + passed + ' passed');

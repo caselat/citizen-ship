@@ -1027,3 +1027,5 @@ tr.traits-row + tr td, tr:has(+ tr.traits-row) td { }
 table.parts tr:has(+ tr.traits-row) td { border-bottom: 0; padding-bottom: 2px; }
 .mine-table td { white-space: normal; }
 .sys-tag { white-space: nowrap; margin-right: 8px; }
+.sum-line { margin: 10px 0 0; }
+.sum-line b { margin-right: 8px; }

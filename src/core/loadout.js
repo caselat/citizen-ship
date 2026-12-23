@@ -237,13 +237,18 @@
     const mods = (map) => {
       const m = map && !Array.isArray(map) ? map : {};
       const v = (key) => (typeof m[key] === 'number' ? m[key] : 0);
-      return { resistance: v('resistance'), instability: v('laser_instability'), window: v('optimal_charge_window_size'), chargeRate: v('optimal_charge_rate'), inert: v('inert_materials'), shatter: v('shatter_damage'), overcharge: v('overcharge_rate') };
+      return { resistance: v('resistance'), instability: v('laser_instability'), window: v('optimal_charge_window_size'), chargeRate: v('optimal_charge_rate'), inert: v('inert_materials'), shatter: v('shatter_damage'), overcharge: v('overcharge_rate'), cluster: v('cluster_factor') };
     };
     if (it && it.type === 'WeaponMining' && it.mining_laser) {
       const l = it.mining_laser;
       const power = l.laser_power || {};
       return { kind: 'laser', power: num(power.max != null ? power.max : power.maximum), powerMin: num(power.min != null ? power.min : power.minimum), extract: num(l.extraction_throughput), slots: num(l.module_slots) || 0,
         optimalRange: num(l.optimal_range), maxRange: num(l.maximum_range), mods: mods(l.modifier_map) };
+    }
+    // A gadget is stuck on the rock by hand. Its figures sit in the same map as a module's.
+    if (it && it.type === 'Gadget' && it.mining_modifier) {
+      const map = it.mining_modifier.modifier_map && !Array.isArray(it.mining_modifier.modifier_map) ? it.mining_modifier.modifier_map : {};
+      return { kind: 'gadget', blank: !Object.keys(map).length, mods: mods(map) };
     }
     if (it && it.type === 'MiningModifier' && it.mining_modifier) {
       const m = it.mining_modifier;
@@ -468,13 +473,14 @@
   // Mining lasers and modules, from GET /api/items?filter[classification]=Ship.Mining.Gun and =Mining.Module.
   // Every record is kept by its own id: two lasers share the name "Arbor MH1" with different figures,
   // and Erkul lists both. Modules with no modifiers at all (placeholders) are dropped.
-  function miningCatalogue(laserItems, moduleItems) {
+  function miningCatalogue(laserItems, moduleItems, gadgetItems) {
     const tidy = (raw) => { const p = mapItem(raw); p.description = ''; return p; };
     const lasers = list(laserItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'laser' && p.mining.power > 0);
     const modules = list(moduleItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'module' && !p.mining.blank);
     lasers.sort((a, b) => a.size - b.size || (b.mining.power || 0) - (a.mining.power || 0) || a.name.localeCompare(b.name));
     modules.sort((a, b) => a.name.localeCompare(b.name));
-    return { lasers, modules };
+    const gadgets = list(gadgetItems).map(tidy).filter((p) => p.mining && p.mining.kind === 'gadget' && !p.mining.blank && p.price).sort((a, b) => a.name.localeCompare(b.name));
+    return { lasers, modules, gadgets };
   }
 
   // Salvage heads and their modules, from GET /api/items?filter[type]=SalvageHead and =SalvageModifier.
@@ -580,15 +586,27 @@
       const label = lowIsGood ? (v < 0 ? less : more) : key === 'shatter' || key === 'overcharge' ? (v > 0 ? less : more) : (v > 0 ? less : more);
       out.push(label + ' (' + signed(v) + (word ? ' ' + word : '') + ')');
     }
+    if (m.mods.cluster && differs((p) => p.mining.mods.cluster)) out.push('Cluster factor ' + signed(m.mods.cluster));
     if (m.kind === 'laser') {
       const slots = (p) => p.mining.slots || 0;
       if (differs(slots)) out.push(m.slots ? m.slots + ' module slot' + (m.slots > 1 ? 's' : '') : 'No module slots');
       const reach = (p) => p.mining.optimalRange || 0;
       if (top(reach)) out.push('Works from furthest back (' + m.optimalRange + ' m)');
       else if (bottom(reach)) out.push('Has to be close (' + m.optimalRange + ' m)');
-    } else if (m.active) out.push('You switch it on: ' + (m.charges || '?') + ' uses of ' + (m.duration || '?') + ' s');
+    } else if (m.kind === 'gadget') out.push('One per rock');
+    else if (m.active) out.push('You switch it on: ' + (m.charges || '?') + ' uses of ' + (m.duration || '?') + ' s');
     else out.push('Always on');
     return out;
+  }
+
+  // A laser's figures with its always-on modules added on. A plain sum: the game's own maths is not published.
+  function miningSum(laser, modules) {
+    const sum = {};
+    for (const p of [laser].concat(list(modules).filter((m) => m && m.mining && !m.mining.active))) {
+      if (!p || !p.mining) continue;
+      for (const key of Object.keys(p.mining.mods)) sum[key] = Math.round(((sum[key] || 0) + (p.mining.mods[key] || 0)) * 10) / 10;
+    }
+    return sum;
   }
 
   // Which rule suits an ore. These are the app's own rules of thumb, built only from the wiki's two figures
@@ -1014,7 +1032,7 @@
     return out;
   }
 
-  const api = { blurb, miningTraits, SUBJECTIVE, MAPPED, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
+  const api = { blurb, miningTraits, miningSum, SUBJECTIVE, MAPPED, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;

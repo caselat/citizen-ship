@@ -287,7 +287,12 @@ async function syncWeapons() {
     let ores = null;
     let miningError = '';
     try {
-      mining = loadoutCore.miningCatalogue(await itemsOfClass('Ship.Mining.Gun'), await itemsOfClass('Mining.Module'));
+      const lasersRaw = await itemsOfClass('Ship.Mining.Gun');
+      const modulesRaw = await itemsOfClass('Mining.Module');
+      // Gadgets are extra: without them the lasers and modules are still kept.
+      let gadgetsRaw = [];
+      try { gadgetsRaw = await itemsOfClass('Mining.Gadget'); } catch { /* no gadgets this time */ }
+      mining = loadoutCore.miningCatalogue(lasersRaw, modulesRaw, gadgetsRaw);
       const commodities = [];
       for (let page = 1; page <= 10; page++) {
         const body = await getJSON(COMMODITIES_URL + '?page[size]=200&page[number]=' + page);

@@ -54,6 +54,9 @@
     components: [], // every shield, power plant, cooler, quantum drive, radar and flight blade (see core/loadout.js componentCatalogue)
     lasers: [], // every mining laser, and below it every mining module (see core/loadout.js miningCatalogue)
     modules: [],
+    gadgets: [], // mining gadgets, stuck on a rock by hand
+    mineShipID: '', // the ship being fitted on the Mining tab
+    mineWants: {}, // gadgets on the Mining tab's To buy list, by uuid
     heads: [], // every salvage head, and below it every module a head holds (see core/loadout.js salvageCatalogue)
     scrapers: [],
     ores: [], // the ores a ship can mine, with the wiki's resistance and instability for each
@@ -1992,6 +1995,9 @@
     about: (p) => [p.maker],
     head: '<th>Module</th><th>Kind</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Waste rock</th>', widths: [24, 10, 11, 11, 10, 11, 10, 7, 6],
     cells: (p) => td(p.mining.active ? 'Active' : 'Passive', '') + td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.inert)) };
+  KIND_SPEC.gadget = { plural: 'gadgets', title: 'Gadget', figure: (p) => moduleEffect(p), does: (p) => moduleEffect(p), facts: () => '', about: (p) => [p.maker],
+    head: '<th>Gadget</th><th class="num">Resistance</th><th class="num">Instability</th><th class="num">Window</th><th class="num">Charge rate</th><th class="num">Cluster</th>', widths: [28, 11, 11, 11, 11, 11, 9, 8],
+    cells: (p) => td(pct(p.mining.mods.resistance)) + td(pct(p.mining.mods.instability)) + td(pct(p.mining.mods.window)) + td(pct(p.mining.mods.chargeRate)) + td(pct(p.mining.mods.cluster)) };
   // Salvage. A scraper has three figures, each a multiplier on the ship's own beam. They are shown as they are.
   const times = (v) => (v == null ? '-' : '×' + (Math.round(v * 100) / 100));
   const kept = (v) => (v == null ? '-' : Math.round(v * 100) + '%');
@@ -3219,7 +3225,50 @@
       return '<div class="bento"><div class="tile outline full"><div class="empty"><strong>' + (busy ? 'Getting mining data' : 'No mining data yet.') + '</strong>' +
         (busy ? '' : '<button class="btn light" data-action="mine-sync" style="margin-top:10px">Get it</button>') + '</div></div></div>';
     }
-    const ctx = { hereID: hereLocationID(), distanceTo: hereLocationID() && state.locations.length ? (placeID) => locations.distanceBetween(hereLocationID(), placeID, state.locations, allJumps()) : null };
+    const hereID = hereLocationID();
+    const ctx = { hereID, distanceTo: hereID && state.locations.length ? (placeID) => locations.distanceBetween(hereID, placeID, state.locations, allJumps()) : null };
+    const tried = (ui.refetched = ui.refetched || new Set());
+    if (!(state.gadgets || []).length && !busy && !tried.has('gadgets')) { tried.add('gadgets'); setTimeout(() => actions['mine-sync'](), 0); }
+    const gadgets = state.gadgets || [];
+    const mineWants = state.mineWants || {};
+    // The ship being fitted. Its slots are the same ones Loadout shows, so a part fitted here is fitted there.
+    const owned = new Set(state.ownedShipIDs);
+    const miners = state.ships.filter((s) => /mining/i.test(String(s.role || '') + ' ' + String(s.career || '')) || /prospector|mole|golem|\broc\b/i.test(s.name)).sort((x, y) => Number(owned.has(y.id)) - Number(owned.has(x.id)) || x.name.localeCompare(y.name));
+    const ship = miners.find((s) => s.id === state.mineShipID) || null;
+    const lo = ship ? state.loadouts[ship.id] : null;
+    if (ship) {
+      ui.loadoutShipID = ship.id;
+      if ((!lo || (lo.known && lo.mapped !== loadout.MAPPED)) && !ui.loadoutBusy && !tried.has(ship.id)) { tried.add(ship.id); setTimeout(() => actions['loadout-sync']('auto'), 0); }
+    }
+    const picker = '<label class="push ore">Ship<select data-bind="mineShipID">' + options([['', 'Choose a mining ship']].concat(miners.map((s) => [s.id, s.name])), ship ? ship.id : '') + '</select></label>';
+    const build = ship && lo && lo.known ? buildContext(lo) : null;
+    if (build) buildCtx = build;
+    const rows = build && build.ready ? build.r.rows.filter((row) => row.kind === 'laser' || row.kind === 'module') : [];
+    // Each laser with its always-on modules added on.
+    const sums = rows.filter((row) => row.kind === 'laser').map((row) => {
+      const laser = row.choice || row.fitted;
+      if (!laser || !laser.mining) return '';
+      const mods = rows.filter((m) => m.kind === 'module' && m.laserKey === row.key).map((m) => m.choice || m.fitted).filter(Boolean);
+      const sum = loadout.miningSum(laser, mods);
+      const said = MOD_WORDS.filter(([, key]) => sum[key]).map(([label, key]) => label + ' ' + pct(sum[key])).join(', ');
+      return '<p class="small sum-line"><b>' + esc(laser.name) + (mods.length ? ' with ' + mods.map((m) => esc(m.name.replace(/ Module$/, ''))).join(', ') : '') + '</b> ' + fmt(laser.mining.power) + ' power' + (said ? ', ' + said : '') + '</p>';
+    }).join('');
+    const buildBody = !ship ? '<p class="muted small" style="margin:10px 0 0">Choose a ship to fit lasers and modules.</p>'
+      : !lo ? '<p class="muted small" style="margin:10px 0 0">' + (ui.loadoutBusy ? 'Getting the ' + esc(ship.name) : 'Could not get the ' + esc(ship.name) + '. Check your connection.') + '</p>'
+        : !rows.length ? '<p class="muted small" style="margin:10px 0 0">No mining laser slot found on this ship.</p>'
+          : '<div class="slots">' + rows.map(miningLine).join('') + '</div>' + sums + (sums ? '<p class="muted small" style="margin:4px 0 0">Always-on parts added together. Modules you switch on are left out.</p>' : '');
+    const buildHTML = '<div class="tile ink full"><div class="row"><h2>' + (ship ? esc(ship.name) : 'Fit a ship') + '</h2>' + picker + '</div>' + buildBody + '</div>';
+    // To buy: the ship's planned mining parts, and any gadgets wanted.
+    const wants = rows.filter((row) => row.choice && !row.owned).map((row) => ({ gun: row.choice, count: row.count }))
+      .concat(gadgets.filter((g) => mineWants[g.uuid]).map((g) => ({ gun: g, count: 1 })));
+    const buyHTML = (() => {
+      if (!wants.length) return '';
+      const s = loadout.shop(wants, { buy: state.buyFrom, distanceTo: ctx.distanceTo });
+      const seg = (id, label) => '<button class="btn small-btn' + (state.buyFrom === id ? ' solid' : '') + '" data-action="buy-from" data-id="' + id + '">' + label + '</button>';
+      const stops = s.visits.map((v) => v.items.map((i, n) => '<tr' + (n ? ' class="same"' : '') + '><td>' + (n ? '' : '<div class="clip"><b>' + esc(v.place) + '</b>' + (v.system ? '<span class="sys">' + esc(v.system) + '</span>' : '') + '</div>') + '</td><td>' + (n ? '' : whereText(v, ctx.hereID)) + '</td><td><div class="clip">' + i.count + ' × ' + esc(i.name) + '</div></td><td class="num">' + short(i.priceEach) + '</td><td class="num"><b>' + short(i.count * i.priceEach) + '</b></td></tr>').join('')).join('');
+      return '<div class="tile fog on-colour full"><div class="row"><h2>To buy</h2><span class="push seg">' + seg('cheapest', 'Cheapest') + seg('nearest', 'Closest') + '</span></div>' +
+        '<div class="scroll-x"><table class="shops">' + cols([30, 14, 34, 10, 12]) + '<tbody>' + stops + '<tr class="sum"><td colspan="4">Total</td><td class="num"><b>' + short(s.cost) + '</b></td></tr></tbody></table></div></div>';
+    })();
     // Ore. Worth comes from the Refine list, so it follows the systems and "comes back" figure set there.
     const res = state.trade ? tradeResults() : null;
     const worth = new Map(((res && res.refine) || []).map((r) => [String(r.metal).toLowerCase(), r]));
@@ -3238,17 +3287,17 @@
     const size = sizes.includes(state.mineSize) ? state.mineSize : (sizes.includes(1) ? 1 : sizes[0]);
     const SIZE_WORDS = { 0: 'Hand and vehicle', 1: 'Size 1', 2: 'Size 2' };
     const sizeBar = '<span class="push seg">' + sizes.map((s) => '<button class="btn small-btn toggle' + (s === size ? ' on' : '') + '" data-action="mine-size" data-id="' + s + '">' + (SIZE_WORDS[s] || 'Size ' + s) + '</button>').join('') + '</span>';
-    const table = (kind, parts) => {
+    const table = (kind, parts, last) => {
       const spec = KIND_SPEC[kind];
       const sold = parts.filter((p) => p.price);
       const rows = sold.map((p) => {
         const key = 'mine:' + p.uuid;
         const open = ui.open.has(key);
-        return '<tr><td><div class="clip"><button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' + esc(p.name) + '</button></div></td>' + spec.cells(p) + '<td class="num">' + short(p.price.price) + '</td></tr>' +
+        return '<tr><td><div class="clip"><button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' + esc(p.name) + '</button></div></td>' + spec.cells(p) + '<td class="num">' + short(p.price.price) + '</td>' + (last ? '<td class="num">' + last(p) + '</td>' : '') + '</tr>' +
           '<tr class="traits-row"><td colspan="' + (spec.widths.length + 1) + '">' + esc(loadout.miningTraits(p, sold).join('. ')) + '</td></tr>' +
           (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 1) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
       }).join('');
-      return '<div class="scroll-x"><table class="parts">' + cols(spec.widths.slice(0, -1)) + '<thead><tr>' + spec.head + '<th class="num">From</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+      return '<div class="scroll-x"><table class="parts">' + cols(last ? spec.widths : spec.widths.slice(0, -1)) + '<thead><tr>' + spec.head + '<th class="num">From</th>' + (last ? '<th></th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
     };
     const lasers = state.lasers.filter((p) => p.size === size && p.price).sort((x, y) => (y.mining.power || 0) - (x.mining.power || 0) || x.name.localeCompare(y.name));
     // Two lasers can share a name (a ship's built-in copy and the shop one). The stronger is the one sold.
@@ -3256,8 +3305,10 @@
     const laserHTML = '<div class="tile ink full">' + '<div class="row sec-head' + (tradeShut('mine-laser') ? ' shut' : '') + '"><h2 class="twirl" data-action="trade-fold" data-id="mine-laser"><i>' + (tradeShut('mine-laser') ? '▸' : '▾') + '</i>Lasers</h2>' + (tradeShut('mine-laser') ? '' : sizeBar) + '</div>' +
       (tradeShut('mine-laser') ? '' : table('laser', lasers)) + '</div>';
     const modules = state.modules.slice().sort((x, y) => Number(y.mining.active) - Number(x.mining.active) || x.name.localeCompare(y.name));
-    const moduleHTML = '<div class="tile ink full">' + foldHead('mine-module', 'Modules', 'Fit in a laser\'s module slots') + (tradeShut('mine-module') ? '' : table('module', modules)) + '</div>';
-    return '<div class="bento">' + oreHTML + laserHTML + moduleHTML + '</div>';
+    const moduleHTML = '<div class="tile ink full">' + foldHead('mine-module', 'Modules', 'Fit them in the ship at the top') + (tradeShut('mine-module') ? '' : table('module', modules)) + '</div>';
+    const gadgetHTML = !gadgets.length ? '' : '<div class="tile ink full">' + foldHead('mine-gadget', 'Gadgets', 'Stuck on the rock by hand. One per rock') +
+      (tradeShut('mine-gadget') ? '' : table('gadget', gadgets, (p) => '<button class="btn try" data-action="mine-want" data-id="' + esc(p.uuid) + '">' + (mineWants[p.uuid] ? 'Remove' : 'Add') + '</button>')) + '</div>';
+    return '<div class="bento">' + buildHTML + buyHTML + oreHTML + laserHTML + moduleHTML + gadgetHTML + '</div>';
   }
 
   function viewRefine() {
@@ -3971,7 +4022,7 @@
     if (Array.isArray(result.missiles) && result.missiles.length) state.missiles = result.missiles; // a failed missile fetch keeps the old list
     if (Array.isArray(result.components) && result.components.length) state.components = result.components;
     const gotMining = !!(result.mining && result.mining.lasers && result.mining.lasers.length);
-    if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; }
+    if (gotMining) { state.lasers = result.mining.lasers; state.modules = result.mining.modules || []; if ((result.mining.gadgets || []).length) state.gadgets = result.mining.gadgets; }
     if (Array.isArray(result.ores) && result.ores.length) state.ores = result.ores;
     const gotSalvage = !!(result.salvage && result.salvage.scrapers && result.salvage.scrapers.length);
     if (gotSalvage) { state.heads = result.salvage.heads || []; state.scrapers = result.salvage.scrapers; }
@@ -3984,6 +4035,7 @@
 
   const actions = {
     tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if ((id === 'trade' || id === 'refine' || id === 'mining') && tradeStale()) actions['trade-sync'](); },
+    'mine-want': (id) => { state.mineWants = state.mineWants || {}; if (state.mineWants[id]) delete state.mineWants[id]; else state.mineWants[id] = true; save(); render(); },
     'mine-size': (id) => { state.mineSize = Number(id); save(); render(); },
     'mine-sync': async () => { ui.mineBusy = true; render(); const ok = await fetchWeapons(); ui.mineBusy = false; setStatus(ok ? 'Mining parts updated' : 'Couldn\'t reach the wiki. Check your connection.'); render(); },
     'trade-sync': async () => {
