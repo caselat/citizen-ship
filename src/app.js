@@ -3260,7 +3260,20 @@
     const buildHTML = '<div class="tile ink full"><div class="row"><h2>' + (ship ? esc(ship.name) : 'Fit a ship') + '</h2>' + picker + '</div>' + buildBody + '</div>';
     // To buy: the ship's planned mining parts, and any gadgets wanted.
     const wants = rows.filter((row) => row.choice && !row.owned).map((row) => ({ gun: row.choice, count: row.count }))
-      .concat(gadgets.filter((g) => mineWants[g.uuid]).map((g) => ({ gun: g, count: 1 })));
+      .concat(state.lasers.concat(state.modules, gadgets).filter((g) => mineWants[g.uuid]).map((g) => ({ gun: g, count: 1 })));
+    // The button on each laser and module below: Fit puts it in the first slot of the chosen ship that takes it.
+    // With no ship, or a part that ship can't take, Add puts it straight on To buy.
+    const fitButton = (p) => {
+      const kind = p.mining.kind;
+      const mine = rows.filter((row) => row.kind === kind);
+      if (mine.some((row) => row.choice && row.choice.uuid === p.uuid)) return '<span class="mark planned">Planned</span>';
+      if (mine.some((row) => !row.choice && row.fitted && row.fitted.uuid === p.uuid)) return '<span class="muted small">Fitted</span>';
+      const takes = mine.filter((row) => row.open && (row.candidates || []).some((c) => c.uuid === p.uuid));
+      const slot = takes.find((row) => !row.choice && !row.fitted) || takes.find((row) => !row.choice) || takes[0];
+      if (slot) return '<button class="btn try" data-action="build-pick" data-id="' + esc(slot.key + '@@' + p.uuid) + '">Fit</button>';
+      return '<button class="btn try" data-action="mine-want" data-id="' + esc(p.uuid) + '">' + (mineWants[p.uuid] ? 'Remove' : 'Add') + '</button>';
+    };
+    const how = ship && rows.length ? 'Fit tries it on the ' + esc(ship.name) : 'Add puts it on To buy. Choose a ship at the top to try parts on';
     const buyHTML = (() => {
       if (!wants.length) return '';
       const s = loadout.shop(wants, { buy: state.buyFrom, distanceTo: ctx.distanceTo });
@@ -3303,11 +3316,11 @@
     // Two lasers can share a name (a ship's built-in copy and the shop one). The stronger is the one sold.
     for (let i = lasers.length - 1; i > 0; i--) if (lasers.slice(0, i).some((p) => p.name === lasers[i].name)) lasers.splice(i, 1);
     const laserHTML = '<div class="tile ink full">' + '<div class="row sec-head' + (tradeShut('mine-laser') ? ' shut' : '') + '"><h2 class="twirl" data-action="trade-fold" data-id="mine-laser"><i>' + (tradeShut('mine-laser') ? '▸' : '▾') + '</i>Lasers</h2>' + (tradeShut('mine-laser') ? '' : sizeBar) + '</div>' +
-      (tradeShut('mine-laser') ? '' : table('laser', lasers)) + '</div>';
+      (tradeShut('mine-laser') ? '' : '<p class="muted small" style="margin:6px 0 0">' + how + '.</p>' + table('laser', lasers, fitButton)) + '</div>';
     const modules = state.modules.slice().sort((x, y) => Number(y.mining.active) - Number(x.mining.active) || x.name.localeCompare(y.name));
-    const moduleHTML = '<div class="tile ink full">' + foldHead('mine-module', 'Modules', 'Fit them in the ship at the top') + (tradeShut('mine-module') ? '' : table('module', modules)) + '</div>';
+    const moduleHTML = '<div class="tile ink full">' + foldHead('mine-module', 'Modules', 'Slot into a laser') + (tradeShut('mine-module') ? '' : table('module', modules, fitButton)) + '</div>';
     const gadgetHTML = !gadgets.length ? '' : '<div class="tile ink full">' + foldHead('mine-gadget', 'Gadgets', 'Stuck on the rock by hand. One per rock') +
-      (tradeShut('mine-gadget') ? '' : table('gadget', gadgets, (p) => '<button class="btn try" data-action="mine-want" data-id="' + esc(p.uuid) + '">' + (mineWants[p.uuid] ? 'Remove' : 'Add') + '</button>')) + '</div>';
+      (tradeShut('mine-gadget') ? '' : table('gadget', gadgets, fitButton)) + '</div>';
     return '<div class="bento">' + buildHTML + buyHTML + oreHTML + laserHTML + moduleHTML + gadgetHTML + '</div>';
   }
 
