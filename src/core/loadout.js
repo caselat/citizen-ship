@@ -542,6 +542,55 @@
     control: (a, b) => a.mining.mods.instability - b.mining.mods.instability || b.mining.mods.window - a.mining.mods.window || (b.mining.power || 0) - (a.mining.power || 0),
     soften: (a, b) => a.mining.mods.resistance - b.mining.mods.resistance || (b.mining.power || 0) - (a.mining.power || 0),
   };
+  // What sets a mining laser or module apart from the others it is listed with, in plain words.
+  // A figure every part in the list shares is left out, so only the differences are said.
+  const TRAITS = [
+    ['instability', 'Steadier', 'Shakier', 'instability'],
+    ['resistance', 'Softens the rock', 'Rock fights back more', 'resistance'],
+    ['window', 'Wider sweet spot', 'Narrower sweet spot', ''],
+    ['chargeRate', 'Fills faster', 'Fills slower', ''],
+    ['inert', 'Less waste rock', 'More waste rock', ''],
+    ['shatter', 'More shatter damage', 'Gentler when it shatters', ''],
+    ['overcharge', 'Overcharges faster', 'Overcharges slower', ''],
+  ];
+  function miningTraits(part, peers) {
+    const m = part && part.mining;
+    if (!m) return [];
+    const others = list(peers).filter((p) => p && p.mining && p.mining.kind === m.kind);
+    const differs = (get) => others.length < 2 || others.some((p) => get(p) !== get(part));
+    const top = (get) => others.length > 1 && differs(get) && others.every((p) => get(p) <= get(part));
+    const bottom = (get) => others.length > 1 && differs(get) && others.every((p) => get(p) >= get(part));
+    const signed = (v) => (v > 0 ? '+' : '') + Math.round(v * 10) / 10 + '%';
+    const out = [];
+    if (m.kind === 'laser') {
+      const power = (p) => p.mining.power || 0;
+      const pull = (p) => p.mining.extract || 0;
+      if (top(power)) out.push('Most power');
+      else if (bottom(power)) out.push('Least power');
+      if (top(pull)) out.push('Pulls ore fastest');
+      else if (bottom(pull)) out.push('Pulls ore slowest');
+    }
+    for (const [key, less, more, word] of TRAITS) {
+      const v = m.mods[key];
+      if (!v || !differs((p) => p.mining.mods[key])) continue;
+      // Less instability and less resistance are the good direction, so "less" is said first for those.
+      // A module's waste rock figure is how much it filters out, whichever way the data signs it.
+      if (key === 'inert' && m.kind === 'module') { out.push('Filters out waste rock (' + Math.abs(Math.round(v * 10) / 10) + '%)'); continue; }
+      const lowIsGood = key === 'instability' || key === 'resistance' || key === 'inert';
+      const label = lowIsGood ? (v < 0 ? less : more) : key === 'shatter' || key === 'overcharge' ? (v > 0 ? less : more) : (v > 0 ? less : more);
+      out.push(label + ' (' + signed(v) + (word ? ' ' + word : '') + ')');
+    }
+    if (m.kind === 'laser') {
+      const slots = (p) => p.mining.slots || 0;
+      if (differs(slots)) out.push(m.slots ? m.slots + ' module slot' + (m.slots > 1 ? 's' : '') : 'No module slots');
+      const reach = (p) => p.mining.optimalRange || 0;
+      if (top(reach)) out.push('Works from furthest back (' + m.optimalRange + ' m)');
+      else if (bottom(reach)) out.push('Has to be close (' + m.optimalRange + ' m)');
+    } else if (m.active) out.push('You switch it on: ' + (m.charges || '?') + ' uses of ' + (m.duration || '?') + ' s');
+    else out.push('Always on');
+    return out;
+  }
+
   // Which rule suits an ore. These are the app's own rules of thumb, built only from the wiki's two figures
   // for the ore, and no formula is applied to the laser's numbers:
   //   an ore whose instability is above the middle of all ship-mined ores -> control
@@ -965,7 +1014,7 @@
     return out;
   }
 
-  const api = { blurb, SUBJECTIVE, MAPPED, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
+  const api = { blurb, miningTraits, SUBJECTIVE, MAPPED, mapLoadout, mapItem, groupMounts, burstFrom, check, cheapest, offersOf, mainDamageType, gunCatalogue, missileCatalogue, slotOpen, fits, missileSlotOpen, missileFits, componentCatalogue, componentFits, COMPONENT_KINDS, MAIN_FIGURE, GOALS, slotsOf, goalChoice, alternativeFor, unusable, componentTotals, miningCatalogue, salvageCatalogue, scraperChoice, scraperFits, scraperSlotOpen, SCRAPER_ORDER, mapOres, laserFits, laserChoice, sameLaser, oreRule, LASER_ORDER, picksFor, shop, evaluate, recommend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.HC = root.HC || {};
   root.HC.loadout = api;

@@ -1022,3 +1022,8 @@ table.shops tr.ticked-off td.num:last-child { opacity: 1; }
 .lo-all { display: contents; } .lo-all > * { order: 6; }
 table.shops .part-name { display: inline-block; max-width: calc(100% - 30px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .says { margin: 0 0 6px; max-width: 70ch; white-space: normal; }
+tr.traits-row td { padding-top: 0; border-top: 0; color: var(--muted, #9a9a9a); font-size: 12px; white-space: normal; }
+tr.traits-row + tr td, tr:has(+ tr.traits-row) td { }
+table.parts tr:has(+ tr.traits-row) td { border-bottom: 0; padding-bottom: 2px; }
+.mine-table td { white-space: normal; }
+.sys-tag { white-space: nowrap; margin-right: 8px; }

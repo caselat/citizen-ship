@@ -2127,19 +2127,7 @@
       return !x.stock && KIND_SPEC[kind].title && !['laser', 'scraper'].includes(kind) && a != null && b != null && a < b ? '. Less tough than stock: ' + fmt(a) + ' health against ' + fmt(b) : '';
     };
     if (kind === 'laser') {
-      // One rule each. With an ore chosen, the first row follows the rule that suits that ore.
-      const ore = state.ores.find((o) => o.name === state.ore) || null;
-      const put = (rule, label) => {
-        const pick = loadout.laserChoice(row, rule);
-        const target = pick || stockPart;
-        if (!target || !hasFigures(kind, target)) return;
-        const same = recos.find((x) => x.part.uuid === target.uuid);
-        if (same) { if (!same.label.includes(label)) same.label += ', ' + label.toLowerCase(); return; }
-        recos.push({ part: target, label, stock: !pick });
-      };
-      if (ore) { const rule = loadout.oreRule(ore, state.ores); put(rule, 'For ' + esc(oreLabel(ore.name))); }
-      put('power', 'Most power');
-      put('control', 'Easiest to control');
+      // No laser is best: each trades one thing for another. The list says what, in words.
     } else if (kind === 'scraper') {
       // One figure each. Nothing is recommended in place of the tractor module.
       for (const [rule, label] of [['wide', 'Widest beam'], ['clean', 'Wastes least']]) {
@@ -2193,7 +2181,8 @@
     // Everything that fits, one level further down.
     const allKey = 'all:' + row.key;
     // Where nothing is recommended, the list is the choice, so it starts open.
-    const allOpen = loadout.SUBJECTIVE[kind] ? !ui.open.has(allKey) : ui.open.has(allKey);
+    const ownCall = loadout.SUBJECTIVE[kind] || kind === 'laser' || kind === 'module';
+    const allOpen = ownCall ? !ui.open.has(allKey) : ui.open.has(allKey);
     let all = '<button class="btn quiet fold-btn" data-action="toggle" data-id="' + esc(allKey) + '">' + (allOpen ? '&minus;' : '+') + ' Try any part: all ' + listed.length + ' ' + spec.plural + ' that fit</button>';
     if (allOpen) {
       // Click a part's name to see every place that sells it.
@@ -2203,6 +2192,7 @@
         const open = sold && ui.open.has(key);
         return '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + (sold ? '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' : '') + esc(p.name) + (sold ? '</button>' : '') + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
           '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>' +
+          (p.mining ? '<tr class="traits-row"><td colspan="' + (spec.widths.length + 2) + '">' + esc(loadout.miningTraits(p, listed).join('. ')) + '</td></tr>' : '') +
           (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 2) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
       }).join('');
       all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
@@ -2323,15 +2313,8 @@
     const miningHTML = (() => {
       if (!lo.mining || !lo.mining.length) return '';
       const rows = ctx.ready ? ctx.r.rows.filter((row) => row.kind === 'laser' || row.kind === 'module') : [];
-      const ore = state.ores.find((o) => o.name === state.ore) || null;
-      const picker = state.ores.length ? '<label class="push ore">Mining for<select data-bind="ore">' + options([['', 'Anything']].concat(state.ores.map((o) => [o.name, oreLabel(o.name)])), ore ? ore.name : '') + '</select></label>' : '';
-      // The ore in plain words, from the wiki's two figures for it.
-      const rule = ore ? loadout.oreRule(ore, state.ores) : '';
-      const oreLine = ore ? '<p class="muted small" style="margin:8px 0 0">' + esc(oreLabel(ore.name)) + ': ' +
-        (rule === 'control' ? 'unstable rock, so a steady laser helps most.' : rule === 'soften' ? 'hard rock, so a laser that softens it helps most.' : 'soft, steady rock, so raw power helps most.') +
-        (ore.systems.length ? ' Found in ' + esc(ore.systems.join(', ')) + '.' : '') + '</p>' : '';
       const body = !ctx.ready || !state.lasers.length ? '<p class="muted small" style="margin:10px 0 0">Press Refresh to see mining parts.</p>' : '<div class="slots">' + rows.map(miningLine).join('') + '</div>';
-      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2>' + picker + '</div>' + oreLine + body + '</div>';
+      return '<div class="tile ink span-4"><div class="row"><h2>' + esc(name) + ' mining</h2></div>' + body + '</div>';
     })();
     // Salvage: only on a ship with a salvage head. Each head, and under it the modules it holds.
     const salvageHTML = (() => {
@@ -3229,6 +3212,54 @@
 
   // Refine: where to take ore you have, and whether any of it is worth buying to refine.
   // Refining runs while you are logged off, so only the flying is counted as time.
+  // Mining: what each ore is like and worth, then every laser and module with what sets it apart.
+  function viewMining() {
+    const busy = ui.mineBusy;
+    if (!state.lasers.length || !state.ores.length) {
+      return '<div class="bento"><div class="tile outline full"><div class="empty"><strong>' + (busy ? 'Getting mining data' : 'No mining data yet.') + '</strong>' +
+        (busy ? '' : '<button class="btn light" data-action="mine-sync" style="margin-top:10px">Get it</button>') + '</div></div></div>';
+    }
+    const ctx = { hereID: hereLocationID(), distanceTo: hereLocationID() && state.locations.length ? (placeID) => locations.distanceBetween(hereLocationID(), placeID, state.locations, allJumps()) : null };
+    // Ore. Worth comes from the Refine list, so it follows the systems and "comes back" figure set there.
+    const res = state.trade ? tradeResults() : null;
+    const worth = new Map(((res && res.refine) || []).map((r) => [String(r.metal).toLowerCase(), r]));
+    const ores = state.ores.map((o) => ({ o, rule: loadout.oreRule(o, state.ores), r: worth.get(String(trade.refinedName(o.name) || oreLabel(o.name)).toLowerCase()) || null }))
+      .sort((x, y) => ((y.r && y.r.sell ? y.r.sell.price : 0) - (x.r && x.r.sell ? x.r.sell.price : 0)) || x.o.name.localeCompare(y.o.name));
+    const ROCK = { control: 'Unstable. A steady laser helps most.', soften: 'Hard. A laser that softens rock helps most.', power: 'Soft and steady. Raw power is enough.' };
+    const oreRows = ores.map(({ o, rule, r }) => '<tr><td>' + esc(oreLabel(o.name)) + '</td><td>' + ROCK[rule] + '</td>' +
+      '<td>' + (o.systems || []).map((sys) => '<span class="sys-tag"><i class="sysdot ' + sysClass(sys) + '"></i>' + esc(sys) + '</span>').join(' ') + '</td>' +
+      '<td class="buy-from">' + (r && r.sell ? tradePlace(r.sell.loc) + ' <span class="muted small">' + fmt(r.sell.price) + '</span>' : '') + '</td>' +
+      '<td class="buy-from">' + (r && r.refinery ? tradePlace(r.refinery.loc) + ' <span class="muted small ' + (r.refinery.bonus > 0 ? 'good' : r.refinery.bonus < 0 ? 'bad' : '') + '">' + (r.refinery.bonus > 0 ? '+' : '') + fmt(r.refinery.bonus) + '%</span>' : '') + '</td></tr>').join('');
+    const oreHTML = '<div class="tile full trade-runs-tile">' + foldHead('mine-ore', 'Ore', worth.size ? 'Refined price per SCU, best first' : 'Press Refresh on Refine for prices') +
+      (tradeShut('mine-ore') ? '' : '<table class="sheet trade-runs refine-table mine-table"><colgroup><col style="width:14%"><col style="width:30%"><col style="width:18%"><col style="width:19%"><col style="width:19%"></colgroup>' +
+        '<thead><tr><th>Ore</th><th>The rock</th><th>Found in</th><th class="buy-from">Sells best at</th><th class="buy-from">Refine at</th></tr></thead><tbody>' + oreRows + '</tbody></table>') + '</div>';
+    // Parts. One size of laser at a time, so like is compared with like.
+    const sizes = [...new Set(state.lasers.map((p) => p.size))].sort((x, y) => x - y);
+    const size = sizes.includes(state.mineSize) ? state.mineSize : (sizes.includes(1) ? 1 : sizes[0]);
+    const SIZE_WORDS = { 0: 'Hand and vehicle', 1: 'Size 1', 2: 'Size 2' };
+    const sizeBar = '<span class="push seg">' + sizes.map((s) => '<button class="btn small-btn toggle' + (s === size ? ' on' : '') + '" data-action="mine-size" data-id="' + s + '">' + (SIZE_WORDS[s] || 'Size ' + s) + '</button>').join('') + '</span>';
+    const table = (kind, parts) => {
+      const spec = KIND_SPEC[kind];
+      const sold = parts.filter((p) => p.price);
+      const rows = sold.map((p) => {
+        const key = 'mine:' + p.uuid;
+        const open = ui.open.has(key);
+        return '<tr><td><div class="clip"><button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' + esc(p.name) + '</button></div></td>' + spec.cells(p) + '<td class="num">' + short(p.price.price) + '</td></tr>' +
+          '<tr class="traits-row"><td colspan="' + (spec.widths.length + 1) + '">' + esc(loadout.miningTraits(p, sold).join('. ')) + '</td></tr>' +
+          (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 1) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
+      }).join('');
+      return '<div class="scroll-x"><table class="parts">' + cols(spec.widths.slice(0, -1)) + '<thead><tr>' + spec.head + '<th class="num">From</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    };
+    const lasers = state.lasers.filter((p) => p.size === size && p.price).sort((x, y) => (y.mining.power || 0) - (x.mining.power || 0) || x.name.localeCompare(y.name));
+    // Two lasers can share a name (a ship's built-in copy and the shop one). The stronger is the one sold.
+    for (let i = lasers.length - 1; i > 0; i--) if (lasers.slice(0, i).some((p) => p.name === lasers[i].name)) lasers.splice(i, 1);
+    const laserHTML = '<div class="tile ink full">' + '<div class="row sec-head' + (tradeShut('mine-laser') ? ' shut' : '') + '"><h2 class="twirl" data-action="trade-fold" data-id="mine-laser"><i>' + (tradeShut('mine-laser') ? '▸' : '▾') + '</i>Lasers</h2>' + (tradeShut('mine-laser') ? '' : sizeBar) + '</div>' +
+      (tradeShut('mine-laser') ? '' : table('laser', lasers)) + '</div>';
+    const modules = state.modules.slice().sort((x, y) => Number(y.mining.active) - Number(x.mining.active) || x.name.localeCompare(y.name));
+    const moduleHTML = '<div class="tile ink full">' + foldHead('mine-module', 'Modules', 'Fit in a laser\'s module slots') + (tradeShut('mine-module') ? '' : table('module', modules)) + '</div>';
+    return '<div class="bento">' + oreHTML + laserHTML + moduleHTML + '</div>';
+  }
+
   function viewRefine() {
     const ships = activeShips().slice().sort((a, b) => (b.cargoCapacity || 0) - (a.cargoCapacity || 0));
     const res = tradeResults();
@@ -3421,10 +3452,10 @@
     applyAppearance();
     distanceCache = new Map();
     const scored = scoreAll();
-    const tabs = [['plan', 'Deliveries'], ['trade', 'Trade'], ['refine', 'Refine'], ['loadout', 'Loadout'], ['settings', 'Settings']];
+    const tabs = [['plan', 'Deliveries'], ['trade', 'Trade'], ['refine', 'Refine'], ['mining', 'Mining'], ['loadout', 'Loadout'], ['settings', 'Settings']];
     if (!tabs.some(([id]) => id === ui.tab)) ui.tab = 'plan';
     $('#tabs').innerHTML = tabs.map(([id, label]) => '<button data-action="tab" data-id="' + id + '" data-label="' + label + '" class="' + (ui.tab === id ? 'on' : '') + '">' + label + '</button>').join('');
-    const views = { plan: viewDeliveries, trade: viewTrade, refine: viewRefine, loadout: viewLoadout, settings: viewSettings };
+    const views = { plan: viewDeliveries, trade: viewTrade, refine: viewRefine, mining: viewMining, loadout: viewLoadout, settings: viewSettings };
     // Motion plays once, for the thing just opened: the screen is redrawn on every click, so nothing else may replay.
     // What changed is found by comparing the watched pieces (data-m) before and after the redraw.
     const view = $('#view');
@@ -3952,7 +3983,9 @@
   }
 
   const actions = {
-    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if ((id === 'trade' || id === 'refine') && tradeStale()) actions['trade-sync'](); },
+    tab: (id) => { if (ui.tab !== id) ui.motion = 'tab'; ui.tab = id; render(); if ((id === 'trade' || id === 'refine' || id === 'mining') && tradeStale()) actions['trade-sync'](); },
+    'mine-size': (id) => { state.mineSize = Number(id); save(); render(); },
+    'mine-sync': async () => { ui.mineBusy = true; render(); const ok = await fetchWeapons(); ui.mineBusy = false; setStatus(ok ? 'Mining parts updated' : 'Couldn\'t reach the wiki. Check your connection.'); render(); },
     'trade-sync': async () => {
       if (ui.tradeBusy || !api.syncTrade) return;
       ui.tradeBusy = true; ui.tradeError = ''; render();

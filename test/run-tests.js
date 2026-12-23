@@ -2328,4 +2328,15 @@ test('flight blades fit only the ship whose tag they carry, and nothing is recom
   assert.strictEqual(loadout.goalChoice(slot, 'sustained'), null);
 });
 
+test('mining traits say only what differs between the lasers listed', () => {
+  const laser = (name, power, extract, mods, slots) => ({ name, mining: { kind: 'laser', power, extract, slots, optimalRange: 30, mods: Object.assign({ resistance: 0, instability: 0, window: 0, chargeRate: 0, inert: -30, shatter: 0, overcharge: 0 }, mods) } });
+  const helix = laser('Helix I', 3900, 1850, { resistance: -30, window: -40 }, 2);
+  const hof = laser('Hofstede-S1', 2600, 1295, { resistance: -30, instability: 10, window: 60, chargeRate: 20 }, 1);
+  const arbor = laser('Arbor MH1', 2340, 1850, { resistance: 25, instability: -35, window: 40 }, 1);
+  const all = [helix, hof, arbor];
+  assert.deepStrictEqual(loadout.miningTraits(helix, all), ['Most power', 'Pulls ore fastest', 'Softens the rock (-30% resistance)', 'Narrower sweet spot (-40%)', '2 module slots']);
+  assert.deepStrictEqual(loadout.miningTraits(hof, all), ['Pulls ore slowest', 'Shakier (+10% instability)', 'Softens the rock (-30% resistance)', 'Wider sweet spot (+60%)', 'Fills faster (+20%)', '1 module slot']);
+  assert.deepStrictEqual(loadout.miningTraits(arbor, all), ['Least power', 'Pulls ore fastest', 'Steadier (-35% instability)', 'Rock fights back more (+25% resistance)', 'Wider sweet spot (+40%)', '1 module slot']);
+});
+
 console.log('\n' + passed + ' passed');
