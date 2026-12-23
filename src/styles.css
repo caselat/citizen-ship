@@ -1029,3 +1029,23 @@ table.parts tr:has(+ tr.traits-row) td { border-bottom: 0; padding-bottom: 2px; 
 .sys-tag { white-space: nowrap; margin-right: 8px; }
 .sum-line { margin: 10px 0 0; }
 .sum-line b { margin-right: 8px; }
+/* Lists you pick from: the Add button leads, and the table always fits its box. No sideways scrolling to reach the button. */
+table.parts.pick { min-width: 0; width: 100%; }
+table.parts.pick th { white-space: normal; font-size: 11px; line-height: 1.2; padding-right: 8px; }
+table.parts.pick td { padding-right: 8px; }
+table.parts.pick td.act { overflow: visible; padding-right: 10px; }
+table.parts.pick .btn.try { width: 64px; padding: 5px 0; font-size: 12px; font-weight: 600; display: inline-flex; justify-content: center; text-align: center; background: var(--ink-fg, #fff); color: #000; border-color: var(--ink-fg, #fff); }
+table.parts.pick .btn.try.added { background: transparent; color: var(--ink-fg, #fff); }
+table.parts.pick tr.on td.act { box-shadow: inset 3px 0 0 var(--yellow); padding-left: 0; }
+table.parts.pick tr.on td { background: transparent; }
+table.parts.pick tr.traits-row td { white-space: normal; overflow: visible; padding-left: 84px; padding-bottom: 8px; }
+table.parts.pick tr.places-row td { padding-left: 84px; }
+/* In a narrow box the list keeps the button, the name, the main figure and the price. The rest is one click away in the part itself. */
+.scroll-x:has(> table.parts.pick) { container-type: inline-size; }
+@container (max-width: 620px) {
+  table.parts.pick { table-layout: auto; }
+  table.parts.pick colgroup { display: none; }
+  table.parts.pick :is(th, td):not(:nth-child(1)):not(:nth-child(2)):not(:nth-child(3)):not(:last-child) { display: none; }
+  table.parts.pick :is(th, td):nth-child(2) { width: 100%; max-width: 0; }
+  table.parts.pick td.act { width: 84px; }
+}

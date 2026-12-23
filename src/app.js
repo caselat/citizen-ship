@@ -1868,6 +1868,8 @@
   const ammoText = (g) => (g.rounds != null ? fmt(g.rounds) + ' rounds' : g.capacitor && g.capacitor.shots != null ? 'None needed' : 'not known');
   const SIGNAL_SHORT = { Electromagnetic: 'Electromagnetic', Infrared: 'Heat', CrossSection: 'Cross-section' };
   const sizeText = (slot) => (slot && slot.maxSize != null ? (slot.minSize === slot.maxSize ? 'S' + slot.maxSize : 'S' + slot.minSize + '-' + slot.maxSize) : 'S?');
+  // A list you pick from: a fixed first column for the Add button, then the kind's own columns without its old button column.
+  const pickCols = (widths) => '<colgroup><col style="width:84px">' + widths.slice(0, -1).map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
   const cols = (widths) => '<colgroup>' + widths.map((w) => '<col style="width:' + w + '%">').join('') + '</colgroup>';
   const versus = (now, next) => (now > 0 && Math.abs(next - now) >= 0.5 ? (next > now ? 'Up ' : 'Down ') + Math.abs(Math.round(((next - now) / now) * 100)) + '% from stock' : 'Stock');
 
@@ -2196,12 +2198,15 @@
         const key = 'places:' + row.key + ':' + p.uuid;
         const sold = Array.isArray(p.offers) && p.offers.length;
         const open = sold && ui.open.has(key);
-        return '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td><div class="clip">' + (sold ? '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' : '') + esc(p.name) + (sold ? '</button>' : '') + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
-          '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td><td class="num">' + (isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Fit</button>') + '</td></tr>' +
+        // The button comes first so it is never off the edge. Add plans the part; Remove on a planned one goes back to stock.
+        const button = row.choice && p.uuid === row.choice.uuid ? '<button class="btn try added"' + fit('') + '>Remove</button>'
+          : isInstalled(p) ? '<span class="muted small">Fitted</span>' : '<button class="btn try"' + fit(isStock(p) ? '' : p.uuid) + '>Add</button>';
+        return '<tr' + (isInstalled(p) ? ' class="on"' : '') + '><td class="act">' + button + '</td><td><div class="clip">' + (sold ? '<button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' : '') + esc(p.name) + (sold ? '</button>' : '') + (isStock(p) ? ' <span class="muted">(stock)</span>' : '') + '</div></td>' + spec.cells(p) +
+          '<td class="num">' + (p.price ? short(p.price.price) : '-') + '</td></tr>' +
           (p.mining ? '<tr class="traits-row"><td colspan="' + (spec.widths.length + 2) + '">' + esc(loadout.miningTraits(p, listed).join('. ')) + '</td></tr>' : '') +
           (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 2) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
       }).join('');
-      all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts">' + cols(spec.widths) + '<thead><tr>' + spec.head + '<th class="num">From</th><th></th></tr></thead><tbody>' + body + '</tbody></table></div>';
+      all += '<div class="scroll-x' + (ui.motion === allKey ? ' enter' : '') + '"><table class="parts pick">' + pickCols(spec.widths) + '<thead><tr><th></th>' + spec.head + '<th class="num">From</th></tr></thead><tbody>' + body + '</tbody></table></div>';
     }
     return about + (recoHTML ? '<div class="recos">' + recoHTML + '</div>' : '') + buy + all;
   }
@@ -3266,14 +3271,15 @@
     const fitButton = (p) => {
       const kind = p.mining.kind;
       const mine = rows.filter((row) => row.kind === kind);
-      if (mine.some((row) => row.choice && row.choice.uuid === p.uuid)) return '<span class="mark planned">Planned</span>';
+      const has = mine.find((row) => row.choice && row.choice.uuid === p.uuid);
+      if (has) return '<button class="btn try added" data-action="build-pick" data-id="' + esc(has.key + '@@') + '">Remove</button>';
       if (mine.some((row) => !row.choice && row.fitted && row.fitted.uuid === p.uuid)) return '<span class="muted small">Fitted</span>';
       const takes = mine.filter((row) => row.open && (row.candidates || []).some((c) => c.uuid === p.uuid));
       const slot = takes.find((row) => !row.choice && !row.fitted) || takes.find((row) => !row.choice) || takes[0];
-      if (slot) return '<button class="btn try" data-action="build-pick" data-id="' + esc(slot.key + '@@' + p.uuid) + '">Fit</button>';
-      return '<button class="btn try" data-action="mine-want" data-id="' + esc(p.uuid) + '">' + (mineWants[p.uuid] ? 'Remove' : 'Add') + '</button>';
+      if (slot) return '<button class="btn try" data-action="build-pick" data-id="' + esc(slot.key + '@@' + p.uuid) + '">Add</button>';
+      return '<button class="btn try' + (mineWants[p.uuid] ? ' added' : '') + '" data-action="mine-want" data-id="' + esc(p.uuid) + '">' + (mineWants[p.uuid] ? 'Remove' : 'Add') + '</button>';
     };
-    const how = ship && rows.length ? 'Fit tries it on the ' + esc(ship.name) : 'Add puts it on To buy. Choose a ship at the top to try parts on';
+    const how = ship && rows.length ? 'Add puts it on the ' + esc(ship.name) + ' and on To buy' : 'Add puts it on To buy. Choose a ship at the top to try parts on';
     const buyHTML = (() => {
       if (!wants.length) return '';
       const s = loadout.shop(wants, { buy: state.buyFrom, distanceTo: ctx.distanceTo });
@@ -3306,11 +3312,11 @@
       const rows = sold.map((p) => {
         const key = 'mine:' + p.uuid;
         const open = ui.open.has(key);
-        return '<tr><td><div class="clip"><button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' + esc(p.name) + '</button></div></td>' + spec.cells(p) + '<td class="num">' + short(p.price.price) + '</td>' + (last ? '<td class="num">' + last(p) + '</td>' : '') + '</tr>' +
+        return '<tr><td class="act">' + last(p) + '</td><td><div class="clip"><button class="part-name" data-action="toggle" data-id="' + esc(key) + '"><i>' + (open ? '&minus;' : '+') + '</i>' + esc(p.name) + '</button></div></td>' + spec.cells(p) + '<td class="num">' + short(p.price.price) + '</td></tr>' +
           '<tr class="traits-row"><td colspan="' + (spec.widths.length + 1) + '">' + esc(loadout.miningTraits(p, sold).join('. ')) + '</td></tr>' +
           (open ? '<tr class="places-row"><td colspan="' + (spec.widths.length + 1) + '">' + partPlaces(p, ctx) + '</td></tr>' : '');
       }).join('');
-      return '<div class="scroll-x"><table class="parts">' + cols(last ? spec.widths : spec.widths.slice(0, -1)) + '<thead><tr>' + spec.head + '<th class="num">From</th>' + (last ? '<th></th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+      return '<div class="scroll-x"><table class="parts pick">' + pickCols(spec.widths) + '<thead><tr><th></th>' + spec.head + '<th class="num">From</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
     };
     const lasers = state.lasers.filter((p) => p.size === size && p.price).sort((x, y) => (y.mining.power || 0) - (x.mining.power || 0) || x.name.localeCompare(y.name));
     // Two lasers can share a name (a ship's built-in copy and the shop one). The stronger is the one sold.
@@ -4675,7 +4681,7 @@
       // Pictures: each tab from the top, one picture per screenful, eight at most.
       const settle = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 250)));
       // Every tab: Deliveries (jobs, plan or the run), Loadout for the ship picked there, and Settings.
-      for (const [tab, label] of [['plan', 'deliveries'], ['trade', 'trade'], ['loadout', 'loadout'], ['settings', 'settings']]) {
+      for (const [tab, label] of [['plan', 'deliveries'], ['trade', 'trade'], ['mining', 'mining'], ['loadout', 'loadout'], ['settings', 'settings']]) {
         ui.tab = tab; render(); window.scrollTo(0, 0); await settle();
         const step = Math.max(200, window.innerHeight - 80);
         for (let n = 1; n <= 8; n++) {
